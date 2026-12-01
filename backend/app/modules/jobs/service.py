@@ -414,6 +414,7 @@ class JobService:
                 job.min_yoe or 0,
                 profile,
                 resume,
+                use_neural=False,
             )
             if scores["best_match_score"] < min_score:
                 continue

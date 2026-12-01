@@ -1,4 +1,5 @@
 """AI Job Matching & Tri-Score Engine (Module 4 - PDF Section 10.3)"""
+import asyncio
 from typing import Any, Dict, List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -21,6 +22,7 @@ def compute_job_scores(
     job_min_yoe: int,
     profile: Optional[Profile],
     resume: Optional[Resume],
+    use_neural: bool = True,
 ) -> Dict[str, Any]:
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
     jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
@@ -60,11 +62,16 @@ def compute_job_scores(
         s_loc = 80.0
 
     # Role & semantic similarity via PyTorch Bi-Encoder (PDF Section 10.3: CosSim(V_res, V_jd))
+    # Use fast lexical cosine during bulk search/recommendation so CPU inference never blocks the event loop.
     resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
-    semantic_sim = embedding_engine.semantic_similarity(
-        resume_text,
-        f"{job_title}\n{job_description}",
-    )
+    comparison_text = resume_text or (profile.target_role if profile and profile.target_role else "")
+    job_text = f"{job_title}\n{job_description}"
+    if not comparison_text.strip():
+        semantic_sim = 0.0
+    elif use_neural and resume_text.strip():
+        semantic_sim = embedding_engine.semantic_similarity(comparison_text, job_text)
+    else:
+        semantic_sim = embedding_engine.lexical_cosine(comparison_text, job_text)
     cos_sim_pct = semantic_sim * 100.0
 
     job_match_score = round(
@@ -121,7 +128,8 @@ class MatchingService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
 
         profile, resume = await MatchingService.get_candidate_context(db, user)
-        scores = compute_job_scores(
+        scores = await asyncio.to_thread(
+            compute_job_scores,
             job_title=job.title,
             job_description=job.description,
             job_location=job.location,
@@ -129,6 +137,7 @@ class MatchingService:
             job_min_yoe=job.min_yoe or 0,
             profile=profile,
             resume=resume,
+            use_neural=True,
         )
 
         # Persist/update JobMatch record
@@ -179,6 +188,7 @@ class MatchingService:
                 job.min_yoe or 0,
                 profile,
                 resume,
+                use_neural=False,
             )
             scored.append(
                 {
