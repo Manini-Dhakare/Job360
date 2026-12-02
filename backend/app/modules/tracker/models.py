@@ -14,7 +14,17 @@ class Application(Base):
     job_id = Column(GUID(), ForeignKey("jobs.job_id"), nullable=False, index=True)
     resume_id = Column(GUID(), ForeignKey("resumes.resume_id"), nullable=True, index=True)
     status = Column(
-        Enum("WISHLIST", "APPLIED", "PHONE_SCREEN", "TECH_INTERVIEW", "FINAL_ROUND", "OFFERED", "REJECTED", name="app_status_enum"),
+        Enum(
+            "WISHLIST",
+            "APPLIED",
+            "PHONE_SCREEN",
+            "TECH_INTERVIEW",
+            "FINAL_ROUND",
+            "OFFERED",
+            "REJECTED",
+            "ARCHIVE",
+            name="app_status_enum",
+        ),
         default="WISHLIST",
         nullable=False,
         index=True,

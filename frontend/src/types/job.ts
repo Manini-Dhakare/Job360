@@ -10,6 +10,7 @@ export interface Job {
   min_yoe: number;
   salary_min?: number;
   salary_max?: number;
+  source_name?: string;
   source_url: string;
   posted_at: string;
   job_match_score?: number;

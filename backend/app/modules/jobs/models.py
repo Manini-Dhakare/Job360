@@ -34,6 +34,7 @@ class Job(Base):
     company_id = Column(GUID(), ForeignKey("companies.company_id"), nullable=True, index=True)
     source_id = Column(GUID(), ForeignKey("job_sources.source_id"), nullable=True, index=True)
     title = Column(String(255), nullable=False, index=True)
+    company_name = Column(String(255), nullable=True)
     description = Column(Text, nullable=False)
     location = Column(String(255), nullable=True)
     is_remote = Column(Boolean, default=False)
@@ -41,10 +42,12 @@ class Job(Base):
     salary_min = Column(Numeric(12, 2), nullable=True)
     salary_max = Column(Numeric(12, 2), nullable=True)
     source_url = Column(String(1000), nullable=False)
+    source_platform = Column(String(100), nullable=True)
     embedding = Column(VectorType(1024), nullable=True)
     deduplication_hash = Column(String(32), unique=True, nullable=False, index=True)
     status = Column(Enum("ACTIVE", "CLOSED", name="job_status_enum"), default="ACTIVE", index=True)
     posted_at = Column(DateTime, default=datetime.utcnow, index=True)
+    synced_at = Column(DateTime, default=datetime.utcnow, nullable=True)
 
 
 class SavedJob(Base):

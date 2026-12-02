@@ -41,6 +41,13 @@ class Settings(BaseSettings):
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
 
+    # External Job Providers (India Aggregation)
+    ADZUNA_APP_ID: str = ""
+    ADZUNA_APP_KEY: str = ""
+    JOOBLE_API_KEY: str = ""
+    JSEARCH_RAPIDAPI_KEY: str = ""
+    JOB_SYNC_COUNTRY: str = "in"
+
     model_config = SettingsConfigDict(
         env_file=".env",
         env_file_encoding="utf-8",

@@ -8,6 +8,7 @@ from app.common.responses import standard_success_response
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
+from app.modules.jobs.aggregators import strip_html
 from app.modules.jobs.models import Company, Job, JobSource
 from app.modules.jobs.service import JobService
 from app.modules.matching.service import MatchingService, compute_job_scores
@@ -23,10 +24,12 @@ async def search_jobs(
     source: Optional[str] = Query(default=None),
     min_score: float = Query(default=0.0, ge=0.0, le=100.0),
     sort_by: str = Query(default="best_match"),
+    india_only: bool = Query(default=True),
+    match_roles: bool = Query(default=True),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Paginated job search with multi-portal links, filters, Best Match % and ATS Score %."""
+    """Paginated India-focused job search filtered by candidate's selected roles."""
     jobs = await JobService.search_jobs(
         db=db,
         user=current_user,
@@ -36,8 +39,11 @@ async def search_jobs(
         source_filter=source,
         min_score=min_score,
         sort_by=sort_by,
+        india_only=india_only,
+        match_roles=match_roles,
     )
-    return standard_success_response({"jobs": jobs, "total": len(jobs)})
+    target_roles = await JobService.get_user_target_roles(db, current_user)
+    return standard_success_response({"jobs": jobs, "total": len(jobs), "target_roles": target_roles})
 
 
 @router.post("/sync")
@@ -76,12 +82,13 @@ async def get_job_detail(
         {
             "job_id": str(job.job_id),
             "title": job.title,
-            "company_name": company.name if company else "Company",
-            "source_name": source.source_name if source else "Direct Portal",
+            "company_name": (company.name if company else None) or job.company_name or "Company",
+            "source_name": (source.source_name if source else None) or job.source_platform or "Direct Portal",
             "source_url": job.source_url,
             "location": job.location,
             "is_remote": bool(job.is_remote),
-            "description": job.description,
+            "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+            "description": strip_html(job.description),
             **scores,
         }
     )

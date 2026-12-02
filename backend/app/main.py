@@ -33,6 +33,21 @@ async def lifespan(app: FastAPI):
 
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
+                if engine.dialect.name == "sqlite":
+                    from sqlalchemy import text
+
+                    app_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(applications)"))).fetchall()
+                    }
+                    if "kanban_order" not in app_cols:
+                        await conn.execute(
+                            text("ALTER TABLE applications ADD COLUMN kanban_order INTEGER NOT NULL DEFAULT 0")
+                        )
+                    if "interview_date" not in app_cols:
+                        await conn.execute(
+                            text("ALTER TABLE applications ADD COLUMN interview_date DATETIME")
+                        )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")

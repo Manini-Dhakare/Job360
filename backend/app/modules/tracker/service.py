@@ -17,7 +17,19 @@ VALID_STATUSES = (
     "FINAL_ROUND",
     "OFFERED",
     "REJECTED",
+    "ARCHIVE",
 )
+
+
+def _normalize_status(raw_status: str) -> str:
+    norm = raw_status.strip().upper()
+    if norm == "INTERVIEWING":
+        return "TECH_INTERVIEW"
+    if norm in ("OFFER_RECEIVED", "OFFER RECEIVED"):
+        return "OFFERED"
+    if norm == "ARCHIVED":
+        return "ARCHIVE"
+    return norm
 
 
 class TrackerService:
@@ -42,6 +54,7 @@ class TrackerService:
             "INTERVIEWING": [],
             "OFFERED": [],
             "REJECTED": [],
+            "ARCHIVE": [],
         }
 
         for app, job, company, source in rows:
@@ -49,8 +62,8 @@ class TrackerService:
                 "app_id": str(app.app_id),
                 "job_id": str(app.job_id),
                 "title": job.title,
-                "company_name": company.name if company else "Company",
-                "source_name": source.source_name if source else "Portal",
+                "company_name": (company.name if company else None) or job.company_name or "Company",
+                "source_name": (source.source_name if source else None) or job.source_platform or "Portal",
                 "source_url": job.source_url,
                 "location": job.location,
                 "status": app.status,
@@ -75,9 +88,7 @@ class TrackerService:
         app_status: str = "WISHLIST",
         notes: Optional[str] = None,
     ) -> dict:
-        norm_status = app_status.upper()
-        if norm_status == "INTERVIEWING":
-            norm_status = "TECH_INTERVIEW"
+        norm_status = _normalize_status(app_status)
         if norm_status not in VALID_STATUSES:
             norm_status = "WISHLIST"
 
@@ -121,9 +132,7 @@ class TrackerService:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
 
         if new_status:
-            norm = new_status.upper()
-            if norm == "INTERVIEWING":
-                norm = "TECH_INTERVIEW"
+            norm = _normalize_status(new_status)
             if norm not in VALID_STATUSES:
                 raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid status.")
             app.status = norm
