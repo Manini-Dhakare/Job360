@@ -1,11 +1,12 @@
 """Job Exploration & Multi-Source Aggregation Service (Module 3)"""
 import hashlib
+import math
 import os
 import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import select
+from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -294,8 +295,45 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
     return source
 
 
+_RECENT_SYNC_CACHE: Dict[str, datetime] = {}
+_SYNC_COOLDOWN = timedelta(minutes=15)
+_LAST_EXPIRY_RUN: Optional[datetime] = None
+_MAX_CANDIDATE_SCAN = 500
+
+
 class JobService:
     """Service layer for multi-portal & company career portal job aggregation."""
+
+    @staticmethod
+    async def expire_stale_jobs(db: AsyncSession, days: int = 90) -> int:
+        """Close active listings not posted or synced within `days` so active jobs stay visible."""
+        cutoff = datetime.utcnow() - timedelta(days=days)
+        res = await db.execute(
+            update(Job)
+            .where(
+                Job.status == "ACTIVE",
+                Job.posted_at < cutoff,
+                or_(Job.synced_at.is_(None), Job.synced_at < cutoff),
+            )
+            .values(status="CLOSED")
+        )
+        closed = int(res.rowcount or 0)
+        if closed > 0:
+            await db.commit()
+        return closed
+
+    @staticmethod
+    async def _maybe_sync_on_demand(db: AsyncSession, sync_query: str) -> int:
+        """Run a throttled live fetch for a rare/new role or search query (15-min cooldown)."""
+        key = (sync_query or "software engineer").strip().lower()
+        now = datetime.utcnow()
+        last = _RECENT_SYNC_CACHE.get(key)
+        if last and (now - last) < _SYNC_COOLDOWN:
+            return 0
+        if len(_RECENT_SYNC_CACHE) >= 100:
+            _RECENT_SYNC_CACHE.clear()
+        _RECENT_SYNC_CACHE[key] = now
+        return await JobService.sync_external_sources(db, query=sync_query)
 
     @staticmethod
     async def ensure_seed_jobs(db: AsyncSession) -> None:
@@ -340,20 +378,37 @@ class JobService:
             await db.commit()
 
     @staticmethod
-    async def sync_external_sources(db: AsyncSession, query: str = "Software Engineer") -> int:
+    async def sync_external_sources(
+        db: AsyncSession,
+        query: str = "Software Engineer",
+        extra_queries: Optional[List[str]] = None,
+    ) -> int:
         """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Adzuna India, and Jooble."""
         jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
         adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
         adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
         jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
 
-        items_to_insert = await collect_all_india_jobs(
-            query=query,
-            jsearch_key=jsearch_key,
-            adzuna_app_id=adzuna_id,
-            adzuna_app_key=adzuna_key,
-            jooble_key=jooble_key,
-        )
+        queries_to_run: List[str] = []
+        for q in [query, *(extra_queries or [])]:
+            clean = (q or "").strip()
+            if clean and clean.lower() not in {x.lower() for x in queries_to_run}:
+                queries_to_run.append(clean)
+        if not queries_to_run:
+            queries_to_run = ["Software Engineer"]
+
+        items_to_insert: List[Dict[str, Any]] = []
+        for idx, q in enumerate(queries_to_run[:3]):
+            batch = await collect_all_india_jobs(
+                query=q,
+                jsearch_key=jsearch_key,
+                adzuna_app_id=adzuna_id,
+                adzuna_app_key=adzuna_key,
+                jooble_key=jooble_key,
+            )
+            items_to_insert.extend(batch)
+            if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
+                break
 
         inserted = 0
         for item in items_to_insert:
@@ -394,6 +449,7 @@ class JobService:
 
         if inserted:
             await db.commit()
+        await JobService.expire_stale_jobs(db, days=90)
         return inserted
 
     @staticmethod
@@ -402,7 +458,27 @@ class JobService:
         return parse_target_roles(profile.target_role if profile else None)
 
     @staticmethod
-    async def search_jobs(
+    async def _fetch_candidate_rows(
+        db: AsyncSession,
+        location: Optional[str],
+        remote: Optional[bool],
+    ):
+        stmt = (
+            select(Job, Company, JobSource)
+            .outerjoin(Company, Job.company_id == Company.company_id)
+            .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+            .where(Job.status == "ACTIVE")
+        )
+        if remote is True:
+            stmt = stmt.where(Job.is_remote.is_(True))
+        if location and location.strip():
+            stmt = stmt.where(Job.location.ilike(f"%{location.strip()}%"))
+        stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
+        res = await db.execute(stmt)
+        return res.all()
+
+    @staticmethod
+    async def search_jobs_paginated(
         db: AsyncSession,
         user: User,
         query: Optional[str] = None,
@@ -413,45 +489,62 @@ class JobService:
         sort_by: str = "best_match",
         india_only: bool = True,
         match_roles: bool = True,
-    ) -> List[dict]:
+        page: int = 1,
+        page_size: int = 20,
+        auto_sync_if_low: bool = True,
+    ) -> Dict[str, Any]:
+        global _LAST_EXPIRY_RUN
+        now = datetime.utcnow()
+        if _LAST_EXPIRY_RUN is None or (now - _LAST_EXPIRY_RUN) >= timedelta(hours=1):
+            _LAST_EXPIRY_RUN = now
+            await JobService.expire_stale_jobs(db, days=90)
+
         await JobService.ensure_seed_jobs(db)
         profile, resume = await MatchingService.get_candidate_context(db, user)
         target_role_str = profile.target_role if profile else None
+        target_roles = parse_target_roles(target_role_str)
 
-        stmt = (
-            select(Job, Company, JobSource)
-            .outerjoin(Company, Job.company_id == Company.company_id)
-            .outerjoin(JobSource, Job.source_id == JobSource.source_id)
-            .where(Job.status == "ACTIVE")
-        )
-        res = await db.execute(stmt)
-        rows = res.all()
-
-        saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
-        saved_ids = {str(jid) for jid in saved_res.scalars().all()}
-
-        results: List[dict] = []
         q_low = query.strip().lower() if query else ""
         loc_low = location.strip().lower() if location else ""
         src_low = source_filter.strip().lower() if source_filter else ""
 
-        for job, company, source in rows:
-            company_name = (company.name if company else None) or job.company_name or "Company"
-            source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
+        def _filter_rows(raw_rows):
+            matched = []
+            for job, company, source in raw_rows:
+                company_name = (company.name if company else None) or job.company_name or "Company"
+                source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
 
-            if india_only and not is_india_job(job.location or "", job.title, job.description):
-                continue
-            if match_roles and target_role_str and not q_low and not matches_target_roles(job.title, job.description, target_role_str):
-                continue
-            if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
-                continue
-            if loc_low and loc_low not in (job.location or "").lower():
-                continue
-            if remote is True and not job.is_remote:
-                continue
-            if src_low and src_low not in source_name.lower():
-                continue
+                if india_only and not is_india_job(job.location or "", job.title, job.description):
+                    continue
+                if match_roles and target_role_str and not q_low and not matches_target_roles(job.title, job.description, target_role_str):
+                    continue
+                if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
+                    continue
+                if loc_low and loc_low not in (job.location or "").lower():
+                    continue
+                if remote is True and not job.is_remote:
+                    continue
+                if src_low and src_low not in source_name.lower():
+                    continue
+                matched.append((job, company_name, source_name))
+            return matched
 
+        rows = await JobService._fetch_candidate_rows(db, location, remote)
+        filtered = _filter_rows(rows)
+
+        auto_synced = 0
+        if auto_sync_if_low and len(filtered) < 5 and not src_low and remote is not True:
+            sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
+            auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
+            if auto_synced > 0:
+                rows = await JobService._fetch_candidate_rows(db, location, remote)
+                filtered = _filter_rows(rows)
+
+        saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
+        saved_ids = {str(jid) for jid in saved_res.scalars().all()}
+
+        scored: List[dict] = []
+        for job, company_name, source_name in filtered:
             scores = compute_job_scores(
                 job.title,
                 job.description,
@@ -465,7 +558,7 @@ class JobService:
             if scores["best_match_score"] < min_score:
                 continue
 
-            results.append(
+            scored.append(
                 {
                     "job_id": str(job.job_id),
                     "title": job.title,
@@ -486,13 +579,58 @@ class JobService:
             )
 
         if sort_by == "ats_score":
-            results.sort(key=lambda x: x["ats_score"], reverse=True)
+            scored.sort(key=lambda x: x["ats_score"], reverse=True)
         elif sort_by == "recent":
-            results.sort(key=lambda x: x["posted_at"] or "", reverse=True)
+            scored.sort(key=lambda x: x["posted_at"] or "", reverse=True)
         else:
-            results.sort(key=lambda x: x["best_match_score"], reverse=True)
+            scored.sort(key=lambda x: x["best_match_score"], reverse=True)
 
-        return results
+        total = len(scored)
+        safe_page_size = max(1, min(100, page_size))
+        total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+        safe_page = max(1, min(page, total_pages))
+        start = (safe_page - 1) * safe_page_size
+        page_items = scored[start : start + safe_page_size]
+
+        return {
+            "jobs": page_items,
+            "total": total,
+            "page": safe_page,
+            "page_size": safe_page_size,
+            "total_pages": total_pages,
+            "target_roles": target_roles,
+            "auto_synced": auto_synced,
+        }
+
+    @staticmethod
+    async def search_jobs(
+        db: AsyncSession,
+        user: User,
+        query: Optional[str] = None,
+        location: Optional[str] = None,
+        remote: Optional[bool] = None,
+        source_filter: Optional[str] = None,
+        min_score: float = 0.0,
+        sort_by: str = "best_match",
+        india_only: bool = True,
+        match_roles: bool = True,
+    ) -> List[dict]:
+        data = await JobService.search_jobs_paginated(
+            db=db,
+            user=user,
+            query=query,
+            location=location,
+            remote=remote,
+            source_filter=source_filter,
+            min_score=min_score,
+            sort_by=sort_by,
+            india_only=india_only,
+            match_roles=match_roles,
+            page=1,
+            page_size=100,
+            auto_sync_if_low=False,
+        )
+        return data["jobs"]
 
     @staticmethod
     async def save_job(db: AsyncSession, user: User, job_id: str) -> dict:

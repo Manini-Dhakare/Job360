@@ -8,6 +8,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 
 from app.core.database import Base
 from app.modules.auth.models import User
+from app.modules.jobs.models import Job
 from app.modules.jobs.aggregators import (
     fetch_adzuna_india,
     fetch_jsearch_india,
@@ -113,6 +114,8 @@ async def test_provider_fetchers_filter_non_india_and_keep_posted_at():
                 },
             )
         if "jooble.org" in url:
+            if b'"page": "2"' in request.content or b'"page":"2"' in request.content:
+                return httpx.Response(200, json={"jobs": []})
             return httpx.Response(
                 200,
                 json={
@@ -273,5 +276,89 @@ async def test_tracker_create_applied_and_move_status():
         await TrackerService.update_status(db, user, created["app_id"], new_status="OFFER_RECEIVED")
         kanban_offer = await TrackerService.get_kanban(db, user)
         assert len(kanban_offer["OFFERED"]) == 1
+
+        second_job_id = jobs[1]["job_id"]
+        viewed = await TrackerService.create_application(db, user, second_job_id, "VIEWED", "Visited portal")
+        assert viewed["status"] == "VIEWED"
+        kanban_viewed = await TrackerService.get_kanban(db, user)
+        assert len(kanban_viewed["VIEWED"]) == 1
+        assert len(kanban_viewed["WISHLIST"]) == 0
+
+        wishlisted = await TrackerService.update_status(db, user, viewed["app_id"], new_status="WISHLISTED")
+        assert wishlisted["status"] == "WISHLIST"
+        kanban_wish = await TrackerService.get_kanban(db, user)
+        assert len(kanban_wish["WISHLIST"]) == 1
+        assert len(kanban_wish["VIEWED"]) == 0
+
+        # Choosing "No" in confirmation popup moves even a previously applied/offered job to VIEWED
+        await TrackerService.update_status(db, user, viewed["app_id"], new_status="APPLIED")
+        moved_to_viewed = await TrackerService.create_application(db, user, second_job_id, "VIEWED", "Viewed on portal")
+        assert moved_to_viewed["status"] == "VIEWED"
+        kanban_after_no = await TrackerService.get_kanban(db, user)
+        assert len(kanban_after_no["VIEWED"]) == 1
+        assert kanban_after_no["VIEWED"][0]["job_id"] == second_job_id
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_pagination_auto_expiry_and_throttled_sync():
+    from app.modules.jobs.service import _RECENT_SYNC_CACHE
+
+    _RECENT_SYNC_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="scale@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+        await JobService.ensure_seed_jobs(db)
+        # Add an old stale job (>90 days)
+        db.add(
+            Job(
+                title="Legacy Java Developer",
+                company_name="OldCorp",
+                description="Java",
+                location="Pune, India",
+                source_url="https://example.in/old",
+                source_platform="Naukri",
+                deduplication_hash="oldhash123456789012345678901234",
+                status="ACTIVE",
+                posted_at=datetime.utcnow() - timedelta(days=100),
+                synced_at=datetime.utcnow() - timedelta(days=100),
+            )
+        )
+        await db.commit()
+
+        closed = await JobService.expire_stale_jobs(db, days=90)
+        assert closed == 1
+
+        page1 = await JobService.search_jobs_paginated(
+            db, user=user, page=1, page_size=4, auto_sync_if_low=False
+        )
+        page2 = await JobService.search_jobs_paginated(
+            db, user=user, page=2, page_size=4, auto_sync_if_low=False
+        )
+        assert page1["total"] == 10
+        assert page1["total_pages"] == 3
+        assert len(page1["jobs"]) == 4
+        assert len(page2["jobs"]) == 4
+        assert page1["jobs"][0]["job_id"] != page2["jobs"][0]["job_id"]
+
+        # Test throttled on-demand sync cooldown
+        with patch(
+            "app.modules.jobs.service.JobService.sync_external_sources",
+            new=AsyncMock(return_value=1),
+        ) as mocked_sync:
+            first_call = await JobService._maybe_sync_on_demand(db, "Rust Developer")
+            second_call = await JobService._maybe_sync_on_demand(db, "Rust Developer")
+            assert first_call == 1
+            assert second_call == 0
+            assert mocked_sync.await_count == 1
 
     await engine.dispose()

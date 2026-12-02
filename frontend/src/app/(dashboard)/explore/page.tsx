@@ -1,9 +1,10 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  BadgeCheck,
   Bookmark,
   BrainCircuit,
   Building2,
@@ -11,10 +12,13 @@ import {
   Clock,
   Compass,
   ExternalLink,
-  Globe,
+  Heart,
   Kanban,
+  LayoutGrid,
+  List as ListIcon,
   MapPin,
   RefreshCw,
+  Rows3,
   Search,
   SlidersHorizontal,
   X,
@@ -60,6 +64,18 @@ interface ExploreJob {
   missing_skills: string[];
 }
 
+function formatInrSalary(min?: number | null, max?: number | null): string | null {
+  const fmt = (val: number) => {
+    if (val >= 100000) return `₹${(val / 100000).toFixed(val % 100000 === 0 ? 0 : 1)}L`;
+    if (val >= 1000) return `₹${Math.round(val / 1000)}K`;
+    return `₹${val}`;
+  };
+  if (min && max && max > min) return `${fmt(min)} - ${fmt(max)}`;
+  if (min) return `${fmt(min)}+`;
+  if (max) return `Up to ${fmt(max)}`;
+  return null;
+}
+
 export default function ExplorePage() {
   const router = useRouter();
   const [jobs, setJobs] = useState<ExploreJob[]>([]);
@@ -73,7 +89,11 @@ export default function ExplorePage() {
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(true);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
+  const [page, setPage] = useState(1);
+  const [totalJobs, setTotalJobs] = useState(0);
+  const [totalPages, setTotalPages] = useState(1);
   const [sortBy, setSortBy] = useState<"best_match" | "ats_score" | "recent">("best_match");
+  const [viewMode, setViewMode] = useState<"grid" | "list" | "compact">("grid");
   const [trackMessage, setTrackMessage] = useState<{
     text: string;
     isError?: boolean;
@@ -81,23 +101,47 @@ export default function ExplorePage() {
   } | null>(null);
   const [initialized, setInitialized] = useState(false);
   const [appliedJobIds, setAppliedJobIds] = useState<Set<string>>(new Set());
+  const [viewedJobIds, setViewedJobIds] = useState<Set<string>>(new Set());
+  const [trackedOtherIds, setTrackedOtherIds] = useState<Set<string>>(new Set());
   const [pendingApply, setPendingApply] = useState<PendingApplyJob | null>(null);
   const [confirmingApply, setConfirmingApply] = useState(false);
+  const kanbanLoadPromiseRef = useRef<Promise<{
+    appliedIds: Set<string>;
+    viewedIds: Set<string>;
+    otherIds: Set<string>;
+  }> | null>(null);
 
-  const loadAppliedJobIds = async () => {
-    try {
-      const res = await apiClient.get("/applications/kanban");
-      const cols = res.data?.data || {};
-      const ids = new Set<string>();
-      for (const key of ["APPLIED", "INTERVIEWING", "OFFERED"]) {
-        for (const card of cols[key] || []) {
-          if (card?.job_id) ids.add(card.job_id);
+  const loadAppliedJobIds = () => {
+    const promise = (async () => {
+      const appliedIds = new Set<string>();
+      const viewedIds = new Set<string>();
+      const otherIds = new Set<string>();
+      try {
+        const res = await apiClient.get("/applications/kanban");
+        const cols = res.data?.data || {};
+        for (const key of ["APPLIED", "INTERVIEWING", "OFFERED"]) {
+          for (const card of cols[key] || []) {
+            if (card?.job_id) appliedIds.add(card.job_id);
+          }
         }
+        for (const card of cols.VIEWED || []) {
+          if (card?.job_id) viewedIds.add(card.job_id);
+        }
+        for (const key of ["WISHLIST", "REJECTED", "ARCHIVE"]) {
+          for (const card of cols[key] || []) {
+            if (card?.job_id) otherIds.add(card.job_id);
+          }
+        }
+        setAppliedJobIds(appliedIds);
+        setViewedJobIds(viewedIds);
+        setTrackedOtherIds(otherIds);
+      } catch {
+        // Non-fatal if user has no tracked applications yet
       }
-      setAppliedJobIds(ids);
-    } catch {
-      // Non-fatal if user has no tracked applications yet
-    }
+      return { appliedIds, viewedIds, otherIds };
+    })();
+    kanbanLoadPromiseRef.current = promise;
+    return promise;
   };
 
   const checkPendingApply = () => {
@@ -125,22 +169,37 @@ export default function ExplorePage() {
     };
     const handleWindowFocus = () => checkPendingApply();
 
+    const handleEscapeKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setSelected(null);
+      }
+    };
+
     document.addEventListener("visibilitychange", handleReturnToTab);
     window.addEventListener("focus", handleWindowFocus);
+    window.addEventListener("keydown", handleEscapeKey);
     return () => {
       document.removeEventListener("visibilitychange", handleReturnToTab);
       window.removeEventListener("focus", handleWindowFocus);
+      window.removeEventListener("keydown", handleEscapeKey);
     };
   }, []);
 
-  const fetchJobs = async (overrideQuery?: string, overrideLocation?: string) => {
+  const fetchJobs = async (
+    overrideQuery?: string,
+    overrideLocation?: string,
+    overridePage?: number
+  ) => {
     setLoading(true);
     try {
       const q = overrideQuery !== undefined ? overrideQuery : query;
       const loc = overrideLocation !== undefined ? overrideLocation : location;
-      const params: Record<string, string | boolean> = {
+      const activePage = overridePage !== undefined ? overridePage : page;
+      const params: Record<string, string | number | boolean> = {
         sort_by: sortBy,
         match_roles: myRolesOnly,
+        page: activePage,
+        page_size: 20,
       };
       if (q.trim()) params.query = q.trim();
       if (loc.trim()) params.location = loc.trim();
@@ -148,17 +207,17 @@ export default function ExplorePage() {
       if (remoteOnly) params.remote = true;
 
       const res = await apiClient.get("/jobs/search", { params });
-      const list: ExploreJob[] = res.data.data?.jobs || [];
-      const roles: string[] = res.data.data?.target_roles || [];
+      const payload = res.data.data || {};
+      const list: ExploreJob[] = payload.jobs || [];
+      const roles: string[] = payload.target_roles || [];
       setTargetRoles(roles);
-      setJobs(list);
-      if (list.length > 0) {
-        setSelected((prev) =>
-          prev ? list.find((j) => j.job_id === prev.job_id) || list[0] : list[0]
-        );
-      } else {
-        setSelected(null);
+      setTotalJobs(payload.total ?? list.length);
+      setTotalPages(payload.total_pages ?? 1);
+      if (payload.page && payload.page !== page) {
+        setPage(payload.page);
       }
+      setJobs(list);
+      setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
     } finally {
       setLoading(false);
     }
@@ -172,22 +231,31 @@ export default function ExplorePage() {
       if (q) setQuery(q);
       if (loc) setLocation(loc);
       setInitialized(true);
-      fetchJobs(q, loc);
+      fetchJobs(q, loc, 1);
       return;
     }
-    fetchJobs();
+    setPage(1);
+    fetchJobs(undefined, undefined, 1);
   }, [sortBy, remoteOnly, sourceFilter, myRolesOnly]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    fetchJobs();
+    setPage(1);
+    fetchJobs(undefined, undefined, 1);
+  };
+
+  const handlePageChange = (nextPage: number) => {
+    if (nextPage < 1 || nextPage > totalPages || nextPage === page) return;
+    setPage(nextPage);
+    fetchJobs(undefined, undefined, nextPage);
   };
 
   const handleSyncLive = async () => {
     setSyncing(true);
     try {
+      const syncParams = query.trim() ? { query: query.trim() } : undefined;
       const res = await apiClient.post("/jobs/sync", null, {
-        params: { query: query.trim() || "Software Engineer" },
+        params: syncParams,
       });
       const inserted = res.data?.data?.inserted ?? 0;
       await fetchJobs();
@@ -222,25 +290,67 @@ export default function ExplorePage() {
       ExploreJob,
       "job_id" | "title" | "source_name" | "best_match_score" | "ats_score"
     >,
-    status: "WISHLIST" | "APPLIED"
+    status: "WISHLIST" | "VIEWED" | "APPLIED"
   ): Promise<boolean> => {
     try {
+      const actionVerb =
+        status === "APPLIED"
+          ? "Applied via"
+          : status === "VIEWED"
+          ? "Viewed on"
+          : "Wishlisted from";
       await apiClient.post("/applications", {
         job_id: job.job_id,
         status,
-        notes: `Applied via ${job.source_name} (Best Match ${Math.round(
+        notes: `${actionVerb} ${job.source_name} (Best Match ${Math.round(
           job.best_match_score
         )}%, ATS ${Math.round(job.ats_score)}%)`,
       });
       if (status === "APPLIED") {
         setAppliedJobIds((prev) => new Set(prev).add(job.job_id));
+        setViewedJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
+        setTrackedOtherIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
+      } else if (status === "VIEWED") {
+        setViewedJobIds((prev) => new Set(prev).add(job.job_id));
+        setAppliedJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
+        setTrackedOtherIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
+      } else {
+        setTrackedOtherIds((prev) => new Set(prev).add(job.job_id));
+        setViewedJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
+        setAppliedJobIds((prev) => {
+          const next = new Set(prev);
+          next.delete(job.job_id);
+          return next;
+        });
       }
       setTrackMessage({
         text:
           status === "APPLIED"
             ? `Logged "${job.title}" to Applied in Application Tracker!`
-            : `Saved "${job.title}" to Wishlist in Tracker!`,
-        showTrackerLink: status === "APPLIED",
+            : status === "VIEWED"
+            ? `Moved "${job.title}" to Viewed in Application Tracker!`
+            : `Saved "${job.title}" to Wishlisted in Application Tracker!`,
+        showTrackerLink: true,
       });
       setTimeout(() => setTrackMessage(null), 5000);
       return true;
@@ -255,7 +365,52 @@ export default function ExplorePage() {
     }
   };
 
+  const logViewedJob = async (
+    job: ExploreJob,
+    notePrefix: string,
+    skipIfWishlisted: boolean
+  ) => {
+    const initialSets = kanbanLoadPromiseRef.current
+      ? await kanbanLoadPromiseRef.current
+      : null;
+    const isApplied =
+      appliedJobIds.has(job.job_id) ||
+      Boolean(initialSets?.appliedIds.has(job.job_id));
+    const isOther =
+      trackedOtherIds.has(job.job_id) ||
+      Boolean(initialSets?.otherIds.has(job.job_id));
+    const alreadyViewed =
+      viewedJobIds.has(job.job_id) ||
+      Boolean(initialSets?.viewedIds.has(job.job_id));
+
+    if (isApplied || alreadyViewed || (skipIfWishlisted && isOther)) {
+      return;
+    }
+
+    try {
+      const res = await apiClient.post("/applications", {
+        job_id: job.job_id,
+        status: "VIEWED",
+        notes: `${notePrefix} ${job.source_name} (Best Match ${Math.round(
+          job.best_match_score
+        )}%, ATS ${Math.round(job.ats_score)}%)`,
+      });
+      const savedStatus = res.data?.data?.status;
+      if (savedStatus === "VIEWED") {
+        setViewedJobIds((prev) => new Set(prev).add(job.job_id));
+      }
+    } catch {
+      // Non-fatal background viewed log
+    }
+  };
+
+  const handleSelectJob = (job: ExploreJob) => {
+    setSelected(job);
+    void logViewedJob(job, "Viewed profile from", true);
+  };
+
   const handleApplyRedirect = (job: ExploreJob) => {
+    void logViewedJob(job, "Visited", true);
     const payload: PendingApplyJob = {
       job_id: job.job_id,
       title: job.title,
@@ -278,7 +433,7 @@ export default function ExplorePage() {
     setPendingApply(null);
   };
 
-  const handleConfirmPendingApply = async (choice: "APPLIED" | "WISHLIST" | "DISMISS") => {
+  const handleConfirmPendingApply = async (choice: "APPLIED" | "VIEWED" | "DISMISS") => {
     if (!pendingApply) return;
     if (choice === "DISMISS") {
       clearPendingApply();
@@ -299,7 +454,7 @@ export default function ExplorePage() {
     <div className="space-y-6">
       <PageHeader
         title="Explore India Jobs"
-        badge={<Badge variant="indigo">{jobs.length} India Roles</Badge>}
+        badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
         description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
         actions={
           <Button
@@ -390,27 +545,81 @@ export default function ExplorePage() {
           </div>
         </form>
 
-        {targetRoles.length > 0 && (
-          <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
-            <div className="flex flex-wrap items-center gap-1.5 text-xs text-brand-muted">
-              <span className="font-semibold text-brand-slate">
-                {myRolesOnly ? "Filtered for your registered roles:" : "Your registered roles:"}
+        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex flex-wrap items-center gap-2 min-w-0">
+            {targetRoles.length > 0 ? (
+              <>
+                <div className="flex flex-wrap items-center gap-1.5 text-xs text-brand-muted">
+                  <span className="font-semibold text-brand-slate">
+                    {myRolesOnly ? "Filtered for your registered roles:" : "Your registered roles:"}
+                  </span>
+                  {targetRoles.map((role) => (
+                    <Badge key={role} variant={myRolesOnly ? "indigo" : "default"}>
+                      {role}
+                    </Badge>
+                  ))}
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMyRolesOnly((prev) => !prev)}
+                  className="text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+                >
+                  {myRolesOnly ? "Show all roles instead" : "Filter to my roles only"}
+                </button>
+              </>
+            ) : (
+              <span className="text-xs text-brand-muted">
+                Showing {jobs.length} of {totalJobs} matching India jobs
               </span>
-              {targetRoles.map((role) => (
-                <Badge key={role} variant={myRolesOnly ? "indigo" : "default"}>
-                  {role}
-                </Badge>
-              ))}
-            </div>
+            )}
+          </div>
+
+          <div
+            role="group"
+            aria-label="Job display view mode"
+            className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80 gap-1 shrink-0"
+          >
             <button
               type="button"
-              onClick={() => setMyRolesOnly((prev) => !prev)}
-              className="text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+              onClick={() => setViewMode("grid")}
+              aria-label="Grid View"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                viewMode === "grid"
+                  ? "bg-brand-indigo text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
             >
-              {myRolesOnly ? "Show all roles instead" : "Filter to my roles only"}
+              <LayoutGrid className="w-3.5 h-3.5" />
+              <span>Grid View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("list")}
+              aria-label="List View"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                viewMode === "list"
+                  ? "bg-brand-indigo text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <ListIcon className="w-3.5 h-3.5" />
+              <span>List View</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setViewMode("compact")}
+              aria-label="Compact View"
+              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
+                viewMode === "compact"
+                  ? "bg-brand-indigo text-white shadow-xs"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Rows3 className="w-3.5 h-3.5" />
+              <span>Compact View</span>
             </button>
           </div>
-        )}
+        </div>
       </Card>
 
       {trackMessage && (
@@ -442,258 +651,596 @@ export default function ExplorePage() {
       )}
 
       {loading ? (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-          <div className="lg:col-span-5 space-y-3">
-            {[1, 2, 3, 4].map((n) => (
-              <Skeleton key={n} className="h-28 w-full rounded-2xl" />
-            ))}
-          </div>
-          <div className="lg:col-span-7">
-            <Skeleton className="h-[460px] w-full rounded-2xl" />
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+          {[1, 2, 3, 4, 5, 6].map((n) => (
+            <Skeleton key={n} className="h-64 w-full rounded-2xl" />
+          ))}
         </div>
       ) : jobs.length === 0 ? (
         <EmptyState
           icon={<Compass className="w-6 h-6" />}
           title="No jobs match your current filters"
-          description="Try clearing your search filters or click Sync Live Portals to pull fresh opportunities."
+          description="Try clearing your search filters or click Sync Live India Jobs to pull fresh opportunities."
           action={
             <Button variant="outline" onClick={handleSyncLive}>
               <RefreshCw className="w-4 h-4" />
-              Sync Live Portals
+              Sync Live India Jobs
             </Button>
           }
         />
       ) : (
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start">
-          {/* Left Column: Job Feed */}
-          <div className="lg:col-span-5 space-y-3 lg:max-h-[74vh] lg:overflow-y-auto lg:pr-1">
-            {jobs.map((job) => {
-              const isSelected = selected?.job_id === job.job_id;
-              return (
-                <div
-                  key={job.job_id}
-                  onClick={() => setSelected(job)}
-                  className={`p-4 rounded-2xl border bg-white cursor-pointer transition-all duration-150 space-y-3 ${
-                    isSelected
-                      ? "border-brand-indigo ring-2 ring-brand-indigo/15 shadow-saas"
-                      : "border-slate-200/90 hover:border-indigo-200 shadow-2xs"
-                  }`}
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <div className="min-w-0">
-                      <h3 className="font-bold text-sm text-brand-slate leading-snug truncate">
-                        {job.title}
-                      </h3>
-                      <p className="text-xs text-brand-muted mt-1 flex items-center gap-1.5 truncate">
-                        <Building2 className="w-3.5 h-3.5 shrink-0 text-slate-400" />
-                        <span className="font-medium text-slate-700">{job.company_name}</span>
-                        <span>&bull;</span>
-                        <span className="truncate">{job.location}</span>
-                      </p>
+        <div className="space-y-6">
+          {viewMode === "grid" ? (
+            /* 3-Column Job Card Grid (Screenshot 1 format) */
+            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
+              {jobs.map((job) => {
+                const isSelected = selected?.job_id === job.job_id;
+                const salaryLabel = formatInrSalary(job.salary_min, job.salary_max);
+                const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
+                const isApplied = appliedJobIds.has(job.job_id);
+                const isViewed = !isApplied && viewedJobIds.has(job.job_id);
+
+                return (
+                  <div
+                    key={job.job_id}
+                    onClick={() => handleSelectJob(job)}
+                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-150 flex flex-col justify-between gap-4 ${
+                      isSelected
+                        ? "bg-brand-indigo text-white border-brand-indigo shadow-xl"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-lg shadow-2xs"
+                    }`}
+                  >
+                    {/* Top Row: Avatar + Date Pill + Bookmark */}
+                    <div className="space-y-3.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div
+                            className={`w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-sm shrink-0 ${
+                              isSelected
+                                ? "bg-white text-brand-indigo"
+                                : "bg-brand-indigo text-white group-hover:bg-indigo-700 transition-colors"
+                            }`}
+                          >
+                            {companyInitial}
+                          </div>
+                          <span
+                            className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium border truncate ${
+                              isSelected
+                                ? "bg-indigo-700/80 border-indigo-400/50 text-white"
+                                : "bg-slate-50 border-slate-200 text-slate-600"
+                            }`}
+                          >
+                            {formatPostedTimestamp(job.posted_at)}
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleToggleSave(job);
+                          }}
+                          aria-label={job.is_saved ? "Unsave job" : "Save job"}
+                          className={`w-9 h-9 rounded-full border flex items-center justify-center transition shrink-0 cursor-pointer ${
+                            job.is_saved
+                              ? "bg-indigo-50 border-indigo-200 text-brand-indigo"
+                              : isSelected
+                              ? "border-indigo-300/60 text-white hover:bg-indigo-700"
+                              : "border-slate-200 text-brand-indigo/70 hover:text-brand-indigo hover:bg-indigo-50"
+                          }`}
+                        >
+                          <Bookmark className={`w-4 h-4 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
+                        </button>
+                      </div>
+
+                      {/* Company + Verified + Job Title */}
+                      <div className="space-y-1">
+                        <p
+                          className={`text-xs font-semibold flex items-center gap-1.5 ${
+                            isSelected ? "text-indigo-100" : "text-slate-600"
+                          }`}
+                        >
+                          <span className="truncate">{job.company_name}</span>
+                          <BadgeCheck className={`w-4 h-4 shrink-0 ${isSelected ? "text-emerald-300" : "text-emerald-500"}`} />
+                        </p>
+                        <h3 className="text-lg font-extrabold leading-snug line-clamp-2">
+                          {job.title}
+                        </h3>
+                      </div>
+
+                      {/* Compact Tags + Salary / Location */}
+                      <div className="space-y-1.5">
+                        <div
+                          className={`flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs ${
+                            isSelected ? "text-indigo-100" : "text-brand-muted"
+                          }`}
+                        >
+                          <span>{job.is_remote ? "Remote" : "On-site"}</span>
+                          <span>&bull;</span>
+                          <span>{job.min_yoe > 0 ? `${job.min_yoe}+ yrs` : "Entry / Any"}</span>
+                          <span>&bull;</span>
+                          <span className="truncate">{job.source_name}</span>
+                        </div>
+                        <p
+                          className={`text-xs font-semibold truncate ${
+                            isSelected ? "text-white" : "text-slate-700"
+                          }`}
+                        >
+                          {salaryLabel ? `${salaryLabel}  •  ${job.location}` : job.location}
+                        </p>
+                      </div>
                     </div>
-                    <button
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        handleToggleSave(job);
-                      }}
-                      aria-label={job.is_saved ? "Unsave job" : "Save job"}
-                      className={`p-2 rounded-xl border transition shrink-0 cursor-pointer ${
-                        job.is_saved
-                          ? "bg-indigo-50 border-indigo-200 text-brand-indigo"
-                          : "border-slate-200 text-slate-400 hover:text-brand-slate hover:bg-slate-50"
+
+                    {/* Card Footer: Match/ATS & Details Pill Button */}
+                    <div
+                      className={`pt-3.5 border-t flex items-center justify-between gap-2 ${
+                        isSelected ? "border-indigo-400/40" : "border-slate-100"
                       }`}
                     >
-                      <Bookmark className={`w-4 h-4 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
-                    </button>
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2">
-                    <MatchScorePill score={job.best_match_score} />
-                    <Badge variant="indigo" className="tabular-nums">
-                      ATS: {Math.round(job.ats_score)}%
-                    </Badge>
-                    <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium bg-slate-100 text-slate-600">
-                      <Globe className="w-3 h-3" />
-                      {job.source_name}
-                    </span>
-                    {appliedJobIds.has(job.job_id) && (
-                      <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        <CheckCircle2 className="w-3 h-3" />
-                        Applied
-                      </span>
-                    )}
-                  </div>
-
-                  <div className="flex items-center gap-1.5 text-[11px] text-brand-muted">
-                    <Clock className="w-3 h-3 shrink-0 text-slate-400" />
-                    <span>Posted {formatPostedTimestamp(job.posted_at)}</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          {/* Right Column: Job Detail & ATS Match Drawer */}
-          {selected && (
-            <Card className="lg:col-span-7 p-6 space-y-6 lg:sticky lg:top-20">
-              <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-                <div className="space-y-1.5">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <Badge variant="indigo">{selected.source_name}</Badge>
-                    {appliedJobIds.has(selected.job_id) && (
-                      <Badge variant="emerald">Applied in Tracker</Badge>
-                    )}
-                  </div>
-                  <h2 className="text-xl font-extrabold text-brand-slate tracking-tight">
-                    {selected.title}
-                  </h2>
-                  <p className="text-sm text-brand-muted">
-                    <span className="font-medium text-slate-700">{selected.company_name}</span>{" "}
-                    &bull; {selected.location}
-                    {selected.is_remote ? " • Remote" : ""}
-                  </p>
-                  <p className="text-xs text-brand-muted flex items-center gap-1.5 pt-0.5">
-                    <Clock className="w-3.5 h-3.5 text-slate-400" />
-                    <span>Posted {formatPostedTimestamp(selected.posted_at)}</span>
-                  </p>
-                </div>
-
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    variant="primary"
-                    onClick={() => handleApplyRedirect(selected)}
-                  >
-                    {appliedJobIds.has(selected.job_id)
-                      ? "Re-open Portal"
-                      : "Apply on Portal"}
-                    <ExternalLink className="w-4 h-4" />
-                  </Button>
-                  <Button
-                    variant="outline"
-                    onClick={() => handleTrackApplication(selected, "WISHLIST")}
-                  >
-                    + Wishlist
-                  </Button>
-                </div>
-              </div>
-
-              {/* Best Match & ATS Breakdown */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
-                  <p className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wider">
-                    Best Match
-                  </p>
-                  <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-0.5">
-                    {Math.round(selected.best_match_score)}%
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200/80">
-                  <p className="text-[11px] font-semibold text-indigo-800 uppercase tracking-wider">
-                    ATS Score
-                  </p>
-                  <p className="text-2xl font-extrabold text-brand-indigo tabular-nums mt-0.5">
-                    {Math.round(selected.ats_score)}%
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                  <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
-                    Role Fit
-                  </p>
-                  <p className="text-2xl font-extrabold text-brand-slate tabular-nums mt-0.5">
-                    {Math.round(selected.job_match_score)}%
-                  </p>
-                </div>
-                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
-                  <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
-                    CV Alignment
-                  </p>
-                  <p className="text-2xl font-extrabold text-brand-slate tabular-nums mt-0.5">
-                    {Math.round(selected.resume_match_score)}%
-                  </p>
-                </div>
-              </div>
-
-              {/* Matched & Missing Skills */}
-              <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                <div className="p-4 rounded-2xl bg-emerald-50/40 border border-emerald-200/70 space-y-2.5">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
-                    <CheckCircle2 className="w-4 h-4" />
-                    Matched Skills ({selected.matched_skills.length})
-                  </h4>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selected.matched_skills.length === 0 ? (
-                      <span className="text-xs text-brand-muted">
-                        Upload a resume in Resume Studio to see matched skills.
-                      </span>
-                    ) : (
-                      selected.matched_skills.map((s) => (
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <MatchScorePill score={job.best_match_score} />
                         <span
-                          key={s}
-                          className="px-2.5 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-xs font-medium"
+                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
+                            isSelected
+                              ? "bg-white/20 text-white"
+                              : "bg-indigo-50 text-brand-indigo"
+                          }`}
                         >
-                          {s}
+                          ATS {Math.round(job.ats_score)}%
                         </span>
-                      ))
-                    )}
-                  </div>
-                </div>
+                        {isApplied && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            <CheckCircle2 className="w-3 h-3" />
+                            Applied
+                          </span>
+                        )}
+                        {isViewed && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+                            Viewed
+                          </span>
+                        )}
+                      </div>
 
-                <div className="p-4 rounded-2xl bg-amber-50/40 border border-amber-200/70 space-y-2.5">
-                  <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
-                    <AlertCircle className="w-4 h-4" />
-                    Missing ATS Keywords ({selected.missing_skills.length})
-                  </h4>
-                  <div className="flex flex-wrap gap-1.5">
-                    {selected.missing_skills.length === 0 ? (
-                      <span className="text-xs text-emerald-700 font-medium">
-                        Great! No major skill gaps detected.
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectJob(job);
+                        }}
+                        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition shrink-0 cursor-pointer ${
+                          isSelected
+                            ? "bg-white text-brand-indigo hover:bg-indigo-50"
+                            : "bg-brand-indigo text-white hover:bg-indigo-700"
+                        }`}
+                      >
+                        Details
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          ) : viewMode === "list" ? (
+            /* Full-Width List View */
+            <div className="space-y-3">
+              {jobs.map((job) => {
+                const isSelected = selected?.job_id === job.job_id;
+                const salaryLabel = formatInrSalary(job.salary_min, job.salary_max);
+                const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
+                const isApplied = appliedJobIds.has(job.job_id);
+                const isViewed = !isApplied && viewedJobIds.has(job.job_id);
+
+                return (
+                  <div
+                    key={job.job_id}
+                    onClick={() => handleSelectJob(job)}
+                    className={`rounded-2xl border p-4 sm:p-5 cursor-pointer transition-all duration-150 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                      isSelected
+                        ? "bg-brand-indigo text-white border-brand-indigo shadow-lg"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-md shadow-2xs"
+                    }`}
+                  >
+                    <div className="flex items-start gap-3.5 min-w-0 flex-1">
+                      <div
+                        className={`w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-sm shrink-0 ${
+                          isSelected ? "bg-white text-brand-indigo" : "bg-brand-indigo text-white"
+                        }`}
+                      >
+                        {companyInitial}
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <span
+                            className={`text-xs font-semibold inline-flex items-center gap-1 ${
+                              isSelected ? "text-indigo-100" : "text-slate-600"
+                            }`}
+                          >
+                            {job.company_name}
+                            <BadgeCheck className={`w-3.5 h-3.5 ${isSelected ? "text-emerald-300" : "text-emerald-500"}`} />
+                          </span>
+                          <span
+                            className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
+                              isSelected
+                                ? "bg-indigo-700/80 border-indigo-400/50 text-white"
+                                : "bg-slate-50 border-slate-200 text-slate-600"
+                            }`}
+                          >
+                            {formatPostedTimestamp(job.posted_at)}
+                          </span>
+                        </div>
+                        <h3 className="text-base font-extrabold leading-snug">{job.title}</h3>
+                        <p
+                          className={`text-xs flex flex-wrap items-center gap-x-2.5 gap-y-1 ${
+                            isSelected ? "text-indigo-100" : "text-brand-muted"
+                          }`}
+                        >
+                          <span>{job.is_remote ? "Remote" : "On-site"}</span>
+                          <span>&bull;</span>
+                          <span>{job.min_yoe > 0 ? `${job.min_yoe}+ yrs` : "Entry / Any"}</span>
+                          <span>&bull;</span>
+                          <span>{job.source_name}</span>
+                          <span>&bull;</span>
+                          <span className={`font-semibold ${isSelected ? "text-white" : "text-slate-700"}`}>
+                            {salaryLabel ? `${salaryLabel}  •  ${job.location}` : job.location}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <MatchScorePill score={job.best_match_score} />
+                      <span
+                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full tabular-nums ${
+                          isSelected ? "bg-white/20 text-white" : "bg-indigo-50 text-brand-indigo"
+                        }`}
+                      >
+                        ATS {Math.round(job.ats_score)}%
                       </span>
-                    ) : (
-                      selected.missing_skills.map((s) => (
-                        <span
-                          key={s}
-                          className="px-2.5 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-800 text-xs font-medium"
-                        >
-                          {s}
+                      {isApplied && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          <CheckCircle2 className="w-3 h-3" />
+                          Applied
                         </span>
-                      ))
-                    )}
+                      )}
+                      {isViewed && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+                          Viewed
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleSave(job);
+                        }}
+                        aria-label={job.is_saved ? "Unsave job" : "Save job"}
+                        className={`w-8 h-8 rounded-full border flex items-center justify-center transition cursor-pointer ${
+                          job.is_saved
+                            ? "bg-indigo-50 border-indigo-200 text-brand-indigo"
+                            : isSelected
+                            ? "border-indigo-300/60 text-white hover:bg-indigo-700"
+                            : "border-slate-200 text-brand-indigo/70 hover:text-brand-indigo hover:bg-indigo-50"
+                        }`}
+                      >
+                        <Bookmark className={`w-4 h-4 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectJob(job);
+                        }}
+                        className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
+                          isSelected
+                            ? "bg-white text-brand-indigo hover:bg-indigo-50"
+                            : "bg-brand-indigo text-white hover:bg-indigo-700"
+                        }`}
+                      >
+                        Details
+                      </button>
+                    </div>
                   </div>
-                </div>
-              </div>
+                );
+              })}
+            </div>
+          ) : (
+            /* High-Density Compact View */
+            <div className="rounded-2xl bg-white border border-slate-200/90 divide-y divide-slate-100 overflow-hidden shadow-2xs">
+              {jobs.map((job) => {
+                const isSelected = selected?.job_id === job.job_id;
+                const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
+                const isApplied = appliedJobIds.has(job.job_id);
+                const isViewed = !isApplied && viewedJobIds.has(job.job_id);
 
-              {/* Job Description */}
-              <div className="space-y-2">
-                <h4 className="text-sm font-bold text-brand-slate">Job Description</h4>
-                <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
-                  {selected.description}
+                return (
+                  <div
+                    key={job.job_id}
+                    onClick={() => handleSelectJob(job)}
+                    className={`px-4 py-2.5 cursor-pointer transition flex flex-wrap sm:flex-nowrap items-center justify-between gap-3 ${
+                      isSelected
+                        ? "bg-indigo-50/90 text-brand-slate"
+                        : "hover:bg-slate-50/80 text-brand-slate"
+                    }`}
+                  >
+                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                      <div className="w-7 h-7 rounded-full bg-brand-indigo text-white text-xs font-bold flex items-center justify-center shrink-0">
+                        {companyInitial}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-2 min-w-0">
+                          <h3 className="text-sm font-bold text-slate-900 truncate">
+                            {job.title}
+                          </h3>
+                          <span className="text-xs font-medium text-slate-500 truncate hidden md:inline">
+                            &bull; {job.company_name}
+                          </span>
+                        </div>
+                        <p className="text-[11px] text-slate-500 flex flex-wrap items-center gap-1.5 truncate">
+                          <span className="md:hidden font-medium">{job.company_name} &bull;</span>
+                          <span>{job.location}</span>
+                          <span>&bull;</span>
+                          <span>{job.source_name}</span>
+                          <span>&bull;</span>
+                          <span>{formatPostedTimestamp(job.posted_at)}</span>
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center gap-2 shrink-0">
+                      <MatchScorePill score={job.best_match_score} />
+                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-indigo tabular-nums">
+                        ATS {Math.round(job.ats_score)}%
+                      </span>
+                      {isApplied && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                          Applied
+                        </span>
+                      )}
+                      {isViewed && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200">
+                          Viewed
+                        </span>
+                      )}
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleToggleSave(job);
+                        }}
+                        aria-label={job.is_saved ? "Unsave job" : "Save job"}
+                        className="p-1.5 rounded-full text-brand-indigo/75 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
+                      >
+                        <Bookmark className={`w-3.5 h-3.5 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleSelectJob(job);
+                        }}
+                        className="px-3 py-1 rounded-full bg-brand-indigo text-white hover:bg-indigo-700 text-[11px] font-semibold transition cursor-pointer"
+                      >
+                        Details
+                      </button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
+
+          {totalPages > 1 && (
+            <div className="flex items-center justify-between pt-2">
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page <= 1}
+                onClick={() => handlePageChange(page - 1)}
+              >
+                Previous
+              </Button>
+              <span className="text-xs font-semibold text-brand-muted tabular-nums">
+                Page {page} of {totalPages}
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={page >= totalPages}
+                onClick={() => handlePageChange(page + 1)}
+              >
+                Next
+              </Button>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Job Detail & Apply Modal Window (Screenshot 2 format) */}
+      {selected && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) setSelected(null);
+          }}
+          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
+        >
+          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
+              <div className="space-y-1.5 pr-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Badge variant="indigo">{selected.source_name}</Badge>
+                  {appliedJobIds.has(selected.job_id) && (
+                    <Badge variant="emerald">Applied in Tracker</Badge>
+                  )}
+                  {!appliedJobIds.has(selected.job_id) &&
+                    viewedJobIds.has(selected.job_id) && (
+                      <Badge variant="default">Viewed in Tracker</Badge>
+                    )}
+                </div>
+                <h2 className="text-xl font-extrabold text-brand-slate tracking-tight">
+                  {selected.title}
+                </h2>
+                <p className="text-sm text-brand-muted">
+                  <span className="font-medium text-slate-700">{selected.company_name}</span>{" "}
+                  &bull; {selected.location}
+                  {selected.is_remote ? " • Remote" : ""}
+                </p>
+                <p className="text-xs text-brand-muted flex items-center gap-1.5 pt-0.5">
+                  <Clock className="w-3.5 h-3.5 text-slate-400" />
+                  <span>Posted {formatPostedTimestamp(selected.posted_at)}</span>
                 </p>
               </div>
 
-              {/* Footer Actions */}
-              <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-                <button
-                  onClick={() => router.push("/customizer")}
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-indigo transition cursor-pointer"
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="primary"
+                  onClick={() => handleApplyRedirect(selected)}
                 >
-                  <SlidersHorizontal className="w-4 h-4" />
-                  Tailor Resume in 2-Panel Customizer
-                </button>
-                <button
-                  onClick={() =>
-                    router.push(
-                      `/interview?company=${encodeURIComponent(selected.company_name)}`
-                    )
-                  }
-                  className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+                  {appliedJobIds.has(selected.job_id)
+                    ? "Re-open Portal"
+                    : "Apply on Portal"}
+                  <ExternalLink className="w-4 h-4" />
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => handleTrackApplication(selected, "WISHLIST")}
                 >
-                  <BrainCircuit className="w-4 h-4" />
-                  Open {selected.company_name} Interview Prep
+                  <Heart
+                    className={`w-4 h-4 ${
+                      trackedOtherIds.has(selected.job_id)
+                        ? "fill-rose-500 text-rose-500"
+                        : "text-rose-500"
+                    }`}
+                  />
+                  Wishlist
+                </Button>
+                <button
+                  type="button"
+                  onClick={() => setSelected(null)}
+                  aria-label="Close job details"
+                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                >
+                  <X className="w-5 h-5" />
                 </button>
               </div>
-            </Card>
-          )}
+            </div>
+
+            {/* Best Match & ATS Breakdown */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
+                <p className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wider">
+                  Best Match
+                </p>
+                <p className="text-2xl font-extrabold text-emerald-700 tabular-nums mt-0.5">
+                  {Math.round(selected.best_match_score)}%
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200/80">
+                <p className="text-[11px] font-semibold text-indigo-800 uppercase tracking-wider">
+                  ATS Score
+                </p>
+                <p className="text-2xl font-extrabold text-brand-indigo tabular-nums mt-0.5">
+                  {Math.round(selected.ats_score)}%
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  Role Fit
+                </p>
+                <p className="text-2xl font-extrabold text-brand-slate tabular-nums mt-0.5">
+                  {Math.round(selected.job_match_score)}%
+                </p>
+              </div>
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                  CV Alignment
+                </p>
+                <p className="text-2xl font-extrabold text-brand-slate tabular-nums mt-0.5">
+                  {Math.round(selected.resume_match_score)}%
+                </p>
+              </div>
+            </div>
+
+            {/* Matched & Missing Skills */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+              <div className="p-4 rounded-2xl bg-emerald-50/40 border border-emerald-200/70 space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-emerald-800 flex items-center gap-1.5">
+                  <CheckCircle2 className="w-4 h-4" />
+                  Matched Skills ({selected.matched_skills.length})
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {selected.matched_skills.length === 0 ? (
+                    <span className="text-xs text-brand-muted">
+                      Upload a resume in Resume Studio to see matched skills.
+                    </span>
+                  ) : (
+                    selected.matched_skills.map((s) => (
+                      <span
+                        key={s}
+                        className="px-2.5 py-0.5 rounded-lg bg-white border border-emerald-200 text-emerald-800 text-xs font-medium"
+                      >
+                        {s}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+
+              <div className="p-4 rounded-2xl bg-amber-50/40 border border-amber-200/70 space-y-2.5">
+                <h4 className="text-xs font-bold uppercase tracking-wider text-amber-800 flex items-center gap-1.5">
+                  <AlertCircle className="w-4 h-4" />
+                  Missing ATS Keywords ({selected.missing_skills.length})
+                </h4>
+                <div className="flex flex-wrap gap-1.5">
+                  {selected.missing_skills.length === 0 ? (
+                    <span className="text-xs text-emerald-700 font-medium">
+                      Great! No major skill gaps detected.
+                    </span>
+                  ) : (
+                    selected.missing_skills.map((s) => (
+                      <span
+                        key={s}
+                        className="px-2.5 py-0.5 rounded-lg bg-white border border-amber-200 text-amber-800 text-xs font-medium"
+                      >
+                        {s}
+                      </span>
+                    ))
+                  )}
+                </div>
+              </div>
+            </div>
+
+            {/* Job Description */}
+            <div className="space-y-2">
+              <h4 className="text-sm font-bold text-brand-slate">Job Description</h4>
+              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+                {selected.description}
+              </p>
+            </div>
+
+            {/* Footer Actions */}
+            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+              <button
+                onClick={() => router.push("/customizer")}
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-indigo transition cursor-pointer"
+              >
+                <SlidersHorizontal className="w-4 h-4" />
+                Tailor Resume in 2-Panel Customizer
+              </button>
+              <button
+                onClick={() =>
+                  router.push(
+                    `/interview?company=${encodeURIComponent(selected.company_name)}`
+                  )
+                }
+                className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+              >
+                <BrainCircuit className="w-4 h-4" />
+                Open {selected.company_name} Interview Prep
+              </button>
+            </div>
+          </Card>
         </div>
       )}
 
@@ -713,7 +1260,7 @@ export default function ExplorePage() {
                   id="apply-confirm-title"
                   className="text-lg font-extrabold text-brand-slate pt-1"
                 >
-                  Did you apply for this job?
+                  Have you applied for this job?
                 </h3>
               </div>
               <button
@@ -734,11 +1281,10 @@ export default function ExplorePage() {
             </div>
 
             <p className="text-xs text-slate-600 leading-relaxed">
-              If you completed and submitted the form on{" "}
-              <span className="font-semibold">{pendingApply.source_name}</span>, select{" "}
-              <span className="font-semibold text-brand-slate">Yes, I applied</span> to move
-              this role into the <span className="font-semibold">Applied</span> column of your
-              Application Tracker.
+              Select <span className="font-semibold text-brand-slate">Yes</span> to move
+              this role into <span className="font-semibold">Applied</span>, or{" "}
+              <span className="font-semibold text-brand-slate">No</span> to automatically
+              move it to <span className="font-semibold">Viewed</span> in your Application Tracker.
             </p>
 
             <div className="flex flex-col sm:flex-row-reverse gap-2 pt-1">
@@ -749,19 +1295,13 @@ export default function ExplorePage() {
                 className="sm:flex-1"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                Yes, I applied
+                Yes
               </Button>
               <Button
                 variant="outline"
                 disabled={confirmingApply}
-                onClick={() => handleConfirmPendingApply("WISHLIST")}
-              >
-                Save to Wishlist
-              </Button>
-              <Button
-                variant="ghost"
-                disabled={confirmingApply}
-                onClick={() => handleConfirmPendingApply("DISMISS")}
+                onClick={() => handleConfirmPendingApply("VIEWED")}
+                className="sm:flex-1"
               >
                 No
               </Button>

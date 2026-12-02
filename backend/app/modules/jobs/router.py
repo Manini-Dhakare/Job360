@@ -26,11 +26,13 @@ async def search_jobs(
     sort_by: str = Query(default="best_match"),
     india_only: bool = Query(default=True),
     match_roles: bool = Query(default=True),
+    page: int = Query(default=1, ge=1),
+    page_size: int = Query(default=20, ge=1, le=100),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
     """Paginated India-focused job search filtered by candidate's selected roles."""
-    jobs = await JobService.search_jobs(
+    data = await JobService.search_jobs_paginated(
         db=db,
         user=current_user,
         query=query,
@@ -41,19 +43,26 @@ async def search_jobs(
         sort_by=sort_by,
         india_only=india_only,
         match_roles=match_roles,
+        page=page,
+        page_size=page_size,
+        auto_sync_if_low=True,
     )
-    target_roles = await JobService.get_user_target_roles(db, current_user)
-    return standard_success_response({"jobs": jobs, "total": len(jobs), "target_roles": target_roles})
+    return standard_success_response(data)
 
 
 @router.post("/sync")
 async def sync_jobs(
-    query: str = Query(default="Software Engineer"),
+    query: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Pull fresh listings from Greenhouse ATS & configured aggregator APIs."""
-    inserted = await JobService.sync_external_sources(db, query=query)
+    """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
+    target_roles = await JobService.get_user_target_roles(db, current_user)
+    primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
+    extra_queries = [] if (query and query.strip()) else target_roles[1:]
+    inserted = await JobService.sync_external_sources(
+        db, query=primary_query, extra_queries=extra_queries
+    )
     return standard_success_response({"inserted": inserted})
 
 

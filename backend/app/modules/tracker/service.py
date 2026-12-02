@@ -11,6 +11,7 @@ from app.modules.tracker.models import Application
 
 VALID_STATUSES = (
     "WISHLIST",
+    "VIEWED",
     "APPLIED",
     "PHONE_SCREEN",
     "TECH_INTERVIEW",
@@ -23,6 +24,8 @@ VALID_STATUSES = (
 
 def _normalize_status(raw_status: str) -> str:
     norm = raw_status.strip().upper()
+    if norm == "WISHLISTED":
+        return "WISHLIST"
     if norm == "INTERVIEWING":
         return "TECH_INTERVIEW"
     if norm in ("OFFER_RECEIVED", "OFFER RECEIVED"):
@@ -50,6 +53,7 @@ class TrackerService:
 
         columns: Dict[str, List[dict]] = {
             "WISHLIST": [],
+            "VIEWED": [],
             "APPLIED": [],
             "INTERVIEWING": [],
             "OFFERED": [],

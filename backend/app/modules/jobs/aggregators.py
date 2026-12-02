@@ -378,40 +378,42 @@ async def fetch_jooble_india(
     query: str,
     api_key: str,
 ) -> List[Dict[str, Any]]:
-    """Fetch India jobs via Jooble official API."""
+    """Fetch India jobs via Jooble official API (pages 1 and 2)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
     try:
-        resp = await client.post(
-            f"https://jooble.org/api/{api_key}",
-            json={"keywords": query, "location": "India"},
+        responses = await asyncio.gather(
+            client.post(f"https://jooble.org/api/{api_key}", json={"keywords": query, "location": "India", "page": "1"}),
+            client.post(f"https://jooble.org/api/{api_key}", json={"keywords": query, "location": "India", "page": "2"}),
+            return_exceptions=True,
         )
-        if resp.status_code != 200:
-            return []
-        for j in resp.json().get("jobs", [])[:20]:
-            loc = j.get("location") or "India"
-            title = strip_html(j.get("title") or "Software Engineer")
-            desc = strip_html(j.get("snippet") or title)
-            if not is_india_job(loc, title, desc):
+        for resp in responses:
+            if not isinstance(resp, httpx.Response) or resp.status_code != 200:
                 continue
+            for j in resp.json().get("jobs", []):
+                loc = j.get("location") or "India"
+                title = strip_html(j.get("title") or "Software Engineer")
+                desc = strip_html(j.get("snippet") or title)
+                if not is_india_job(loc, title, desc):
+                    continue
 
-            items.append(
-                {
-                    "company": j.get("company") or "Company",
-                    "domain": "",
-                    "source_name": j.get("source") or "Jooble India",
-                    "source_type": "API",
-                    "title": title,
-                    "location": _normalize_location(loc),
-                    "is_remote": "remote" in f"{title} {loc}".lower(),
-                    "salary_min": None,
-                    "salary_max": None,
-                    "source_url": j.get("link") or "https://in.jooble.org",
-                    "description": desc[:3500],
-                    "posted_at": parse_posted_at(j.get("updated")),
-                }
-            )
+                items.append(
+                    {
+                        "company": j.get("company") or "Company",
+                        "domain": "",
+                        "source_name": j.get("source") or "Jooble India",
+                        "source_type": "API",
+                        "title": title,
+                        "location": _normalize_location(loc),
+                        "is_remote": "remote" in f"{title} {loc}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": j.get("link") or "https://in.jooble.org",
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("updated")),
+                    }
+                )
     except Exception as exc:
         logger.warning(f"Jooble India fetch error: {exc}")
     return items

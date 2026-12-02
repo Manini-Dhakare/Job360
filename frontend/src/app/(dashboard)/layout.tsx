@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, Sparkles } from "lucide-react";
 import { Header } from "@/components/common/Header";
 import { Sidebar } from "@/components/common/Sidebar";
-import { apiClient, getStoredToken, setStoredToken } from "@/lib/api";
+import { apiClient, setStoredToken } from "@/lib/api";
 import { useUserStore } from "@/stores/user-store";
 
 export default function DashboardLayout({
@@ -22,11 +22,6 @@ export default function DashboardLayout({
   useEffect(() => {
     let active = true;
     const verifyAuth = async () => {
-      const token = getStoredToken();
-      if (!token) {
-        router.replace(`/login?next=${encodeURIComponent(pathname || "/explore")}`);
-        return;
-      }
       try {
         const res = await apiClient.get("/auth/me");
         if (!active) return;

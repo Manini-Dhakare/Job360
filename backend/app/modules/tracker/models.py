@@ -16,6 +16,7 @@ class Application(Base):
     status = Column(
         Enum(
             "WISHLIST",
+            "VIEWED",
             "APPLIED",
             "PHONE_SCREEN",
             "TECH_INTERVIEW",
