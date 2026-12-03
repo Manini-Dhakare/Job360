@@ -218,6 +218,13 @@ export default function ExplorePage() {
       }
       setJobs(list);
       setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
+    } catch {
+      setJobs([]);
+      setSelected(null);
+      setTrackMessage({
+        text: "Unable to reach the backend server. Make sure uvicorn is running on port 8000.",
+        isError: true,
+      });
     } finally {
       setLoading(false);
     }
@@ -266,6 +273,11 @@ export default function ExplorePage() {
             : "India portals are up to date — no new duplicates added.",
       });
       setTimeout(() => setTrackMessage(null), 4000);
+    } catch {
+      setTrackMessage({
+        text: "Failed to sync live jobs. Make sure the backend server is running on port 8000.",
+        isError: true,
+      });
     } finally {
       setSyncing(false);
     }

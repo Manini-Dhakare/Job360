@@ -15,6 +15,7 @@ import {
   CreditCard,
   Shield,
   Sparkles,
+  UserCircle,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui-store";
@@ -42,6 +43,7 @@ const NAV_GROUPS = [
   {
     label: "Account & System",
     items: [
+      { href: "/profile", label: "Profile", icon: UserCircle },
       { href: "/billing", label: "Billing & Credits", icon: CreditCard },
       { href: "/admin", label: "Admin Governance", icon: Shield },
     ],
