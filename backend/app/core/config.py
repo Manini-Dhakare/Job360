@@ -1,5 +1,5 @@
 """Application Configuration Management with Pydantic v2 Settings"""
-from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -8,6 +8,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+    AUTO_INIT_DB: bool = True
 
     # CORS
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -19,6 +20,21 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     DATABASE_URL: str = "sqlite+aiosqlite:///./job360_local.db"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Convert standard Render/Neon Postgres URLs to asyncpg-compatible URLs."""
+        if not isinstance(value, str):
+            return value
+        url = value.strip()
+        if url.startswith("postgres://"):
+            url = "postgresql+asyncpg://" + url[len("postgres://") :]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+        if url.startswith("postgresql+asyncpg://") and "sslmode=" in url:
+            url = url.replace("sslmode=", "ssl=")
+        return url
 
     # Redis & Celery
     REDIS_URL: str = "redis://localhost:6379/0"

@@ -4,6 +4,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
+from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
@@ -16,11 +17,13 @@ router = APIRouter()
 
 
 def _set_auth_cookies(response: Response, access_token: str, refresh_token: str | None = None) -> None:
+    is_prod = settings.ENVIRONMENT.lower() == "production"
     response.set_cookie(
         key="access_token",
         value=access_token,
         httponly=True,
         samesite="lax",
+        secure=is_prod,
         max_age=60 * 15,
     )
     if refresh_token:
@@ -29,6 +32,7 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str 
             value=refresh_token,
             httponly=True,
             samesite="lax",
+            secure=is_prod,
             max_age=60 * 60 * 24 * 7,
         )
 
@@ -75,8 +79,9 @@ async def refresh_token(
 @router.post("/logout")
 async def logout(response: Response):
     """Clear auth cookies."""
-    response.delete_cookie("access_token")
-    response.delete_cookie("refresh_token")
+    is_prod = settings.ENVIRONMENT.lower() == "production"
+    response.delete_cookie("access_token", httponly=True, samesite="lax", secure=is_prod)
+    response.delete_cookie("refresh_token", httponly=True, samesite="lax", secure=is_prod)
     return standard_success_response({"logged_out": True})
 
 

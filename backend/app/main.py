@@ -18,8 +18,9 @@ async def lifespan(app: FastAPI):
     """Lifecycle events for backend services."""
     setup_logging()
     logger.info("Initializing Job360 backend application services...")
-    if settings.ENVIRONMENT == "development":
+    if settings.AUTO_INIT_DB:
         try:
+            from sqlalchemy import text
             from app.core.database import Base, engine
             # Ensure all ORM models are registered on Base.metadata
             import app.modules.auth.models  # noqa: F401
@@ -31,11 +32,16 @@ async def lifespan(app: FastAPI):
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
 
+            if engine.dialect.name == "postgresql":
+                try:
+                    async with engine.begin() as ext_conn:
+                        await ext_conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                except Exception as ext_exc:
+                    logger.warning(f"Could not auto-create pgvector extension: {ext_exc}")
+
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
                 if engine.dialect.name == "sqlite":
-                    from sqlalchemy import text
-
                     app_cols = {
                         row[1]
                         for row in (await conn.execute(text("PRAGMA table_info(applications)"))).fetchall()
@@ -68,7 +74,11 @@ app = FastAPI(
 # CORS Middleware Configuration (credentials allowed per specification)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.ALLOWED_ORIGINS.split(",")],
+    allow_origins=[
+        origin.strip().rstrip("/")
+        for origin in settings.ALLOWED_ORIGINS.split(",")
+        if origin.strip()
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
