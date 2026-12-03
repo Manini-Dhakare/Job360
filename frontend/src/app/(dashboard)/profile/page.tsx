@@ -24,7 +24,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/lib/job-options";
+import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/constants/job-options";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 

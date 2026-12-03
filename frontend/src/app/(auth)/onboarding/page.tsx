@@ -16,7 +16,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/lib/job-options";
+import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/constants/job-options";
 
 const JOB_TYPES = ["Full-time", "Contract", "Part-time", "Internship"] as const;
 
