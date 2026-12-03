@@ -59,18 +59,56 @@ ROLE_KEYWORDS_MAP: Dict[str, Tuple[str, ...]] = {
     ),
     "machine learning engineer": ("machine learning", "ml", "ai", "deep learning", "applied scientist", "pytorch", "nlp"),
     "python engineer": ("python", "fastapi", "django", "flask", "backend engineer", "software engineer"),
+    "java / spring engineer": ("java", "spring", "spring boot", "backend engineer", "software engineer"),
+    "node.js engineer": ("node", "node.js", "nodejs", "express", "nestjs", "backend engineer", "full-stack"),
+    "mobile engineer (android / ios)": ("mobile", "android", "ios", "react native", "flutter", "kotlin", "swift"),
+    "embedded / systems engineer": ("embedded", "firmware", "systems engineer", "c++", "rtos", "iot"),
+    "blockchain / web3 engineer": ("blockchain", "web3", "solidity", "smart contract", "rust", "defi"),
     "devops / cloud engineer": ("devops", "cloud", "sre", "site reliability", "kubernetes", "infrastructure", "platform engineer"),
+    "site reliability engineer (sre)": ("sre", "site reliability", "devops", "kubernetes", "observability", "infrastructure"),
+    "cloud architect": ("cloud architect", "solutions architect", "aws", "azure", "gcp", "cloud"),
+    "cyber security engineer": ("cyber security", "cybersecurity", "security engineer", "infosec", "appsec", "soc"),
+    "security analyst / soc": ("security analyst", "soc", "cyber security", "cybersecurity", "siem", "infosec"),
     "qa / sdet engineer": ("qa", "sdet", "quality assurance", "test engineer", "automation engineer", "testing"),
+    "genai / llm engineer": ("genai", "generative ai", "llm", "rag", "langchain", "ai engineer", "ml engineer"),
     "data scientist": ("data scientist", "applied scientist", "decision science", "machine learning", "ml"),
     "data analyst": ("data analyst", "analytics", "business intelligence", "bi analyst", "risk analytics"),
     "data engineer": ("data engineer", "data infrastructure", "data platform", "etl", "big data", "spark"),
+    "bi / analytics engineer": ("analytics engineer", "bi", "power bi", "tableau", "looker", "dbt", "data analyst"),
     "product manager": ("product manager", "program manager", "product owner", "apm"),
-    "ui/ux designer": ("designer", "ui/ux", "ux", "ui", "product design"),
+    "associate product manager": ("associate product manager", "apm", "product manager", "product analyst"),
+    "technical program manager": ("technical program manager", "tpm", "program manager", "project manager"),
+    "scrum master / agile coach": ("scrum master", "agile coach", "delivery manager", "agile"),
+    "ui/ux designer": ("designer", "ui/ux", "ux", "ui", "product design", "figma"),
+    "product designer": ("product designer", "ui/ux", "ux designer", "product design", "figma"),
+    "graphic / visual designer": ("graphic designer", "visual designer", "brand designer", "creative"),
+    "ux researcher": ("ux researcher", "user researcher", "design research", "ux"),
     "business analyst": ("business analyst", "analytics", "strategy analyst", "business operations"),
     "data consultant": ("data consultant", "analytics consultant", "data analyst"),
     "it consultant": ("it consultant", "technology consultant", "solutions architect"),
     "cyber security consultant": ("security", "cyber", "infosec", "appsec"),
     "business strategy consultant": ("strategy", "consultant", "business operations"),
+    "solutions architect": ("solutions architect", "cloud architect", "enterprise architect", "technical architect"),
+    "erp / sap consultant": ("sap", "erp", "functional consultant", "oracle"),
+    "operations manager": ("operations manager", "operations", "program operations", "ops"),
+    "supply chain analyst": ("supply chain", "logistics", "procurement", "inventory"),
+    "project coordinator": ("project coordinator", "project manager", "pmo", "program coordinator"),
+    "digital marketing specialist": ("digital marketing", "performance marketing", "marketing", "seo", "sem"),
+    "seo / performance marketer": ("seo", "sem", "performance marketing", "paid media", "growth marketing"),
+    "content strategist": ("content strategist", "content marketing", "copywriter", "content"),
+    "growth marketer": ("growth", "growth marketing", "acquisition", "lifecycle marketing"),
+    "brand manager": ("brand manager", "brand marketing", "product marketing"),
+    "business development (bde/bdr)": ("business development", "bde", "bdr", "sdr", "sales"),
+    "account executive": ("account executive", "enterprise sales", "sales manager", "ae"),
+    "sales engineer": ("sales engineer", "solutions engineer", "pre-sales", "presales"),
+    "customer success manager": ("customer success", "csm", "account manager", "client success"),
+    "financial analyst": ("financial analyst", "finance", "fp&a", "valuation"),
+    "chartered accountant / finance": ("chartered accountant", "finance", "accounting", "audit", "tax"),
+    "investment / risk analyst": ("investment analyst", "risk analyst", "quantitative", "credit risk"),
+    "hr generalist": ("hr generalist", "human resources", "hrbp", "people operations"),
+    "technical recruiter": ("technical recruiter", "recruiter", "talent acquisition", "hiring"),
+    "talent acquisition specialist": ("talent acquisition", "recruiter", "hiring", "sourcing"),
+    "people operations": ("people operations", "hr", "human resources", "people partner"),
 }
 
 _GENERIC_ROLE_STOPWORDS = {"engineer", "developer", "specialist", "lead", "senior", "junior", "associate", "and", "or"}
@@ -272,6 +310,166 @@ SEED_JOBS: List[Dict[str, Any]] = [
         "source_url": "https://careers.cred.club/",
         "description": "Build high-craft consumer fintech web experiences using TypeScript, React, Next.js, Node.js, GraphQL, PostgreSQL, and CI/CD pipelines.",
     },
+    {
+        "company": "Swiggy",
+        "domain": "swiggy.com",
+        "industry": "Consumer Internet",
+        "source_name": "LinkedIn India",
+        "source_type": "PARTNER",
+        "title": "Data Scientist - Pricing & Demand Forecasting",
+        "location": "Bengaluru, India",
+        "is_remote": False,
+        "min_yoe": 2,
+        "salary_min": 2200000,
+        "salary_max": 3600000,
+        "posted_hours_ago": 11,
+        "source_url": "https://careers.swiggy.com/",
+        "description": "Build machine learning and time-series forecasting models in Python, PyTorch, SQL, Spark, and AWS to optimize delivery ETA and surge pricing.",
+    },
+    {
+        "company": "Zomato",
+        "domain": "zomato.com",
+        "industry": "Consumer Internet",
+        "source_name": "Naukri",
+        "source_type": "PARTNER",
+        "title": "Product Manager - Consumer Growth",
+        "location": "Gurugram, India",
+        "is_remote": False,
+        "min_yoe": 3,
+        "salary_min": 2500000,
+        "salary_max": 4200000,
+        "posted_hours_ago": 14,
+        "source_url": "https://www.zomato.com/careers",
+        "description": "Own activation, retention, and experimentation roadmap across India food delivery. Partner with engineering, data analytics, and UI/UX design teams.",
+    },
+    {
+        "company": "PhonePe",
+        "domain": "phonepe.com",
+        "industry": "Fintech",
+        "source_name": "Company Career Portal",
+        "source_type": "FEED",
+        "title": "DevOps & Site Reliability Engineer (Kubernetes / AWS)",
+        "location": "Pune, India",
+        "is_remote": False,
+        "min_yoe": 2,
+        "salary_min": 1800000,
+        "salary_max": 3000000,
+        "posted_hours_ago": 16,
+        "source_url": "https://www.phonepe.com/careers/",
+        "description": "Manage high-availability Kubernetes clusters, Terraform IaC, Prometheus/Grafana observability, CI/CD pipelines, and Linux production infrastructure.",
+    },
+    {
+        "company": "Freshworks",
+        "domain": "freshworks.com",
+        "industry": "SaaS",
+        "source_name": "LinkedIn India",
+        "source_type": "PARTNER",
+        "title": "UI/UX Product Designer - Design Systems",
+        "location": "Chennai, India (Hybrid)",
+        "is_remote": True,
+        "min_yoe": 2,
+        "salary_min": 1500000,
+        "salary_max": 2600000,
+        "posted_hours_ago": 18,
+        "source_url": "https://www.freshworks.com/company/careers/",
+        "description": "Design intuitive B2B SaaS workflows, interactive prototypes in Figma, user research studies, and accessible component libraries.",
+    },
+    {
+        "company": "Deloitte India",
+        "domain": "deloitte.com",
+        "industry": "Consulting",
+        "source_name": "Naukri",
+        "source_type": "PARTNER",
+        "title": "Cyber Security Engineer & AppSec Consultant",
+        "location": "Mumbai, India",
+        "is_remote": False,
+        "min_yoe": 2,
+        "salary_min": 1400000,
+        "salary_max": 2400000,
+        "posted_hours_ago": 20,
+        "source_url": "https://jobsindia.deloitte.com/",
+        "description": "Perform threat modeling, OWASP vulnerability assessments, cloud security reviews (AWS/Azure), SIEM monitoring, and DevSecOps automation.",
+    },
+    {
+        "company": "Zerodha",
+        "domain": "zerodha.com",
+        "industry": "Fintech",
+        "source_name": "Company Career Portal",
+        "source_type": "FEED",
+        "title": "Mobile Engineer (Flutter / Android & iOS)",
+        "location": "Bengaluru / Remote (India)",
+        "is_remote": True,
+        "min_yoe": 2,
+        "salary_min": 2000000,
+        "salary_max": 3400000,
+        "posted_hours_ago": 22,
+        "source_url": "https://zerodha.com/careers/",
+        "description": "Build low-latency trading and personal finance mobile apps using Flutter, Dart, Kotlin, Swift, WebSockets, and REST APIs.",
+    },
+    {
+        "company": "Nykaa",
+        "domain": "nykaa.com",
+        "industry": "E-Commerce",
+        "source_name": "LinkedIn India",
+        "source_type": "PARTNER",
+        "title": "Digital Marketing & Performance Growth Specialist",
+        "location": "Mumbai, India (Hybrid)",
+        "is_remote": True,
+        "min_yoe": 2,
+        "salary_min": 900000,
+        "salary_max": 1600000,
+        "posted_hours_ago": 26,
+        "source_url": "https://www.nykaa.com/careers",
+        "description": "Own Meta/Google Ads acquisition campaigns, SEO growth, funnel analytics, attribution modeling, and retention CRM experiments.",
+    },
+    {
+        "company": "Accenture India",
+        "domain": "accenture.com",
+        "industry": "Consulting",
+        "source_name": "Naukri",
+        "source_type": "PARTNER",
+        "title": "Business Analyst & Data Consultant",
+        "location": "Noida, India",
+        "is_remote": False,
+        "min_yoe": 1,
+        "salary_min": 1000000,
+        "salary_max": 1800000,
+        "posted_hours_ago": 30,
+        "source_url": "https://www.accenture.com/in-en/careers",
+        "description": "Translate stakeholder requirements into SQL/Power BI dashboards, KPI frameworks, and digital transformation roadmaps for enterprise clients.",
+    },
+    {
+        "company": "Meesho",
+        "domain": "meesho.com",
+        "industry": "E-Commerce",
+        "source_name": "Lever ATS",
+        "source_type": "FEED",
+        "title": "Technical Recruiter - Engineering & Product",
+        "location": "Bengaluru / Remote (India)",
+        "is_remote": True,
+        "min_yoe": 2,
+        "salary_min": 1100000,
+        "salary_max": 1900000,
+        "posted_hours_ago": 34,
+        "source_url": "https://www.meesho.io/jobs",
+        "description": "Partner with engineering hiring managers to source, screen, and close top SDE, ML, and Product talent across India.",
+    },
+    {
+        "company": "Paytm",
+        "domain": "paytm.com",
+        "industry": "Fintech",
+        "source_name": "Naukri",
+        "source_type": "PARTNER",
+        "title": "Financial Analyst - FP&A & Risk",
+        "location": "Noida, India",
+        "is_remote": False,
+        "min_yoe": 2,
+        "salary_min": 1200000,
+        "salary_max": 2000000,
+        "posted_hours_ago": 38,
+        "source_url": "https://paytm.com/careers/",
+        "description": "Drive monthly financial modeling, unit economics analysis, variance reporting, and risk forecasting using Excel, SQL, and BI tools.",
+    },
 ]
 
 
@@ -338,9 +536,12 @@ class JobService:
     @staticmethod
     async def ensure_seed_jobs(db: AsyncSession) -> None:
         first_seed = SEED_JOBS[0]
+        last_seed = SEED_JOBS[-1]
         first_hash = make_dedup_hash(first_seed["company"], first_seed["title"], first_seed["location"])
-        existing = await db.execute(select(Job.job_id).where(Job.deduplication_hash == first_hash).limit(1))
-        if existing.scalar_one_or_none() is not None:
+        last_hash = make_dedup_hash(last_seed["company"], last_seed["title"], last_seed["location"])
+        existing_first = await db.execute(select(Job.job_id).where(Job.deduplication_hash == first_hash).limit(1))
+        existing_last = await db.execute(select(Job.job_id).where(Job.deduplication_hash == last_hash).limit(1))
+        if existing_first.scalar_one_or_none() is not None and existing_last.scalar_one_or_none() is not None:
             return
 
         now = datetime.utcnow()
@@ -472,7 +673,9 @@ class JobService:
         if remote is True:
             stmt = stmt.where(Job.is_remote.is_(True))
         if location and location.strip():
-            stmt = stmt.where(Job.location.ilike(f"%{location.strip()}%"))
+            loc_terms = [part.strip() for part in re.split(r"[,/]", location) if part.strip()]
+            if loc_terms:
+                stmt = stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
         res = await db.execute(stmt)
         return res.all()
@@ -505,7 +708,7 @@ class JobService:
         target_roles = parse_target_roles(target_role_str)
 
         q_low = query.strip().lower() if query else ""
-        loc_low = location.strip().lower() if location else ""
+        loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
 
         def _filter_rows(raw_rows):
@@ -520,7 +723,7 @@ class JobService:
                     continue
                 if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
                     continue
-                if loc_low and loc_low not in (job.location or "").lower():
+                if loc_terms and not any(term in (job.location or "").lower() for term in loc_terms):
                     continue
                 if remote is True and not job.is_remote:
                     continue
