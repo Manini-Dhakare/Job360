@@ -15,7 +15,7 @@ const PLANS = [
     credits: "5 Free Credits",
     features: [
       "5 AI credits on signup",
-      "Explore Jobs & Tri-Score matching",
+      "Explore Jobs & Dual-Score matching",
       "Kanban Application Tracker",
     ],
     current: true,
