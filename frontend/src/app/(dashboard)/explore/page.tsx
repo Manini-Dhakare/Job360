@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
@@ -24,6 +25,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { useUserStore } from "@/stores/user-store";
 import { formatPostedTimestamp } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
@@ -78,6 +80,7 @@ function formatInrSalary(min?: number | null, max?: number | null): string | nul
 
 export default function ExplorePage() {
   const router = useRouter();
+  const resumeAtsScore = useUserStore((s) => s.resumeAtsScore);
   const [jobs, setJobs] = useState<ExploreJob[]>([]);
   const [selected, setSelected] = useState<ExploreJob | null>(null);
   const [loading, setLoading] = useState(true);
@@ -469,14 +472,74 @@ export default function ExplorePage() {
         badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
         description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
         actions={
-          <Button
-            variant="outline"
-            onClick={handleSyncLive}
-            loading={syncing}
-          >
-            <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
-            {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
-          </Button>
+          <>
+            <Link
+              href="/resumes"
+              title="Active Resume ATS Score (consistent across all companies)"
+              className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200/80 text-brand-indigo text-xs font-bold tabular-nums hover:bg-indigo-100/70 transition"
+            >
+              {resumeAtsScore !== null ? (
+                <>
+                  {(() => {
+                    const pct = Math.max(0, Math.min(100, Math.round(resumeAtsScore)));
+                    const size = 42;
+                    const strokeWidth = 4;
+                    const r = (size - strokeWidth) / 2;
+                    const c = 2 * Math.PI * r;
+                    const offset = c - (pct / 100) * c;
+                    return (
+                      <span
+                        className="relative inline-flex items-center justify-center shrink-0"
+                        style={{ width: size, height: size }}
+                      >
+                        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+                          <circle
+                            cx={size / 2}
+                            cy={size / 2}
+                            r={r}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={strokeWidth}
+                            className="text-indigo-200/80"
+                          />
+                          <circle
+                            cx={size / 2}
+                            cy={size / 2}
+                            r={r}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={strokeWidth}
+                            strokeDasharray={c}
+                            strokeDashoffset={offset}
+                            strokeLinecap="round"
+                            className="text-brand-indigo transition-all duration-500 ease-out"
+                          />
+                        </svg>
+                        <span className="absolute inset-0 flex items-center justify-center text-[11px] font-extrabold text-brand-indigo leading-none">
+                          {pct}
+                          <span className="text-[8px] font-bold">%</span>
+                        </span>
+                      </span>
+                    );
+                  })()}
+                  <span>ATS Score</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-brand-indigo" />
+                  <span>ATS Score: Upload Resume</span>
+                </>
+              )}
+            </Link>
+            <Button
+              variant="outline"
+              onClick={handleSyncLive}
+              loading={syncing}
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
+              {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
+            </Button>
+          </>
         }
       />
 
@@ -791,15 +854,6 @@ export default function ExplorePage() {
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <MatchScorePill score={job.best_match_score} />
-                        <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
-                            isSelected
-                              ? "bg-white/20 text-white"
-                              : "bg-indigo-50 text-brand-indigo"
-                          }`}
-                        >
-                          ATS {Math.round(job.ats_score)}%
-                        </span>
                         {isApplied && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3" />
@@ -901,13 +955,6 @@ export default function ExplorePage() {
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <MatchScorePill score={job.best_match_score} />
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full tabular-nums ${
-                          isSelected ? "bg-white/20 text-white" : "bg-indigo-50 text-brand-indigo"
-                        }`}
-                      >
-                        ATS {Math.round(job.ats_score)}%
-                      </span>
                       {isApplied && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
@@ -1000,9 +1047,6 @@ export default function ExplorePage() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       <MatchScorePill score={job.best_match_score} />
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-indigo tabular-nums">
-                        ATS {Math.round(job.ats_score)}%
-                      </span>
                       {isApplied && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Applied
@@ -1153,7 +1197,10 @@ export default function ExplorePage() {
                   ATS Score
                 </p>
                 <p className="text-2xl font-extrabold text-brand-indigo tabular-nums mt-0.5">
-                  {Math.round(selected.ats_score)}%
+                  {resumeAtsScore !== null
+                    ? Math.round(resumeAtsScore)
+                    : Math.round(selected.ats_score)}
+                  %
                 </p>
               </div>
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
