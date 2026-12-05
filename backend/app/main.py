@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
             import app.modules.jobs.models  # noqa: F401
             import app.modules.matching.models  # noqa: F401
             import app.modules.tracker.models  # noqa: F401
+            import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
@@ -78,6 +79,23 @@ async def lifespan(app: FastAPI):
                         await conn.execute(
                             text("ALTER TABLE coaching_sessions ADD COLUMN title VARCHAR(160)")
                         )
+                    outreach_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(outreach_logs)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("contact_id", "VARCHAR(36)"),
+                        ("job_id", "VARCHAR(36)"),
+                        ("recipient_designation", "VARCHAR(255)"),
+                        ("recipient_category", "VARCHAR(60)"),
+                        ("recipient_linkedin", "VARCHAR(500)"),
+                        ("variation", "VARCHAR(40)"),
+                        ("follow_up_days", "INTEGER"),
+                    ):
+                        if col_name not in outreach_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
+                            )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")

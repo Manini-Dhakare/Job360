@@ -1,120 +1,108 @@
-"""Autonomous AI Job-Hunter Agent Router (Developer Squad 3)"""
-from datetime import datetime
-from typing import List
+"""Referral & Outreach Studio Router (/api/v1/agent)"""
 from fastapi import APIRouter, Depends
-from pydantic import BaseModel
-from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
 from app.core.database import get_db_session
 from app.core.security import get_current_user
-from app.modules.agent.models import AgentConfiguration
+from app.modules.agent.schemas import (
+    ContactCreateRequest,
+    FollowupGenerateRequest,
+    OutreachCreateRequest,
+    OutreachGenerateRequest,
+    OutreachStatusUpdateRequest,
+)
+from app.modules.agent.service import GrowthOutreachService
 from app.modules.auth.models import User
-from app.modules.jobs.service import JobService
 
 router = APIRouter()
 
 
-class AgentConfigPayload(BaseModel):
-    target_titles: List[str] = ["Software Engineer"]
-    locations: List[str] = ["Remote"]
-    min_match_score: float = 70.0
-    run_frequency: str = "DAILY"
-    is_active: bool = True
-
-
-@router.get("/config")
-async def get_agent_config(
+@router.get("/overview")
+async def get_outreach_overview(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Retrieve candidate's Autonomous Job-Hunter Agent settings."""
-    res = await db.execute(
-        select(AgentConfiguration).where(AgentConfiguration.user_id == current_user.user_id)
-    )
-    cfg = res.scalar_one_or_none()
-    if not cfg:
-        return standard_success_response(
-            {
-                "target_titles": ["Software Engineer"],
-                "locations": ["Remote"],
-                "min_match_score": 70.0,
-                "run_frequency": "DAILY",
-                "is_active": True,
-                "last_run_at": None,
-            }
-        )
-    return standard_success_response(
-        {
-            "target_titles": cfg.target_titles or [],
-            "locations": cfg.locations or [],
-            "min_match_score": float(cfg.min_match_score),
-            "run_frequency": cfg.run_frequency,
-            "is_active": bool(cfg.is_active),
-            "last_run_at": cfg.last_run_at.isoformat() if cfg.last_run_at else None,
-        }
-    )
+    """Fetch candidate facts, tracker jobs, saved contacts, outreach logs, and real analytics."""
+    data = await GrowthOutreachService.get_overview(db, current_user)
+    return standard_success_response(data)
 
 
-@router.put("/config")
-async def update_agent_config(
-    payload: AgentConfigPayload,
+@router.post("/outreach/generate")
+async def generate_outreach_variations(
+    payload: OutreachGenerateRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Save Autonomous Job-Hunter Agent settings."""
-    res = await db.execute(
-        select(AgentConfiguration).where(AgentConfiguration.user_id == current_user.user_id)
-    )
-    cfg = res.scalar_one_or_none()
-    freq = payload.run_frequency.upper()
-    if freq not in ("DAILY", "WEEKLY"):
-        freq = "DAILY"
-
-    if not cfg:
-        cfg = AgentConfiguration(
-            user_id=current_user.user_id,
-            target_titles=payload.target_titles,
-            locations=payload.locations,
-            min_match_score=payload.min_match_score,
-            run_frequency=freq,
-            is_active=payload.is_active,
-        )
-        db.add(cfg)
-    else:
-        cfg.target_titles = payload.target_titles
-        cfg.locations = payload.locations
-        cfg.min_match_score = payload.min_match_score
-        cfg.run_frequency = freq
-        cfg.is_active = payload.is_active
-
-    await db.commit()
-    return standard_success_response({"updated": True})
+    """Generate Professional, Friendly, and Concise AI outreach variations via Groq."""
+    data = await GrowthOutreachService.generate_outreach(db, current_user, payload)
+    return standard_success_response(data)
 
 
-@router.post("/run-now")
-async def run_agent_now(
+@router.post("/outreach/followup")
+async def generate_followup_variations(
+    payload: FollowupGenerateRequest,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Run an immediate Job-Hunter scan against aggregated portals."""
-    res = await db.execute(
-        select(AgentConfiguration).where(AgentConfiguration.user_id == current_user.user_id)
-    )
-    cfg = res.scalar_one_or_none()
-    min_score = float(cfg.min_match_score) if cfg else 65.0
-    query = cfg.target_titles[0] if cfg and cfg.target_titles else None
+    """Generate 3-day, 5-day, or 7-day contextual follow-up variations (never auto-sent)."""
+    data = await GrowthOutreachService.generate_followup(db, current_user, payload)
+    return standard_success_response(data)
 
-    if cfg:
-        cfg.last_run_at = datetime.utcnow()
-        await db.commit()
 
-    jobs = await JobService.search_jobs(
-        db=db,
-        user=current_user,
-        query=query,
-        min_score=min_score,
-        sort_by="best_match",
+@router.post("/outreach")
+async def create_outreach_log(
+    payload: OutreachCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Save an outreach draft or sent message to the Outreach Tracker."""
+    data = await GrowthOutreachService.create_outreach_log(db, current_user, payload)
+    return standard_success_response(data)
+
+
+@router.patch("/outreach/{log_id}")
+async def update_outreach_status(
+    log_id: str,
+    payload: OutreachStatusUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Update outreach log status (Draft / Sent / Replied / Follow-up / Referred / Rejected)."""
+    data = await GrowthOutreachService.update_outreach_status(
+        db, current_user, log_id, payload.status
     )
-    return standard_success_response({"discoveries": jobs[:10], "count": len(jobs)})
+    return standard_success_response(data)
+
+
+@router.delete("/outreach/{log_id}")
+async def delete_outreach_log(
+    log_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete an outreach log entry."""
+    data = await GrowthOutreachService.delete_outreach_log(db, current_user, log_id)
+    return standard_success_response(data)
+
+
+@router.post("/contacts")
+async def create_contact(
+    payload: ContactCreateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Save a referrer contact (Employee / Alumni / Recruiter / Hiring Manager)."""
+    data = await GrowthOutreachService.create_contact(db, current_user, payload)
+    return standard_success_response(data)
+
+
+@router.delete("/contacts/{contact_id}")
+async def delete_contact(
+    contact_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete a saved referrer contact."""
+    data = await GrowthOutreachService.delete_contact(db, current_user, contact_id)
+    return standard_success_response(data)
