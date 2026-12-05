@@ -54,6 +54,21 @@ async def lifespan(app: FastAPI):
                         await conn.execute(
                             text("ALTER TABLE applications ADD COLUMN interview_date DATETIME")
                         )
+                    prof_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(profiles)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("full_name", "VARCHAR(255)"),
+                        ("phone", "VARCHAR(50)"),
+                        ("linkedin_url", "VARCHAR(500)"),
+                        ("skills", "JSON"),
+                        ("equal_employment", "JSON"),
+                    ):
+                        if col_name not in prof_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE profiles ADD COLUMN {col_name} {col_def}")
+                            )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")

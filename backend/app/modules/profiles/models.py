@@ -11,12 +11,17 @@ class Profile(Base):
 
     profile_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
     user_id = Column(GUID(), ForeignKey("users.user_id"), unique=True, nullable=False, index=True)
+    full_name = Column(String(255), nullable=True)
+    phone = Column(String(50), nullable=True)
+    linkedin_url = Column(String(500), nullable=True)
     headline = Column(String(255), nullable=True)
     bio = Column(Text, nullable=True)
-    target_role = Column(String(100), nullable=True, index=True)
+    target_role = Column(String(500), nullable=True, index=True)
     yoe = Column(Numeric(4, 1), nullable=True)
-    location = Column(String(100), nullable=True, index=True)
+    location = Column(String(500), nullable=True, index=True)
     remote_pref = Column(Enum("REMOTE", "HYBRID", "ONSITE", name="remote_pref_enum"), default="REMOTE")
+    skills = Column(JSONType(), default=list)
+    equal_employment = Column(JSONType(), default=dict)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 
