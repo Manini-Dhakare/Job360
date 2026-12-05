@@ -1,0 +1,589 @@
+"""Unit tests for the Jobright-style 3-step Resume Customizer helpers."""
+import sys
+from pathlib import Path
+from types import SimpleNamespace
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+
+from app.modules.customizer.router import (  # noqa: E402
+    _build_tailored_summary,
+    _extract_resume_sections,
+    _insert_skills_into_raw_text,
+    _star_rewrite_bullets,
+    _to_ten_scale,
+)
+
+
+def test_star_rewrite_bullets_respects_quick_vs_full_mode():
+    bullets = [f"worked on feature {i}" for i in range(5)]
+    quick = _star_rewrite_bullets(bullets, ["Python", "Docker"], mode="quick", enhance=True)
+    full = _star_rewrite_bullets(bullets, ["Python", "Docker", "AWS", "Redis"], mode="full", enhance=True)
+
+    assert len(quick) == 5
+    assert len(full) == 5
+    assert "Python" in quick[0]
+    assert "Docker" in quick[1]
+    assert quick[3] == "worked on feature 3"
+    assert not quick[0].lower().startswith("worked on")
+
+
+def test_build_tailored_summary_anti_fabrication():
+    summary = _build_tailored_summary(
+        existing_summary="Built ML models in Python.",
+        job_title="AI Research Engineer Intern",
+        company_name="OpenSesame",
+        verified_skills=["Python", "PyTorch"],
+        confirmed_skills=["AI Prototyping"],
+        enhance_summary=True,
+    )
+    assert summary.startswith("Built ML models in Python.")
+    assert "AI Prototyping" in summary
+
+
+def test_extract_resume_sections_reads_name_and_summary():
+    user = SimpleNamespace(email="smita@example.com")
+    profile = SimpleNamespace(headline="AI Engineer", bio="")
+    raw_text = (
+        "Smita Bansode\n"
+        "smita@example.com\n"
+        "SUMMARY\n"
+        "Computer vision and ML intern.\n"
+        "SKILLS\n"
+        "Programming: Python, OpenCV, EasyOCR\n"
+        "EXPERIENCE\n"
+        "▪ Built real-time ANPR detection pipeline with Streamlit.\n"
+    )
+    extracted = _extract_resume_sections(raw_text, user, profile)
+    assert extracted["candidate_name"] == "Smita Bansode"
+    assert "Computer vision" in extracted["summary"]
+    assert "OpenCV" in extracted["skill_lines"]
+    assert "EasyOCR" in extracted["skill_lines"]
+    assert len(extracted["experience_bullets"]) == 1
+    assert _to_ten_scale(65.0) == 6.5
+    assert _to_ten_scale(99.9) == 9.9
+
+
+def test_insert_skills_into_raw_text_preserves_original_lines():
+    original = (
+        "SMITA BANSODE\n"
+        "SUMMARY\n"
+        "AI & Data Science student.\n"
+        "CORE SKILLS\n"
+        "Programming: Python, SQL\n"
+        "EXPERIENCE\n"
+        "- Built ANPR app with OpenCV.\n"
+    )
+    updated_inline = _insert_skills_into_raw_text(original, ["Docker", "FastAPI", "Python"], placement="inline")
+    assert "SMITA BANSODE" in updated_inline
+    assert "AI & Data Science student." in updated_inline
+    assert "- Built ANPR app with OpenCV." in updated_inline
+    assert "Programming: Python, SQL, Docker, FastAPI" in updated_inline
+    assert updated_inline.count("Python") == 1
+
+    updated_separate = _insert_skills_into_raw_text(original, ["Docker", "FastAPI", "Python"], placement="separate")
+    assert "Target Role Skills: Docker, FastAPI" in updated_separate
+
+
+def test_pdf_visual_layout_and_pdf_render(tmp_path):
+    import pymupdf
+    from app.modules.customizer.router import (
+        _extract_pdf_visual_layout,
+        _insert_skills_into_layout,
+        _render_layout_pdf_response,
+    )
+
+    pdf_file = tmp_path / "sample_resume.pdf"
+    story = pymupdf.Story(
+        html="""
+        <div style="text-align:center;font-weight:bold;font-size:16pt;">JANE DOE</div>
+        <div style="font-weight:bold;color:#1f3a5f;border-bottom:1px solid #1f3a5f;">CORE SKILLS</div>
+        <div><b>Tools:</b> Git, VS Code</div>
+        <div style="font-weight:bold;color:#1f3a5f;border-bottom:1px solid #1f3a5f;">EDUCATION</div>
+        <table style="width:100%"><tr><td>B.Tech Computer Science</td><td style="text-align:right">2022 - 2026</td></tr></table>
+        """
+    )
+    writer = pymupdf.DocumentWriter(str(pdf_file))
+    rect = pymupdf.paper_rect("a4")
+    dev = writer.begin_page(rect)
+    story.place(rect + (36, 36, -36, -36))
+    story.draw(dev, None)
+    writer.end_page()
+    writer.close()
+
+    sorted_text, rows = _extract_pdf_visual_layout(pdf_file)
+    assert "JANE DOE" in sorted_text
+    assert any(r["align"] == "center" for r in rows)
+    assert any(r["align"] == "split" for r in rows)
+
+    updated_rows = _insert_skills_into_layout(rows, ["Docker", "FastAPI"])
+    assert any("Docker, FastAPI" in "".join(sp["text"] for sp in r["spans"]) for r in updated_rows)
+
+    resp = _render_layout_pdf_response("12345678", updated_rows, sorted_text, "Jane_Tailored")
+    assert resp.media_type == "application/pdf"
+
+
+def test_extract_job_title_from_resume_never_uses_username():
+    from app.modules.resumes.service import extract_job_title_from_text
+
+    aiml_resume = (
+        "SMITA NANASAHEB BANSODE\n"
+        "AI/ML Engineer | Deep Learning & Time-Series Modeling | Computer Vision\n"
+        "Hyderabad, India | smita859@gmail.com | github.com/Smita422\n"
+        "PROFESSIONAL SUMMARY\n"
+        "Recently completed B.Tech in AI & Data Science.\n"
+    )
+    assert extract_job_title_from_text(aiml_resume, "smita_resume.pdf") == "AI/ML Engineer"
+
+    fullstack_resume = (
+        "RAHUL SHARMA\n"
+        "rahul@example.com | +91 9876543210\n"
+        "Full Stack Developer | React, TypeScript & Node.js\n"
+        "EXPERIENCE\n"
+        "Backend Engineer Intern — Acme Corp\n"
+    )
+    assert extract_job_title_from_text(fullstack_resume, "rahul_cv.pdf") == "Full Stack Developer"
+
+    exp_only_resume = (
+        "ANANYA PATEL\n"
+        "ananya@example.com\n"
+        "EXPERIENCE\n"
+        "Cloud Data Analyst Intern | Beta Analytics | 2024 - 2025\n"
+        "• Built ETL pipelines in Python and SQL.\n"
+    )
+    assert extract_job_title_from_text(exp_only_resume, "resume.pdf") == "Cloud Data Analyst Intern"
+
+
+def test_custom_tweak_condenses_summary_and_syncs_layout_rows():
+    from app.modules.customizer.router import _apply_custom_tweak_logic
+
+    long_summary = (
+        "Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role in computer vision. "
+        "Built a real-time computer vision application for vehicle number plate detection and recognition using OpenCV and EasyOCR, "
+        "and trained LSTM/GRU deep learning models during an AI internship at Infosys Springboard. "
+        "Strong in Python, Git, and model evaluation including Precision, Recall, F1, and RMSE, with additional experience in LLMs and RAG pipelines. "
+        "Eager to work with object detection models and deliver working applications from concept to deployment."
+    )
+    raw_text = (
+        "SMITA NANASAHEB BANSODE\n"
+        "AI/ML Engineer | Deep Learning & Time-Series Modeling\n"
+        "PROFESSIONAL SUMMARY\n"
+        f"{long_summary}\n"
+        "CORE SKILLS\n"
+        "Programming: Python, SQL\n"
+    )
+    layout_rows = [
+        {"page": 0, "align": "center", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 0.0, "spans": [{"text": "SMITA NANASAHEB BANSODE", "bold": True, "italic": False, "size": 15.0, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "center", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "AI/ML Engineer | Deep Learning & Time-Series Modeling", "bold": True, "italic": False, "size": 10.0, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "PROFESSIONAL SUMMARY", "bold": True, "italic": False, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": long_summary[:150], "bold": False, "italic": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": long_summary[150:320], "bold": False, "italic": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": long_summary[320:], "bold": False, "italic": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "CORE SKILLS", "bold": True, "italic": False, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Programming: Python, SQL", "bold": False, "italic": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+    ]
+
+    out = _apply_custom_tweak_logic(
+        prompt="change the professional summery into 2 lines",
+        summary=long_summary,
+        skills=["Python", "SQL"],
+        bullets=["worked on ANPR pipeline in OpenCV."],
+        added_skills=[],
+        job_title="Software Development Engineer (SDE-1)",
+        job_skills=["Python", "TypeScript", "Docker"],
+        raw_text=raw_text,
+        layout_rows=layout_rows,
+        headline="AI/ML Engineer",
+    )
+
+    assert len(out["tailored_summary"]) <= 190
+    assert "Eager to work" not in out["tailored_summary"]
+    assert "Eager to work" not in out["tailored_raw_text"]
+    sum_idx = next(i for i, r in enumerate(out["layout_rows"]) if "PROFESSIONAL SUMMARY" in r["spans"][0]["text"])
+    skills_idx = next(i for i, r in enumerate(out["layout_rows"]) if "CORE SKILLS" in r["spans"][0]["text"])
+    summary_layout_lines = out["layout_rows"][sum_idx + 1 : skills_idx]
+    assert 1 <= len(summary_layout_lines) <= 2
+
+    added_out = _apply_custom_tweak_logic(
+        prompt="Add Docker and TypeScript",
+        summary=out["tailored_summary"],
+        skills=out["tailored_skills"],
+        bullets=out["customized_bullets"],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python", "TypeScript", "Docker"],
+        raw_text=out["tailored_raw_text"],
+        layout_rows=out["layout_rows"],
+    )
+    assert "Docker" in added_out["tailored_skills"]
+    assert "TypeScript" in added_out["tailored_skills"]
+    assert "Docker" in added_out["tailored_raw_text"]
+
+
+def test_boundary_safe_and_category_aware_skill_application():
+    from app.modules.customizer.router import (
+        _apply_custom_tweak_logic,
+        _insert_skills_into_layout,
+        _insert_skills_into_raw_text,
+    )
+    from app.modules.resumes.service import extract_skills_from_text, skill_in_text
+
+    # Substring collision guard: "JavaScript" must not block "Java"; "github.com" must not block "Git"
+    assert not skill_in_text("Java", "Proficient in JavaScript and Algorithms")
+    assert not skill_in_text("Go", "Strong knowledge of Algorithms")
+    assert skill_in_text("Java", "Languages: Python, Java, SQL")
+
+    # Alias accuracy: "AI/ML" must NOT hallucinate PyTorch when PyTorch isn't mentioned
+    aiml_skills = extract_skills_from_text("Seeking an AI/ML role with Python, OpenCV, and NumPy")
+    assert "PyTorch" not in aiml_skills
+    assert "OpenCV" in aiml_skills
+    assert "NumPy" in aiml_skills
+
+    raw = (
+        "SMITA BANSODE\n"
+        "CORE SKILLS\n"
+        "Programming: Python, SQL, JavaScript\n"
+        "Tools & Version Control: GitHub, VS Code\n"
+        "EDUCATION\n"
+        "B.Tech AI & Data Science\n"
+    )
+    updated = _insert_skills_into_raw_text(raw, ["Java", "TypeScript", "AWS", "Linux"], placement="inline")
+    assert "Programming: Python, SQL, JavaScript, Java, TypeScript" in updated
+    assert "Tools & Version Control: GitHub, VS Code, AWS, Linux" in updated
+
+    layout_rows = [
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 6.0, "spans": [{"text": "CORE SKILLS", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Programming: ", "bold": True, "size": 9.5, "color": "#000000"}, {"text": "Python, SQL, JavaScript", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "Tools & Version Control: ", "bold": True, "size": 9.5, "color": "#000000"}, {"text": "GitHub, VS Code", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "EDUCATION", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+    ]
+    updated_layout = _insert_skills_into_layout(layout_rows, ["Java", "AWS"], placement="inline")
+    prog_text = "".join(sp["text"] for sp in updated_layout[1]["spans"])
+    tools_text = "".join(sp["text"] for sp in updated_layout[2]["spans"])
+    assert "Java" in prog_text and "AWS" not in prog_text
+    assert "AWS" in tools_text and "Java" not in tools_text
+
+    # Prompt-based suggested skills application
+    suggested_out = _apply_custom_tweak_logic(
+        prompt="Add suggested missing job skills",
+        summary="AI engineer summary.",
+        skills=["Python", "SQL"],
+        bullets=[],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python", "Java", "AWS", "Linux"],
+        raw_text=raw,
+        layout_rows=layout_rows,
+    )
+    assert {"Java", "AWS", "Linux"}.issubset(set(suggested_out["added_skills"]))
+    assert "Java" in suggested_out["tailored_raw_text"]
+    assert "AWS" in suggested_out["tailored_raw_text"]
+
+
+def test_manual_prompts_replace_remove_restore_and_no_duplicate_skills():
+    from app.modules.customizer.router import _apply_custom_tweak_logic, _insert_skills_into_layout
+    from app.modules.resumes.service import skill_in_text
+
+    # Plural skill boundary match: REST APIs already covers REST API
+    assert skill_in_text("REST API", "Tools: Git, GitHub, VS Code, REST APIs")
+
+    layout_rows = [
+        {"page": 0, "align": "center", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 0.0, "spans": [{"text": "SMITA BANSODE", "bold": True, "size": 15.0, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "PROFESSIONAL SUMMARY", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role. Built real-time CV apps with OpenCV and trained LSTM models.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "CORE SKILLS", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Programming: Python, SQL", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "Tools: Git, REST APIs", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "Target Role Skills: ", "bold": True, "size": 9.5, "color": "#000000", "is_added": True}, {"text": "Microservices", "bold": False, "size": 9.5, "color": "#000000", "is_added": True}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "PROJECTS", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "• Deployed an end-to-end Streamlit app for number plate recognition.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+    ]
+    raw = (
+        "SMITA BANSODE\nPROFESSIONAL SUMMARY\n"
+        "Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role. Built real-time CV apps with OpenCV and trained LSTM models.\n"
+        "CORE SKILLS\nProgramming: Python, SQL\nTools: Git, REST APIs\nTarget Role Skills: Microservices\n"
+        "PROJECTS\n• Deployed an end-to-end Streamlit app for number plate recognition.\n"
+    )
+
+    # Single Target Role Skills row reused without duplication
+    reused = _insert_skills_into_layout(layout_rows, ["GraphQL", "REST API"], placement="inline")
+    target_rows = [r for r in reused if "Target Role Skills:" in "".join(sp["text"] for sp in r["spans"])]
+    assert len(target_rows) == 1
+    assert "GraphQL" in "".join(sp["text"] for sp in target_rows[0]["spans"])
+
+    # Direct replace inside summary
+    replaced = _apply_custom_tweak_logic(
+        prompt="Replace AIML Intern with SDE-1 in summary",
+        summary="",
+        skills=["Python", "SQL"],
+        bullets=["Deployed an end-to-end Streamlit app for number plate recognition."],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python", "AWS"],
+        raw_text=raw,
+        layout_rows=reused,
+        original_summary="Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role. Built real-time CV apps with OpenCV and trained LSTM models.",
+        original_raw_text=raw,
+    )
+    assert "SDE-1" in replaced["tailored_summary"]
+    assert "AIML Intern" not in replaced["tailored_summary"]
+    assert "SDE-1" in "".join(sp["text"] for r in replaced["layout_rows"] for sp in r["spans"])
+
+    # Action-verb grammar fix: "Deployed ..." should never become "Implemented deployed ..."
+    verbs = _apply_custom_tweak_logic(
+        prompt="Use stronger action verbs for project bullets",
+        summary=replaced["tailored_summary"],
+        skills=replaced["tailored_skills"],
+        bullets=["Deployed an end-to-end Streamlit app for number plate recognition."],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python"],
+        raw_text=replaced["tailored_raw_text"],
+        layout_rows=replaced["layout_rows"],
+    )
+    assert "implemented deployed" not in verbs["customized_bullets"][0].lower()
+    assert verbs["customized_bullets"][0].startswith("Spearheaded an end-to-end")
+
+    # Restore original summary cleanly
+    restored = _apply_custom_tweak_logic(
+        prompt="Restore original summary",
+        summary="Short.",
+        skills=replaced["tailored_skills"],
+        bullets=verbs["customized_bullets"],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python"],
+        raw_text=replaced["tailored_raw_text"],
+        layout_rows=replaced["layout_rows"],
+        original_summary="Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role. Built real-time CV apps with OpenCV and trained LSTM models.",
+    )
+    assert "Built real-time CV apps" in restored["tailored_summary"]
+
+
+def test_whole_section_and_all_projects_removal_prompts():
+    from app.modules.customizer.router import _apply_custom_tweak_logic
+
+    layout_rows = [
+        {"page": 0, "align": "center", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 0.0, "spans": [{"text": "SMITA BANSODE", "bold": True, "size": 15.0, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "PROFESSIONAL SUMMARY", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "B.Tech AI graduate with OpenCV and deep learning experience.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "PROJECTS", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "AI-Powered Vehicle Number Plate Detection System — ANPR", "bold": True, "size": 10.0, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "• Built real-time ANPR detection with OpenCV and EasyOCR.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 4.0, "spans": [{"text": "Multivariate Air Quality Forecasting — LSTM", "bold": True, "size": 10.0, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "• Trained GRU and LSTM models on sensor time-series data.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "EDUCATION", "bold": True, "size": 10.5, "color": "#1f3a5f"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "B.Tech in AI & Data Science", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+    ]
+    raw = (
+        "SMITA BANSODE\n"
+        "PROFESSIONAL SUMMARY\n"
+        "B.Tech AI graduate with OpenCV and deep learning experience.\n"
+        "PROJECTS\n"
+        "AI-Powered Vehicle Number Plate Detection System — ANPR\n"
+        "• Built real-time ANPR detection with OpenCV and EasyOCR.\n"
+        "Multivariate Air Quality Forecasting — LSTM\n"
+        "• Trained GRU and LSTM models on sensor time-series data.\n"
+        "EDUCATION\n"
+        "B.Tech in AI & Data Science\n"
+    )
+
+    # 1. Whole summary removal (including typo "proffetional")
+    no_sum = _apply_custom_tweak_logic(
+        prompt="remove the entire proffetional summary",
+        summary="B.Tech AI graduate with OpenCV and deep learning experience.",
+        skills=["Python"],
+        bullets=["Built real-time ANPR detection with OpenCV and EasyOCR."],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python"],
+        raw_text=raw,
+        layout_rows=layout_rows,
+        original_summary="B.Tech AI graduate with OpenCV and deep learning experience.",
+        original_raw_text=raw,
+    )
+    assert no_sum["tailored_summary"] == ""
+    assert "PROFESSIONAL SUMMARY" not in no_sum["tailored_raw_text"]
+    assert "OpenCV and deep learning experience" not in no_sum["tailored_raw_text"]
+    assert not any("PROFESSIONAL SUMMARY" in "".join(sp["text"] for sp in r["spans"]) for r in no_sum["layout_rows"])
+    assert any("EDUCATION" in "".join(sp["text"] for sp in r["spans"]) for r in no_sum["layout_rows"])
+
+    # 2. Whole projects removal removes heading AND EVERY project title & bullet below it
+    no_proj = _apply_custom_tweak_logic(
+        prompt="remove the projects",
+        summary=no_sum["tailored_summary"],
+        skills=["Python"],
+        bullets=["Built real-time ANPR detection with OpenCV and EasyOCR."],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python"],
+        raw_text=no_sum["tailored_raw_text"],
+        layout_rows=no_sum["layout_rows"],
+    )
+    joined_layout = " ".join(sp["text"] for r in no_proj["layout_rows"] for sp in r["spans"])
+    assert "PROJECTS" not in no_proj["tailored_raw_text"]
+    assert "ANPR" not in no_proj["tailored_raw_text"]
+    assert "Air Quality Forecasting" not in no_proj["tailored_raw_text"]
+    assert "ANPR" not in joined_layout
+    assert "Air Quality Forecasting" not in joined_layout
+    assert "B.Tech in AI & Data Science" in joined_layout
+    assert len(no_proj["customized_bullets"]) == 0
+
+    # 3. Restore summary even after entire summary section was deleted
+    restored = _apply_custom_tweak_logic(
+        prompt="Restore original summary",
+        summary="",
+        skills=["Python"],
+        bullets=[],
+        added_skills=[],
+        job_title="SDE-1",
+        job_skills=["Python"],
+        raw_text=no_proj["tailored_raw_text"],
+        layout_rows=no_proj["layout_rows"],
+        original_summary="B.Tech AI graduate with OpenCV and deep learning experience.",
+        original_raw_text=raw,
+    )
+    assert "PROFESSIONAL SUMMARY" in restored["tailored_raw_text"]
+    assert "OpenCV and deep learning" in " ".join(sp["text"] for r in restored["layout_rows"] for sp in r["spans"])
+
+
+def test_wingdings_glyphs_pipe_delimiters_and_header_line_preservation():
+    from app.modules.customizer.router import (
+        _detect_dominant_font_family,
+        _group_paragraph_rows,
+        _insert_skills_into_layout,
+        _normalize_glyphs,
+    )
+
+    assert _normalize_glyphs("\uf0a7 Searched and manipulated files") == "▪ Searched and manipulated files"
+
+    rows = [
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 0.0, "spans": [{"text": "FirstName LastName", "bold": True, "size": 14.0, "color": "#000000", "font_family": "serif"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "Baltimore, MD | Firstlastname@gmail.com | 410-555-555", "bold": False, "size": 10.0, "color": "#000000", "font_family": "serif"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "TECHNICAL SKILLS", "bold": True, "size": 10.5, "color": "#000000", "font_family": "serif"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Languages: ", "bold": True, "size": 9.5, "color": "#000000"}, {"text": "Python 2.7.3 | Java 7 | HTML ", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 2.0, "spans": [{"text": "Tools and Software: ", "bold": True, "size": 9.5, "color": "#000000"}, {"text": "Dreamweaver | Photoshop", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 8.0, "spans": [{"text": "RELEVANT INFORMATION TECHNOLOGY PROJECTS", "bold": True, "size": 10.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 18.0, "gap_top": 2.0, "spans": [{"text": "▪ Developed and implemented an ATM program, student information record system, and tic-tac-toe", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+        {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 36.0, "gap_top": 2.0, "spans": [{"text": "game in Python", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+    ]
+
+    assert _detect_dominant_font_family(rows) == "serif"
+
+    grouped = _group_paragraph_rows(rows)
+    # Name and contact must stay on separate lines
+    assert "".join(sp["text"] for sp in grouped[0]["spans"]) == "FirstName LastName"
+    assert "Baltimore, MD" in "".join(sp["text"] for sp in grouped[1]["spans"])
+    # Wrapped bullet continuation with shifted indent must merge cleanly into one bullet
+    bullet_texts = ["".join(sp["text"] for sp in r["spans"]) for r in grouped if "tic-tac-toe" in "".join(sp["text"] for sp in r["spans"])]
+    assert len(bullet_texts) == 1 and "tic-tac-toe game in Python" in bullet_texts[0]
+
+    # Native pipe separator preserved cleanly without stray space before delimiter
+    with_skills = _insert_skills_into_layout(rows, ["TypeScript", "SQL", "AWS"], placement="inline")
+    lang_row = "".join(sp["text"] for sp in with_skills[3]["spans"])
+    tools_row = "".join(sp["text"] for sp in with_skills[4]["spans"])
+    assert "HTML | TypeScript | SQL" in lang_row
+    assert "Photoshop | AWS" in tools_row
+
+    # Summary / bullet edits tag layout spans with is_modified=True for clean highlight previews
+    from app.modules.customizer.router import _replace_summary_in_raw_and_layout
+
+    _, mod_rows = _replace_summary_in_raw_and_layout(
+        "SUMMARY\nOld summary text.\nEDUCATION\nB.S. IT",
+        [
+            {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 6.0, "spans": [{"text": "SUMMARY", "bold": True, "size": 10.5, "color": "#000000"}], "right_spans": []},
+            {"page": 0, "align": "left", "is_heading": False, "has_rule": False, "indent": 0.0, "gap_top": 3.0, "spans": [{"text": "Old summary text.", "bold": False, "size": 9.5, "color": "#000000"}], "right_spans": []},
+            {"page": 0, "align": "left", "is_heading": True, "has_rule": True, "indent": 0.0, "gap_top": 6.0, "spans": [{"text": "EDUCATION", "bold": True, "size": 10.5, "color": "#000000"}], "right_spans": []},
+        ],
+        "Concise IT summary tailored cleanly.",
+    )
+    assert any(sp.get("is_modified") for r in mod_rows for sp in r["spans"])
+
+
+def test_custom_job_explicit_skills_merge():
+    from app.modules.customizer.router import _merge_explicit_skills_into_scores
+
+    scores = {"matched_skills": ["Python"], "missing_skills": ["Docker"]}
+    matched, missing = _merge_explicit_skills_into_scores(
+        scores=scores,
+        explicit_skills=["Python", "TS/SCI Clearance", "FastAPI", "GraphQL"],
+        candidate_skills=["Python", "FastAPI"],
+        resume_raw_text="Proficient in Python, FastAPI, and REST APIs.",
+    )
+    assert "Python" in matched
+    assert "FastAPI" in matched
+    assert "Docker" in missing
+    assert "TS/SCI Clearance" in missing
+    assert "GraphQL" in missing
+
+
+def test_extract_experience_all_resume_types():
+    from app.modules.resumes.service import extract_experience_from_text
+
+    fresher_intern_resume = (
+        "SMITA NANASAHEB BANSODE\n"
+        "AI/ML Engineer | Deep Learning & Time-Series Modeling | Computer Vision\n"
+        "PROFESSIONAL SUMMARY\n"
+        "Recently completed B.Tech in AI & Data Science, seeking an AIML Intern role in computer vision.\n"
+        "INTERNSHIP EXPERIENCE\n"
+        "AI Intern — Infosys Springboard\n"
+        "• Designed and trained LSTM and GRU deep learning models.\n"
+        "EDUCATION\n"
+        "B.Tech, Artificial Intelligence & Data Science — DBATU Oct 2022 – Aug 2026\n"
+        "CERTIFICATIONS\n"
+        "CCNA — Cisco, 2025\n"
+    )
+    res_fresher = extract_experience_from_text(fresher_intern_resume)
+    assert res_fresher["yoe"] == 0
+    assert res_fresher["level"] == "intern"
+    assert "Fresher" in res_fresher["label"]
+
+    student_resume = (
+        "FirstName LastName\n"
+        "EDUCATION\n"
+        "Bachelor of Science, Information Technology May 20XX\n"
+        "RELEVANT INFORMATION TECHNOLOGY PROJECTS\n"
+        "System Administration and Maintenance Fall 20XX\n"
+        "• Searched and manipulated files in Linux.\n"
+    )
+    res_student = extract_experience_from_text(student_resume)
+    assert res_student["yoe"] == 0
+    assert res_student["level"] == "student"
+    assert "Fresher" in res_student["label"]
+
+    dated_intern_only = (
+        "WORK EXPERIENCE\n"
+        "Software Intern — Acme Corp\n"
+        "May 2024 – Aug 2024\n"
+        "• Built internal Python utilities.\n"
+    )
+    res_dated_intern = extract_experience_from_text(dated_intern_only)
+    assert res_dated_intern["yoe"] == 0
+    assert res_dated_intern["level"] == "intern"
+    assert "4 mos" in res_dated_intern["label"]
+
+    experienced_mixed = (
+        "EXPERIENCE\n"
+        "Backend Engineer — Alpha Corp\n"
+        "Jan 2021 – Dec 2023\n"
+        "• Built FastAPI microservices.\n"
+        "Data Intern — Beta Labs\n"
+        "May 2020 – Aug 2020\n"
+        "• Cleaned ETL pipelines.\n"
+        "EDUCATION\n"
+        "B.Tech Computer Science 2016 – 2020\n"
+    )
+    res_exp = extract_experience_from_text(experienced_mixed)
+    assert res_exp["yoe"] == 3
+    assert res_exp["level"] == "experienced"
+    assert res_exp["label"] == "3+ years exp"
+
+    explicit_summary = (
+        "SUMMARY\n"
+        "Software Engineer with 4+ years of experience building distributed Python backends.\n"
+        "SKILLS\n"
+        "Python, FastAPI, PostgreSQL, Docker\n"
+    )
+    res_explicit = extract_experience_from_text(explicit_summary)
+    assert res_explicit["yoe"] == 4
+    assert res_explicit["level"] == "experienced"
+    assert res_explicit["label"] == "4+ years exp"

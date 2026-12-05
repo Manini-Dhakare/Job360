@@ -6,6 +6,7 @@ import { useRouter } from "next/navigation";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  ArrowRight,
   BadgeCheck,
   Bookmark,
   BrainCircuit,
@@ -22,7 +23,7 @@ import {
   RefreshCw,
   Rows3,
   Search,
-  SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
@@ -1185,6 +1186,17 @@ export default function ExplorePage() {
                 </Button>
                 <button
                   type="button"
+                  onClick={() =>
+                    router.push(`/customizer?job_id=${encodeURIComponent(selected.job_id)}`)
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm shadow-indigo-500/25 transition cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Improve My Resume for This Job
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSelected(null)}
                   aria-label="Close job details"
                   className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
@@ -1291,14 +1303,7 @@ export default function ExplorePage() {
             </div>
 
             {/* Footer Actions */}
-            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => router.push("/customizer")}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-indigo transition cursor-pointer"
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-                Tailor Resume in 2-Panel Customizer
-              </button>
+            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
               <button
                 onClick={() =>
                   router.push(

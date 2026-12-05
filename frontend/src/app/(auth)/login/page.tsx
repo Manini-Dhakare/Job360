@@ -66,14 +66,17 @@ function LoginForm() {
 
         if (typeof window !== "undefined") {
           localStorage.setItem("job360_access_token", accessToken);
+          if (authData.refresh_token) {
+            localStorage.setItem("job360_refresh_token", authData.refresh_token);
+          }
           localStorage.setItem("job360_user", JSON.stringify(user));
         }
 
         setUser(user);
         setCredits({
           balance: user.credits_balance ?? user.credits ?? 5,
-          lifetime_granted: 5,
-          lifetime_consumed: 0,
+          lifetime_granted: user.lifetime_granted ?? user.credits_balance ?? 5,
+          lifetime_consumed: user.lifetime_consumed ?? 0,
         });
 
         if (!user.onboarding_completed) {

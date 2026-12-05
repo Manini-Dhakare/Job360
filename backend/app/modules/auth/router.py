@@ -10,7 +10,7 @@ from app.core.security import get_current_user
 from app.modules.auth.models import User
 from app.modules.auth.schemas import OnboardingCompleteRequest, UserLoginRequest, UserRegisterRequest
 from app.modules.auth.service import AuthService
-from app.modules.billing.models import Credit
+from app.modules.billing.service import BillingService
 from app.modules.profiles.models import Profile
 
 router = APIRouter()
@@ -67,8 +67,15 @@ async def refresh_token(
     response: Response,
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Refresh JWT access token using HttpOnly cookie."""
+    """Refresh JWT access token using HttpOnly cookie or optional request body fallback."""
     token = request.cookies.get("refresh_token")
+    if not token:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                token = body.get("refresh_token")
+        except Exception:
+            token = None
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token.")
     data = await AuthService.refresh_access_token(db, token)
@@ -93,8 +100,7 @@ async def get_me(
     """Return authenticated user profile and onboarding status."""
     prof_res = await db.execute(select(Profile).where(Profile.user_id == current_user.user_id))
     profile = prof_res.scalar_one_or_none()
-    cred_res = await db.execute(select(Credit).where(Credit.user_id == current_user.user_id))
-    credit = cred_res.scalar_one_or_none()
+    credit = await BillingService.ensure_daily_free_credits(db, current_user.user_id)
 
     return standard_success_response(
         {
@@ -107,7 +113,9 @@ async def get_me(
             "yoe": float(profile.yoe) if profile and profile.yoe is not None else None,
             "remote_pref": profile.remote_pref if profile else "REMOTE",
             "onboarding_completed": bool(profile and profile.target_role),
-            "credits": credit.balance if credit else 5,
+            "credits": credit.balance,
+            "lifetime_granted": credit.lifetime_granted,
+            "lifetime_consumed": credit.lifetime_consumed,
         }
     )
 

@@ -1,9 +1,10 @@
 """Resume Parsing & Normalization Service (Module 2)"""
+from datetime import datetime
 import io
 import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List
+from typing import Any, Dict, List, Optional
 
 import fitz  # PyMuPDF
 from docx import Document
@@ -19,14 +20,18 @@ MAX_RESUME_BYTES = 10 * 1024 * 1024  # 10 MB
 
 # Canonical skill catalog used for deterministic skill extraction & matching
 CANONICAL_SKILLS: List[str] = [
-    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "SQL",
-    "React", "Next.js", "Node.js", "Express", "FastAPI", "Django", "Flask", "Spring Boot",
-    "PostgreSQL", "MySQL", "MongoDB", "Redis", "pgvector", "Elasticsearch",
-    "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Terraform", "CI/CD", "GitHub Actions",
-    "Git", "REST API", "GraphQL", "Microservices", "Kafka", "RabbitMQ", "Celery",
-    "PyTorch", "TensorFlow", "Scikit-learn", "LangChain", "OpenAI", "LLM", "NLP",
-    "Tailwind CSS", "HTML", "CSS", "Linux", "Agile", "Scrum", "System Design",
-    "Unit Testing", "Pytest", "Playwright", "Data Structures", "Algorithms",
+    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "Kotlin", "Swift", "R", "SQL",
+    "OOP", "Data Structures", "Algorithms", "System Design", "Microservices",
+    "React", "Next.js", "Redux", "Node.js", "Express", "FastAPI", "Django", "Flask", "Spring Boot",
+    "GraphQL", "REST API", "gRPC", "WebSockets", "Tailwind CSS", "HTML", "CSS", "Streamlit",
+    "PostgreSQL", "MySQL", "MongoDB", "Redis", "pgvector", "Elasticsearch", "Snowflake", "BigQuery",
+    "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Terraform", "CI/CD", "GitHub Actions", "Jenkins",
+    "Git", "GitHub", "Linux", "Bash", "Agile", "Scrum",
+    "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "NumPy", "Pandas", "Matplotlib", "Seaborn",
+    "OpenCV", "Computer Vision", "Deep Learning", "Machine Learning", "Feature Engineering",
+    "NLP", "LLM", "RAG", "LangChain", "OpenAI", "Transformers", "Hugging Face", "Prompt Engineering",
+    "Power BI", "Tableau", "Spark", "Airflow",
+    "Unit Testing", "Pytest", "Playwright", "Selenium", "Cypress", "Jest", "JUnit", "OAuth", "JWT",
 ]
 
 SKILL_ALIASES: Dict[str, str] = {
@@ -39,17 +44,52 @@ SKILL_ALIASES: Dict[str, str] = {
     "postgres": "PostgreSQL",
     "postgresql": "PostgreSQL",
     "k8s": "Kubernetes",
+    "golang": "Go",
     "restful": "REST API",
+    "rest api": "REST API",
     "rest apis": "REST API",
+    "restful api": "REST API",
+    "restful apis": "REST API",
     "tailwind": "Tailwind CSS",
     "ci/cd": "CI/CD",
-    "ml": "PyTorch",
+    "ml": "Machine Learning",
+    "machine learning": "Machine Learning",
+    "deep learning": "Deep Learning",
+    "dl": "Deep Learning",
+    "cv": "Computer Vision",
+    "computer vision": "Computer Vision",
+    "sklearn": "Scikit-learn",
+    "scikit learn": "Scikit-learn",
+    "object oriented programming": "OOP",
+    "object-oriented programming": "OOP",
+    "unit test": "Unit Testing",
+    "unit tests": "Unit Testing",
+    "microservices architecture": "Microservices",
+    "github actions": "GitHub Actions",
+    "huggingface": "Hugging Face",
+    "llms": "LLM",
+    "rag pipelines": "RAG",
 }
 
 
+def skill_in_text(skill: str, text: str) -> bool:
+    """Case-insensitive token-boundary check preventing false substring matches and handling plural nouns."""
+    low = (text or "").lower()
+    sk = (skill or "").strip().lower()
+    if not sk or not low:
+        return False
+    # Allow singular/plural boundary match for multi-letter skills (e.g. REST API vs REST APIs, Unit Test vs Unit Tests)
+    plural_opt = "s?" if len(sk) >= 4 and not sk.endswith(("s", "x", "z", "#", "+")) else ""
+    if re.search(rf"(?<![a-z0-9]){re.escape(sk)}{plural_opt}(?![a-z0-9])", low):
+        return True
+    if sk.endswith("ing") and re.search(rf"(?<![a-z0-9]){re.escape(sk[:-3])}s?(?![a-z0-9])", low):
+        return True
+    return False
+
+
 def extract_skills_from_text(text: str) -> List[str]:
-    """Deterministically extract canonical skills from text."""
-    lower = text.lower()
+    """Deterministically extract canonical skills from text using strict boundary matching."""
+    lower = (text or "").lower()
     found: List[str] = []
 
     for alias, canonical in SKILL_ALIASES.items():
@@ -72,6 +112,348 @@ ACTION_VERBS = (
     "mentored", "migrated", "optimized", "reduced", "refactored", "scaled",
     "shipped", "spearheaded", "streamlined", "tested",
 )
+
+
+def extract_job_title_from_text(raw_text: str, filename: str = "") -> str:
+    """Extract the candidate's target/current job title from resume content (never username/email)."""
+    lines = [re.sub(r"\s+", " ", line).strip() for line in raw_text.splitlines() if line.strip()]
+    if not lines:
+        return ""
+
+    role_keywords = re.compile(
+        r"\b(engineer|developer|scientist|analyst|intern|architect|designer|manager|"
+        r"consultant|specialist|researcher|associate|lead|fellow|trainee|sde|devops|"
+        r"ml|ai/ml|aiml|full[\s-]*stack|frontend|backend|data|software|cloud|security|qa)\b",
+        re.IGNORECASE,
+    )
+    heading_words = {
+        "summary", "professional summary", "profile", "objective", "about",
+        "skills", "core skills", "technical skills", "competencies", "key skills",
+        "experience", "work experience", "employment", "work history", "internships",
+        "projects", "key projects", "education", "certifications", "achievements",
+    }
+    contact_re = re.compile(r"(@|https?://|linkedin\.com|github\.com|\+?\d[\d\s\-]{7,}|www\.)", re.IGNORECASE)
+
+    # 1. Inspect header lines right under candidate name (lines[0..6])
+    for idx, line in enumerate(lines[:7]):
+        norm = line.strip(":").lower()
+        if norm in heading_words or contact_re.search(line):
+            continue
+        # Skip likely all-caps or short pure-name first line unless it clearly names a role
+        if idx == 0 and not role_keywords.search(line) and "|" not in line:
+            continue
+        if role_keywords.search(line) or ("|" in line and len(line) <= 110):
+            primary_part = line.split("|")[0].strip(" -•|·")
+            # Strip trailing dates or locations
+            primary_part = re.sub(r"\s*[-–—]\s*(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|\d{4}).*$", "", primary_part, flags=re.I).strip()
+            if 2 <= len(primary_part) <= 65 and role_keywords.search(primary_part):
+                return primary_part
+            for seg in line.split("|"):
+                seg_clean = seg.strip(" -•|·")
+                if 2 <= len(seg_clean) <= 65 and role_keywords.search(seg_clean):
+                    return seg_clean
+
+    # 2. Check Summary / Objective intent phrase ("seeking an AIML Intern role", etc.)
+    summary_match = re.search(
+        r"\b(?:seeking|looking for|aspiring|targeting)\s+(?:an?\s+)?([A-Za-z0-9/+#&.\-\s]{3,45}?)\s+(?:role|position|opportunity|internship)\b",
+        raw_text,
+        re.IGNORECASE,
+    )
+    if summary_match:
+        cand = re.sub(r"\s+", " ", summary_match.group(1)).strip(" ,.-")
+        if role_keywords.search(cand):
+            return cand
+
+    exp_in = False
+    for line in lines:
+        norm = line.strip(":").lower()
+        if norm in {"experience", "work experience", "employment", "work history", "employment history", "internships", "internship experience"}:
+            exp_in = True
+            continue
+        if exp_in and norm in heading_words:
+            break
+        if exp_in:
+            if line.startswith(("•", "-", "*", "▪", "●", "–", "◦", "‣")):
+                continue
+            cand = re.split(r"\s{2,}|\s*[|—–@]\s*|\s+(?:jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec|20\d{2})\b", line, maxsplit=1, flags=re.I)[0].strip(" ,.-")
+            if 3 <= len(cand) <= 60 and (role_keywords.search(cand) or len(cand.split()) <= 4):
+                # Skip "Company, City, ST" lines when next line holds the actual role
+                if "," in cand and any(st in cand.lower() for st in (", md", ", ca", ", ny", ", tx", ", india")):
+                    continue
+                return cand
+
+    # 4. Education field or degree fallback (e.g. "Bachelor of Science, Information Technology")
+    edu_match = re.search(
+        r"\b(?:bachelor|master|b\.tech|m\.tech|b\.e\.|b\.s\.|m\.s\.)[^,\n]{0,20},\s*([A-Za-z &/]{4,45})",
+        raw_text,
+        re.IGNORECASE,
+    )
+    if edu_match:
+        return f"{edu_match.group(1).strip()} Candidate"
+
+    # 5. Last fallback: role words inside filename (excluding generic terms like resume/cv/v3)
+    if filename:
+        stem = Path(filename).stem.replace("_", " ").replace("-", " ")
+        tokens = [
+            t for t in stem.split()
+            if t.lower() not in {"resume", "cv", "uts", "updated", "final", "new", "primary"}
+            and not re.match(r"^v\d+$", t, re.I)
+        ]
+        joined = " ".join(tokens[-3:]).strip()
+        if role_keywords.search(joined):
+            return joined
+
+    return ""
+
+
+_MONTH_MAP: Dict[str, int] = {
+    "jan": 1, "january": 1,
+    "feb": 2, "february": 2,
+    "mar": 3, "march": 3,
+    "apr": 4, "april": 4,
+    "may": 5,
+    "jun": 6, "june": 6,
+    "jul": 7, "july": 7,
+    "aug": 8, "august": 8,
+    "sep": 9, "sept": 9, "september": 9,
+    "oct": 10, "october": 10,
+    "nov": 11, "november": 11,
+    "dec": 12, "december": 12,
+}
+
+
+def _merge_month_intervals(intervals: List[tuple[int, int]]) -> int:
+    """Compute total unique months covered by half-open [start, end) month intervals."""
+    if not intervals:
+        return 0
+    ordered = sorted(intervals)
+    merged: List[List[int]] = [[ordered[0][0], ordered[0][1]]]
+    for s, e in ordered[1:]:
+        if s <= merged[-1][1]:
+            merged[-1][1] = max(merged[-1][1], e)
+        else:
+            merged.append([s, e])
+    return sum(max(0, e - s) for s, e in merged)
+
+
+def _extract_date_intervals_from_line(line: str, now_ym: int) -> List[tuple[int, int]]:
+    """Extract [start_ym, end_ym) intervals from Month YYYY, MM/YYYY, or YYYY date ranges."""
+    intervals: List[tuple[int, int]] = []
+    # 1. Month YYYY - Month YYYY / Present
+    month_pat = (
+        r"(jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|"
+        r"jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)"
+        r"\.?\s*,?\s*((?:19|20)\d{2})"
+    )
+    end_present_pat = r"(present|current|now|till\s*date|ongoing|to\s*date)"
+    sep_pat = r"\s*(?:-|–|—|to)\s*"
+
+    for m in re.finditer(
+        rf"{month_pat}{sep_pat}(?:{month_pat}|{end_present_pat})",
+        line,
+        re.IGNORECASE,
+    ):
+        sm = _MONTH_MAP.get(m.group(1).lower()[:3], 1)
+        if m.group(1).lower().startswith("sept"):
+            sm = 9
+        sy = int(m.group(2))
+        s_ym = sy * 12 + (sm - 1)
+        if m.group(5):
+            e_ym = now_ym + 1
+        else:
+            em = _MONTH_MAP.get(m.group(3).lower()[:3], 12)
+            if m.group(3).lower().startswith("sept"):
+                em = 9
+            ey = int(m.group(4))
+            e_ym = ey * 12 + em
+        if 1980 * 12 <= s_ym < e_ym <= now_ym + 13:
+            intervals.append((s_ym, min(e_ym, now_ym + 1)))
+
+    if intervals:
+        return intervals
+
+    # 2. MM/YYYY - MM/YYYY / Present
+    for m in re.finditer(
+        rf"\b(0?[1-9]|1[0-2])[/\-]((?:19|20)\d{{2}}){sep_pat}(?:(0?[1-9]|1[0-2])[/\-]((?:19|20)\d{{2}})|{end_present_pat})\b",
+        line,
+        re.IGNORECASE,
+    ):
+        s_ym = int(m.group(2)) * 12 + (int(m.group(1)) - 1)
+        if m.group(5):
+            e_ym = now_ym + 1
+        else:
+            e_ym = int(m.group(4)) * 12 + int(m.group(3))
+        if 1980 * 12 <= s_ym < e_ym <= now_ym + 13:
+            intervals.append((s_ym, min(e_ym, now_ym + 1)))
+
+    if intervals:
+        return intervals
+
+    # 3. YYYY - YYYY / Present
+    for m in re.finditer(
+        rf"\b((?:19|20)\d{{2}}){sep_pat}(?:((?:19|20)\d{{2}})|{end_present_pat})\b",
+        line,
+        re.IGNORECASE,
+    ):
+        sy = int(m.group(1))
+        s_ym = sy * 12
+        e_ym = (now_ym + 1) if m.group(3) else (int(m.group(2)) * 12)
+        if 1980 * 12 <= s_ym < e_ym <= now_ym + 13:
+            intervals.append((s_ym, min(e_ym, now_ym + 1)))
+
+    return intervals
+
+
+def extract_experience_from_text(raw_text: str) -> Dict[str, Any]:
+    """Accurately determine candidate experience (fresher, student, intern, or experienced YOE) from resume text."""
+    text = (raw_text or "").strip()
+    if not text:
+        return {"yoe": 0, "level": "fresher", "label": "Fresher (0 yrs exp)"}
+
+    now = datetime.now()
+    now_ym = now.year * 12 + (now.month - 1)
+
+    work_headings = {
+        "experience", "work experience", "professional experience", "employment",
+        "employment history", "work history", "career history", "relevant experience",
+        "industry experience",
+    }
+    intern_headings = {
+        "internship", "internships", "internship experience", "relevant training",
+        "training", "apprenticeship", "co-op experience",
+    }
+    other_headings = {
+        "summary", "professional summary", "profile", "objective", "about",
+        "summary of qualifications", "career objective", "executive summary",
+        "skills", "core skills", "technical skills", "competencies", "core competencies",
+        "key skills", "tools", "tools & technologies", "skills & tools",
+        "projects", "key projects", "academic projects", "personal projects",
+        "relevant projects", "relevant information technology projects",
+        "education", "academic background", "qualifications",
+        "certifications", "certificates", "achievements", "awards", "publications",
+        "languages", "interests", "hobbies", "references", "volunteer",
+        "volunteering", "extracurricular", "coursework", "relevant coursework",
+    }
+    intern_role_re = re.compile(
+        r"\b(intern|internship|trainee|apprentice|co[\s-]*op|student\s+assistant)\b",
+        re.IGNORECASE,
+    )
+
+    mode = "header"
+    work_intervals: List[tuple[int, int]] = []
+    intern_intervals: List[tuple[int, int]] = []
+    pending_intern_role = False
+    summary_or_header_lines: List[str] = []
+
+    for raw_line in text.splitlines():
+        line = re.sub(r"\s+", " ", raw_line).strip()
+        if not line:
+            continue
+        norm = line.rstrip(":").lower()
+        if norm in work_headings:
+            mode = "work"
+            pending_intern_role = False
+            continue
+        if norm in intern_headings:
+            mode = "intern"
+            pending_intern_role = True
+            continue
+        if norm in other_headings:
+            mode = "summary" if "summary" in norm or norm in {"profile", "objective", "about", "career objective", "executive summary"} else "other"
+            pending_intern_role = False
+            continue
+
+        if mode in {"header", "summary"}:
+            summary_or_header_lines.append(line)
+            continue
+
+        if mode in {"work", "intern"}:
+            if line.startswith(("•", "-", "*", "▪", "●", "–", "◦", "‣")):
+                continue
+            found_dates = _extract_date_intervals_from_line(line, now_ym)
+            line_is_intern = bool(intern_role_re.search(line))
+            if found_dates:
+                is_intern = (mode == "intern") or line_is_intern or pending_intern_role
+                if is_intern:
+                    intern_intervals.extend(found_dates)
+                else:
+                    work_intervals.extend(found_dates)
+                pending_intern_role = False
+            else:
+                # Track job/role header lines that precede a separate date line
+                if len(line) <= 100:
+                    pending_intern_role = line_is_intern or (mode == "intern")
+
+    work_months = _merge_month_intervals(work_intervals)
+    intern_months = _merge_month_intervals(intern_intervals)
+
+    # Check explicit years stated in Summary / Header (excluding internship claims)
+    explicit_yoe: Optional[float] = None
+    summary_blob = " ".join(summary_or_header_lines)
+    explicit_pats = [
+        r"\b(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:work\s+|industry\s+|professional\s+|relevant\s+|full[\s-]*time\s+|hands[\s-]*on\s+|software\s+|engineering\s+|development\s+)?experience\b",
+        r"\bexperience\s*(?::|of)\s*(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\b",
+    ]
+    for pat in explicit_pats:
+        m = re.search(pat, summary_blob, re.IGNORECASE)
+        if m:
+            ctx = summary_blob[max(0, m.start() - 25) : min(len(summary_blob), m.end() + 25)].lower()
+            if "intern" not in ctx and "b.tech" not in ctx and "bachelor" not in ctx:
+                explicit_yoe = float(m.group(1))
+                break
+
+    if work_months >= 12:
+        raw_years = max(work_months / 12.0, explicit_yoe or 0.0)
+        rounded_yoe: float | int = (
+            int(round(raw_years))
+            if abs(raw_years - round(raw_years)) < 0.25
+            else round(raw_years, 1)
+        )
+        return {
+            "yoe": rounded_yoe,
+            "level": "experienced",
+            "label": f"{rounded_yoe}+ years exp",
+        }
+
+    if explicit_yoe is not None and explicit_yoe >= 1:
+        y_val: float | int = int(explicit_yoe) if explicit_yoe.is_integer() else round(explicit_yoe, 1)
+        return {
+            "yoe": y_val,
+            "level": "experienced",
+            "label": f"{y_val}+ years exp",
+        }
+
+    if work_months > 0:
+        return {
+            "yoe": round(work_months / 12.0, 1),
+            "level": "early_career",
+            "label": f"{work_months} mos exp",
+        }
+
+    # No full-time experience: classify cleanly as Fresher / Intern / Student (0 yrs)
+    has_internship = intern_months > 0 or bool(
+        re.search(r"\b(internship|ai intern|software intern|ml intern|data intern|summer intern)\b", text, re.IGNORECASE)
+        or any(line.rstrip(":").lower() in intern_headings for line in text.splitlines())
+    )
+    if has_internship:
+        label = (
+            f"Fresher / Intern ({intern_months} mos)"
+            if intern_months > 0
+            else "Fresher / Intern (0 yrs exp)"
+        )
+        return {"yoe": 0, "level": "intern", "label": label}
+
+    has_student_markers = bool(
+        re.search(
+            r"\b(student|b\.?tech|b\.?e\.?|bachelor|master|university|college|undergraduate|fresher|recent\s+graduate|recently\s+completed|cgpa|gpa)\b",
+            text,
+            re.IGNORECASE,
+        )
+    )
+    if has_student_markers:
+        return {"yoe": 0, "level": "student", "label": "Fresher / Student (0 yrs exp)"}
+
+    return {"yoe": 0, "level": "fresher", "label": "Fresher (0 yrs exp)"}
 
 
 def compute_ats_structure_score(
@@ -170,8 +552,9 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
 
     if ext == ".pdf":
         doc = fitz.open(stream=content, filetype="pdf")
-        pages = [page.get_text("text", flags=fitz.TEXTFLAGS_SEARCH) for page in doc]
+        pages = [page.get_text("text", sort=True) for page in doc]
         raw_text = "\n".join(pages).strip()
+        raw_text = re.sub(r"[\uf020-\uf0ff]", "▪", raw_text)
     elif ext == ".docx":
         doc = Document(io.BytesIO(content))
         raw_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
@@ -189,8 +572,14 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
 
     skills = extract_skills_from_text(raw_text)
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
-    bullets = [line.lstrip("•-* ").strip() for line in lines if line.startswith(("•", "-", "*"))][:20]
+    bullets = [
+        line.lstrip("•-*▪●–◦‣ ").strip()
+        for line in lines
+        if line.startswith(("•", "-", "*", "▪", "●", "–", "◦", "‣"))
+    ][:20]
     ats = compute_ats_structure_score(raw_text, skills=skills, bullets=bullets)
+    job_title = extract_job_title_from_text(raw_text, filename)
+    exp_info = extract_experience_from_text(raw_text)
 
     return {
         "raw_text": raw_text,
@@ -198,6 +587,10 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
             "skills": skills,
             "bullets": bullets,
             "ats": ats,
+            "job_title": job_title,
+            "experience_years": exp_info["yoe"],
+            "experience_level": exp_info["level"],
+            "experience_label": exp_info["label"],
             "preview_lines": lines[:25],
         },
     }
@@ -220,10 +613,19 @@ class ResumeService:
 
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
+        extracted_title = parsed["parsed_json"].get("job_title") or ""
         if not profile:
-            profile = Profile(user_id=user.user_id, headline=user.email.split("@")[0])
+            profile = Profile(
+                user_id=user.user_id,
+                headline=extracted_title or "Candidate",
+            )
             db.add(profile)
             await db.flush()
+        elif extracted_title and (
+            not profile.headline
+            or profile.headline.strip().lower() == user.email.split("@")[0].strip().lower()
+        ):
+            profile.headline = extracted_title
 
         await db.execute(
             update(Resume)
@@ -270,16 +672,35 @@ class ResumeService:
             .order_by(Resume.created_at.desc())
         )
         resumes = res.scalars().all()
-        return [
-            {
-                "resume_id": str(r.resume_id),
-                "title": r.title,
-                "is_primary": r.is_primary,
-                "parsed_json": r.parsed_json or {},
-                "created_at": r.created_at.isoformat(),
-            }
-            for r in resumes
-        ]
+        output: List[dict] = []
+        for r in resumes:
+            parsed_data = dict(r.parsed_json or {})
+            if r.raw_text:
+                fresh_skills = extract_skills_from_text(r.raw_text)
+                existing = parsed_data.get("skills") or []
+                merged = list(fresh_skills)
+                existing_low = {s.lower() for s in merged}
+                for sk in existing:
+                    if sk and sk.lower() not in existing_low:
+                        merged.append(sk)
+                        existing_low.add(sk.lower())
+                parsed_data["skills"] = merged
+                if not parsed_data.get("job_title"):
+                    parsed_data["job_title"] = extract_job_title_from_text(r.raw_text, r.title)
+                exp_info = extract_experience_from_text(r.raw_text)
+                parsed_data["experience_years"] = exp_info["yoe"]
+                parsed_data["experience_level"] = exp_info["level"]
+                parsed_data["experience_label"] = exp_info["label"]
+            output.append(
+                {
+                    "resume_id": str(r.resume_id),
+                    "title": r.title,
+                    "is_primary": r.is_primary,
+                    "parsed_json": parsed_data,
+                    "created_at": r.created_at.isoformat(),
+                }
+            )
+        return output
 
     @staticmethod
     async def set_primary(db: AsyncSession, user: User, resume_id: str) -> dict:

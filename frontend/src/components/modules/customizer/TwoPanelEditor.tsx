@@ -1,71 +1,233 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
+import Link from "next/link";
+import { useRouter, useSearchParams } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import {
-  CheckCircle2,
+  Check,
   Download,
-  ShieldCheck,
+  History,
+  MessageSquare,
+  Plus,
+  RotateCcw,
+  SlidersHorizontal,
   Sparkles,
+  UploadCloud,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { setStoredToken } from "@/lib/api";
 import { useUserStore } from "@/stores/user-store";
-import { Button } from "@/components/ui/Button";
-import { Card } from "@/components/ui/Card";
 import { Skeleton } from "@/components/ui/Feedback";
-
-interface JobOption {
-  job_id: string;
-  title: string;
-  company_name: string;
-  missing_skills: string[];
-  matched_skills: string[];
-}
+import { StepSeeDifference } from "./StepSeeDifference";
+import { StepAlignResume } from "./StepAlignResume";
+import { StepReviewResume } from "./StepReviewResume";
+import {
+  CustomizedResult,
+  EnhanceSection,
+  ExperienceEditMode,
+  JobOption,
+  ResumeItem,
+  WizardStep,
+  toTenScale,
+} from "./types";
 
 export function TwoPanelEditor() {
-  const deductCredit = useUserStore((s) => s.deductCredit);
+  const router = useRouter();
+  const searchParams = useSearchParams();
+  const initialJobId = searchParams.get("job_id") || "";
 
-  const [resumeSkills, setResumeSkills] = useState<string[]>([]);
-  const [resumeBullets, setResumeBullets] = useState<string[]>([]);
+  const user = useUserStore((s) => s.user);
+
+  const [step, setStep] = useState<WizardStep>(1);
+  const [resumes, setResumes] = useState<ResumeItem[]>([]);
+  const [selectedResumeId, setSelectedResumeId] = useState<string>("");
   const [jobs, setJobs] = useState<JobOption[]>([]);
   const [selectedJobId, setSelectedJobId] = useState<string>("");
+
+  const [sections, setSections] = useState<EnhanceSection[]>([
+    "summary",
+    "skills",
+    "experience",
+    "projects",
+  ]);
+  const [experienceMode, setExperienceMode] =
+    useState<ExperienceEditMode>("quick");
+  const [skillPlacement, setSkillPlacement] = useState<"inline" | "separate">("inline");
+  const [keepOnePage, setKeepOnePage] = useState(true);
+  const [highlightAdditions, setHighlightAdditions] = useState(true);
   const [confirmedSkills, setConfirmedSkills] = useState<string[]>([]);
+  const [customAddedSkills, setCustomAddedSkills] = useState<string[]>([]);
 
   const [loading, setLoading] = useState(true);
   const [customizing, setCustomizing] = useState(false);
-  const [custId, setCustId] = useState<string | null>(null);
-  const [rewrittenBullets, setRewrittenBullets] = useState<string[]>([]);
+  const [result, setResult] = useState<CustomizedResult | null>(null);
+  const [recentHistory, setRecentHistory] = useState<
+    Array<{
+      cust_id: string;
+      resume_title: string;
+      job_title: string;
+      company_name: string;
+      added_skills: string[];
+      created_at: string;
+    }>
+  >([]);
+  const [showHistory, setShowHistory] = useState(false);
+  const [openAddJobRequest, setOpenAddJobRequest] = useState(0);
   const [error, setError] = useState<string | null>(null);
+  const [feedbackOpen, setFeedbackOpen] = useState(false);
 
   useEffect(() => {
     const loadData = async () => {
       setLoading(true);
+      setError(null);
       try {
-        const [resRes, jobsRes] = await Promise.all([
+        const [resRes, jobsRes, customJobsRes, histRes] = await Promise.all([
           apiClient.get("/resumes"),
-          apiClient.get("/jobs/search"),
+          apiClient.get("/jobs/search?page_size=40&india_only=false&match_roles=false"),
+          apiClient.get("/resumes/customizer/jobs").catch(() => ({ data: { data: [] } })),
+          apiClient.get("/resumes/customized").catch(() => ({ data: { data: [] } })),
         ]);
-        const resumes = resRes.data.data || [];
-        const primary = resumes.find((r: any) => r.is_primary) || resumes[0];
+        const resumeList: ResumeItem[] = resRes.data.data || [];
+        setResumes(resumeList);
+        const primary =
+          resumeList.find((r) => r.is_primary) || resumeList[0] || null;
         if (primary) {
-          setResumeSkills(primary.parsed_json?.skills || []);
-          setResumeBullets(primary.parsed_json?.bullets || []);
+          setSelectedResumeId(primary.resume_id);
         }
-        const jobList: JobOption[] = jobsRes.data.data?.jobs || [];
+
+        const feedJobs: JobOption[] = jobsRes.data.data?.jobs || [];
+        const customJobs: JobOption[] = customJobsRes.data?.data || [];
+        const seenIds = new Set(customJobs.map((j) => j.job_id));
+        let jobList: JobOption[] = [
+          ...customJobs,
+          ...feedJobs.filter((j) => !seenIds.has(j.job_id)),
+        ];
+        if (
+          initialJobId &&
+          !jobList.some((j) => j.job_id === initialJobId)
+        ) {
+          try {
+            const singleJobRes = await apiClient.get(
+              `/jobs/${encodeURIComponent(initialJobId)}`
+            );
+            const fetchedJob: JobOption | undefined = singleJobRes.data?.data;
+            if (fetchedJob?.job_id) {
+              jobList = [fetchedJob, ...jobList];
+            }
+          } catch {
+            // Keep existing feed if the linked job is unavailable
+          }
+        }
         setJobs(jobList);
-        if (jobList.length > 0) {
+        if (
+          initialJobId &&
+          jobList.some((j) => j.job_id === initialJobId)
+        ) {
+          setSelectedJobId(initialJobId);
+        } else if (jobList.length > 0) {
           setSelectedJobId(jobList[0].job_id);
         }
-      } catch {
-        setError("Failed to load resume or jobs.");
+        setRecentHistory(histRes.data?.data || []);
+      } catch (err: any) {
+        if (err?.response?.status === 401) {
+          setStoredToken(null);
+          router.replace("/login?next=%2Fcustomizer");
+          return;
+        }
+        setError("Failed to load resumes or jobs. Make sure the backend is running.");
       } finally {
         setLoading(false);
       }
     };
     loadData();
-  }, []);
+  }, [initialJobId, router]);
 
-  const activeJob = jobs.find((j) => j.job_id === selectedJobId);
-  const missingSkills = activeJob?.missing_skills || [];
+  const activeResume = useMemo(
+    () => resumes.find((r) => r.resume_id === selectedResumeId) || resumes[0],
+    [resumes, selectedResumeId]
+  );
+
+  const activeJob = useMemo(
+    () => jobs.find((j) => j.job_id === selectedJobId),
+    [jobs, selectedJobId]
+  );
+
+  const { matchedSkills, missingSkills, score10 } = useMemo(() => {
+    const jobMatched = activeJob?.matched_skills || [];
+    const jobMissing = activeJob?.missing_skills || [];
+    const jobAllSkills = Array.from(new Set([...jobMatched, ...jobMissing]));
+    const resumeSkillSet = new Set(
+      (activeResume?.parsed_json?.skills || []).map((s) => s.toLowerCase())
+    );
+
+    if (jobAllSkills.length === 0) {
+      return {
+        matchedSkills: activeResume?.parsed_json?.skills?.slice(0, 5) || [],
+        missingSkills: [],
+        score10: toTenScale(activeJob?.best_match_score ?? 65),
+      };
+    }
+
+    const matched = jobAllSkills.filter((s) =>
+      resumeSkillSet.has(s.toLowerCase())
+    );
+    const missing = jobAllSkills.filter(
+      (s) => !resumeSkillSet.has(s.toLowerCase())
+    );
+    const ratioScore =
+      jobAllSkills.length > 0
+        ? 45 + (matched.length / jobAllSkills.length) * 48
+        : 65;
+
+    const computed10 = activeResume?.is_primary
+      ? toTenScale(activeJob?.best_match_score ?? ratioScore)
+      : toTenScale(ratioScore);
+
+    return {
+      matchedSkills: matched,
+      missingSkills: missing,
+      score10: computed10,
+    };
+  }, [activeJob, activeResume]);
+
+  const { candidateYoe, candidateExperienceLabel } = useMemo(() => {
+    const parsedYoe = activeResume?.parsed_json?.experience_years;
+    const parsedLabel = activeResume?.parsed_json?.experience_label;
+    if (typeof parsedYoe === "number" && !Number.isNaN(parsedYoe)) {
+      return {
+        candidateYoe: parsedYoe,
+        candidateExperienceLabel:
+          parsedLabel ||
+          (parsedYoe > 0 ? `${parsedYoe}+ years exp` : "Fresher (0 yrs exp)"),
+      };
+    }
+    const previewText = (activeResume?.parsed_json?.preview_lines || []).join("\n");
+    const explicit = previewText.match(
+      /\b(\d+(?:\.\d+)?)\s*\+?\s*(?:years?|yrs?)\s+(?:of\s+)?(?:work\s+|industry\s+|professional\s+|relevant\s+)?experience\b/i
+    );
+    if (explicit && !/intern/i.test(explicit[0])) {
+      const val = Number(explicit[1]);
+      if (val >= 1) {
+        return { candidateYoe: val, candidateExperienceLabel: `${val}+ years exp` };
+      }
+    }
+    if (/\b(internship|ai intern|software intern|ml intern)\b/i.test(previewText)) {
+      return { candidateYoe: 0, candidateExperienceLabel: "Fresher / Intern (0 yrs exp)" };
+    }
+    if (/\b(student|b\.?tech|b\.?e\.?|bachelor|university|college|fresher|cgpa|gpa)\b/i.test(previewText)) {
+      return { candidateYoe: 0, candidateExperienceLabel: "Fresher / Student (0 yrs exp)" };
+    }
+    return { candidateYoe: 0, candidateExperienceLabel: "Fresher (0 yrs exp)" };
+  }, [activeResume]);
+
+  const toggleSection = (section: EnhanceSection) => {
+    setSections((prev) =>
+      prev.includes(section)
+        ? prev.filter((s) => s !== section)
+        : [...prev, section]
+    );
+  };
 
   const toggleSkill = (skill: string) => {
     setConfirmedSkills((prev) =>
@@ -73,18 +235,73 @@ export function TwoPanelEditor() {
     );
   };
 
-  const handleCustomize = async () => {
+  const handleAddCustomSkill = (skill: string) => {
+    setCustomAddedSkills((prev) =>
+      prev.includes(skill) ? prev : [...prev, skill]
+    );
+    setConfirmedSkills((prev) =>
+      prev.includes(skill) ? prev : [...prev, skill]
+    );
+  };
+
+  const handleCreateCustomJob = async (payload: {
+    title: string;
+    company_name: string;
+    location: string;
+    is_remote: boolean;
+    min_yoe: number;
+    description: string;
+    required_skills: string[];
+    source_url?: string;
+  }) => {
+    const res = await apiClient.post("/resumes/customizer/jobs", {
+      ...payload,
+      resume_id: selectedResumeId || undefined,
+    });
+    const created: JobOption = res.data.data;
+    setJobs((prev) => [
+      created,
+      ...prev.filter((j) => j.job_id !== created.job_id),
+    ]);
+    setSelectedJobId(created.job_id);
+    setConfirmedSkills([]);
+    setCustomAddedSkills([]);
+    setResult(null);
+    return created;
+  };
+
+  const handleGenerate = async () => {
     setError(null);
     setCustomizing(true);
     try {
       const res = await apiClient.post("/resumes/customize", {
         job_id: selectedJobId || undefined,
+        resume_id: selectedResumeId || undefined,
         confirmed_skills: confirmedSkills,
+        sections,
+        experience_mode: experienceMode,
+        skill_placement: skillPlacement,
       });
-      setCustId(res.data.data.cust_id);
-      setRewrittenBullets(res.data.data.customized_bullets || []);
-      deductCredit();
+      const data: CustomizedResult = res.data.data;
+      setResult(data);
+      setRecentHistory((prev) => [
+        {
+          cust_id: data.cust_id,
+          resume_title: data.resume_title,
+          job_title: data.job_title || "Target Role",
+          company_name: data.company_name || "Target Company",
+          added_skills: data.added_skills || [],
+          created_at: new Date().toISOString(),
+        },
+        ...prev.slice(0, 9),
+      ]);
+      setStep(3);
     } catch (err: any) {
+      if (err?.response?.status === 401) {
+        setStoredToken(null);
+        router.replace("/login?next=%2Fcustomizer");
+        return;
+      }
       setError(
         err.response?.data?.error?.message ||
           err.response?.data?.detail ||
@@ -95,85 +312,282 @@ export function TwoPanelEditor() {
     }
   };
 
-  const handleDownload = async () => {
-    if (!custId) return;
-    const res = await apiClient.get(`/resumes/customized/${custId}/download`, {
-      responseType: "blob",
-    });
-    const url = window.URL.createObjectURL(new Blob([res.data]));
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = `job360_tailored_${custId.slice(0, 8)}.docx`;
-    a.click();
-    window.URL.revokeObjectURL(url);
-  };
-
   if (loading) {
     return (
-      <div className="space-y-4">
-        <Skeleton className="h-16 w-full rounded-2xl" />
-        <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-          <Skeleton className="h-80 rounded-2xl" />
-          <Skeleton className="h-80 rounded-2xl" />
-        </div>
+      <div className="space-y-5">
+        <Skeleton className="h-14 w-full rounded-2xl" />
+        <Skeleton className="h-96 w-full rounded-2xl" />
       </div>
     );
   }
 
-  return (
-    <div className="space-y-5">
-      <div className="p-4 rounded-2xl bg-amber-50/90 border border-amber-200/90 text-xs text-amber-900 flex items-center gap-2.5">
-        <ShieldCheck className="w-4 h-4 text-amber-700 shrink-0" />
-        <span>
-          <strong>Anti-Fabrication Guardrail:</strong> Only genuine skills you
-          explicitly confirm on the right panel will be aligned into your
-          existing STAR bullets.
-        </span>
+  if (resumes.length === 0) {
+    return (
+      <div className="bg-white rounded-2xl border border-slate-200/90 shadow-saas p-10 text-center space-y-4">
+        <div className="w-12 h-12 rounded-2xl bg-indigo-50 text-brand-indigo flex items-center justify-center mx-auto">
+          <UploadCloud className="w-6 h-6" />
+        </div>
+        <div className="space-y-1">
+          <h2 className="text-lg font-bold text-brand-slate">
+            Upload a Resume to Start Customizing
+          </h2>
+          <p className="text-sm text-brand-muted max-w-md mx-auto">
+            Upload your PDF or DOCX resume in Resume Studio first so we can compare
+            your skills against target jobs without rewriting your core experience.
+          </p>
+        </div>
+        <Link
+          href="/resumes"
+          className="inline-flex items-center justify-center px-6 py-2.5 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white font-semibold text-sm transition shadow-sm shadow-indigo-500/20"
+        >
+          Go to Resume Studio
+        </Link>
       </div>
+    );
+  }
 
-      <Card className="p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-3 flex-1 min-w-[240px]">
-          <span className="text-xs font-bold text-brand-slate uppercase tracking-wider shrink-0">
-            Target Job:
-          </span>
-          <select
-            value={selectedJobId}
-            onChange={(e) => {
-              setSelectedJobId(e.target.value);
-              setConfirmedSkills([]);
-              setRewrittenBullets([]);
-              setCustId(null);
-            }}
-            className="flex-1 px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
-          >
-            {jobs.map((j) => (
-              <option key={j.job_id} value={j.job_id}>
-                {j.title} — {j.company_name}
-              </option>
-            ))}
-          </select>
+  const stepperItems: Array<{ num: WizardStep; label: string }> = [
+    { num: 1, label: "See Your Difference" },
+    { num: 2, label: "Align Your Resume" },
+    { num: 3, label: "Review Your New Resume" },
+  ];
+
+  const candidateRole = (() => {
+    const resumeJobTitle = activeResume?.parsed_json?.job_title?.trim();
+    if (resumeJobTitle) return resumeJobTitle;
+
+    const lines = activeResume?.parsed_json?.preview_lines || [];
+    const roleRegex =
+      /\b(engineer|developer|scientist|analyst|intern|architect|designer|manager|consultant|specialist|researcher|associate|lead|sde|devops|aiml|ai\/ml|full[\s-]*stack|frontend|backend|data|software|cloud|security|qa)\b/i;
+    const contactRegex = /(@|https?:\/\/|linkedin\.com|github\.com|\+?\d[\d\s\-]{7,})/i;
+    for (let i = 0; i < Math.min(lines.length, 7); i++) {
+      const l = lines[i].trim();
+      if (!l || contactRegex.test(l)) continue;
+      if (i === 0 && !roleRegex.test(l) && !l.includes("|")) continue;
+      if (roleRegex.test(l) || l.includes("|")) {
+        const primary = l.split("|")[0].trim();
+        if (primary.length >= 2 && primary.length <= 65) return primary;
+      }
+    }
+
+    const emailLocal = (user?.email || "").split("@")[0].trim().toLowerCase();
+    const candidateNameLower = (activeResume?.parsed_json?.preview_lines?.[0] || "")
+      .trim()
+      .toLowerCase();
+    const fallbackHeadline = (user?.target_role || user?.headline || "").trim();
+    if (
+      fallbackHeadline &&
+      fallbackHeadline.toLowerCase() !== emailLocal &&
+      fallbackHeadline.toLowerCase() !== candidateNameLower
+    ) {
+      return fallbackHeadline;
+    }
+    return "Detected from resume";
+  })();
+
+  const candidateEducation =
+    activeResume?.parsed_json?.preview_lines?.find((l) =>
+      /(b\.tech|bachelor|master|m\.tech|b\.e\.|m\.s\.|ph\.?d|university|college|degree)/i.test(l)
+    ) || "Detected in uploaded resume";
+
+  const hasSummary = Boolean(
+    activeResume?.parsed_json?.preview_lines?.some((l) =>
+      l.toLowerCase().includes("summary")
+    )
+  );
+
+  return (
+    <div className="space-y-6">
+      {/* Top Bar: Clean Conversion Studio Header */}
+      <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-3.5 rounded-2xl border border-indigo-200/80 bg-white shadow-saas">
+        <div className="flex flex-wrap items-center gap-3">
+          <div className="w-9 h-9 rounded-xl bg-gradient-to-tr from-brand-indigo to-brand-emerald text-white flex items-center justify-center shadow-xs shrink-0">
+            <SlidersHorizontal className="w-4 h-4" />
+          </div>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h1 className="text-lg sm:text-xl font-extrabold tracking-tight text-brand-slate">
+                Generate Your Custom Resume
+              </h1>
+              <span className="inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200/80 text-brand-indigo text-[10px] font-bold uppercase tracking-wider">
+                <Sparkles className="w-3 h-3" />
+                2-Panel Customizer
+              </span>
+            </div>
+            <p className="text-[11px] text-brand-muted hidden sm:block">
+              Compare job fit, add custom roles from any company, and tailor your resume cleanly
+            </p>
+          </div>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            onClick={handleCustomize}
-            loading={customizing}
+          <button
+            type="button"
+            onClick={() => {
+              setStep(1);
+              setOpenAddJobRequest((n) => n + 1);
+            }}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-brand-emerald hover:bg-emerald-600 text-white text-xs font-bold shadow-2xs transition cursor-pointer"
           >
-            <Sparkles className={`w-4 h-4 ${customizing ? "hidden" : ""}`} />
-            Customize Resume (1 Credit)
-          </Button>
-          {custId && (
-            <Button
-              variant="outline"
-              onClick={handleDownload}
-              className="border-emerald-300 bg-emerald-50 text-emerald-800 hover:bg-emerald-100"
+            <Plus className="w-3.5 h-3.5" />
+            Add Another Job
+          </button>
+          {recentHistory.length > 0 && (
+            <button
+              type="button"
+              onClick={() => setShowHistory((v) => !v)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold transition cursor-pointer"
             >
-              <Download className="w-4 h-4" />
-              Download DOCX
-            </Button>
+              <History className="w-3.5 h-3.5 text-brand-indigo" />
+              History ({recentHistory.length})
+            </button>
           )}
+          {step === 3 && (
+            <button
+              type="button"
+              onClick={() => {
+                setStep(1);
+                setResult(null);
+              }}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 text-slate-800 text-xs font-semibold transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              New Job
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen((v) => !v)}
+            className="inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-indigo-50 hover:bg-indigo-100 border border-indigo-200/80 text-brand-indigo text-xs font-semibold transition cursor-pointer"
+          >
+            <MessageSquare className="w-3.5 h-3.5" />
+            Guardrails
+          </button>
         </div>
-      </Card>
+      </div>
+
+      {showHistory && recentHistory.length > 0 && (
+        <div className="bg-white rounded-2xl border border-slate-200/90 shadow-saas p-4 space-y-3">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider text-brand-slate">
+              Recent Tailored Resumes
+            </h3>
+            <button
+              type="button"
+              onClick={() => setShowHistory(false)}
+              className="text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+            >
+              Close
+            </button>
+          </div>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {recentHistory.slice(0, 4).map((item) => (
+              <div
+                key={item.cust_id}
+                className="p-3 rounded-xl border border-slate-200/80 bg-slate-50/70 flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-brand-slate truncate">
+                    {item.job_title} — {item.company_name}
+                  </p>
+                  <p className="text-[11px] text-brand-muted truncate">
+                    {item.resume_title} · +{item.added_skills.length} skills ·{" "}
+                    {new Date(item.created_at).toLocaleDateString()}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const res = await apiClient.get(
+                      `/resumes/customized/${item.cust_id}/download`,
+                      { responseType: "blob" }
+                    );
+                    const url = window.URL.createObjectURL(new Blob([res.data]));
+                    const a = document.createElement("a");
+                    a.href = url;
+                    a.download = `job360_tailored_${item.cust_id.slice(0, 8)}.docx`;
+                    a.click();
+                    window.URL.revokeObjectURL(url);
+                  }}
+                  className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-white border border-slate-200 hover:border-brand-indigo text-xs font-semibold text-brand-indigo shrink-0 cursor-pointer"
+                >
+                  <Download className="w-3 h-3" />
+                  DOCX
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {feedbackOpen && (
+        <div className="p-3.5 rounded-xl bg-indigo-50/70 border border-indigo-200 text-xs text-indigo-950 flex items-center justify-between gap-3">
+          <span>
+            Anti-fabrication mode is active: your original resume stays intact, and
+            only confirmed keywords are highlighted and added.
+          </span>
+          <button
+            type="button"
+            onClick={() => setFeedbackOpen(false)}
+            className="font-bold underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+
+      {/* 3-Step Interactive Progress Stepper */}
+      <div className="flex items-center justify-center">
+        <div className="flex flex-wrap items-center justify-center gap-3 sm:gap-4">
+          {stepperItems.map((item, idx) => {
+            const isActive = step === item.num;
+            const isDone = step > item.num;
+            const clickable =
+              item.num === 1 ||
+              item.num === 2 ||
+              (item.num === 3 && Boolean(result));
+
+            return (
+              <React.Fragment key={item.num}>
+                <button
+                  type="button"
+                  disabled={!clickable}
+                  onClick={() => clickable && setStep(item.num)}
+                  className={`inline-flex items-center gap-2 text-xs sm:text-sm font-semibold transition ${
+                    clickable ? "cursor-pointer" : "cursor-not-allowed"
+                  } ${
+                    isActive
+                      ? "text-brand-indigo"
+                      : isDone
+                      ? "text-brand-slate"
+                      : "text-slate-400"
+                  }`}
+                >
+                  <span
+                    className={`w-6 h-6 rounded-full inline-flex items-center justify-center text-xs font-bold transition ${
+                      isDone
+                        ? "bg-brand-emerald text-white"
+                        : isActive
+                        ? "bg-brand-indigo text-white shadow-xs"
+                        : "bg-slate-200 text-slate-500"
+                    }`}
+                  >
+                    {isDone ? <Check className="w-3.5 h-3.5 stroke-[3]" /> : item.num}
+                  </span>
+                  <span>{item.label}</span>
+                </button>
+                {idx < stepperItems.length - 1 && (
+                  <div
+                    className={`hidden sm:block w-10 h-0.5 rounded-full transition-colors ${
+                      step > item.num ? "bg-brand-emerald" : "bg-slate-200"
+                    }`}
+                  />
+                )}
+              </React.Fragment>
+            );
+          })}
+        </div>
+      </div>
 
       {error && (
         <div className="p-3.5 rounded-xl bg-rose-50 border border-rose-200 text-xs font-medium text-rose-700">
@@ -181,116 +595,91 @@ export function TwoPanelEditor() {
         </div>
       )}
 
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Left Panel: Verified Assets */}
-        <Card className="p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-emerald-700">
-              Left Panel: Verified Resume Assets
-            </h2>
-            <span className="text-xs text-brand-muted tabular-nums">
-              {resumeSkills.length} skills
-            </span>
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold text-brand-slate mb-2.5">
-              Detected Resume Skills
-            </p>
-            <div className="flex flex-wrap gap-1.5">
-              {resumeSkills.length === 0 ? (
-                <span className="text-xs text-brand-muted">
-                  Upload a resume in Resume Studio first.
-                </span>
-              ) : (
-                resumeSkills.map((s) => (
-                  <span
-                    key={s}
-                    className="px-2.5 py-1 rounded-full text-xs bg-emerald-50 text-emerald-800 border border-emerald-200 font-medium"
-                  >
-                    {s}
-                  </span>
-                ))
-              )}
-            </div>
-          </div>
-
-          <div>
-            <p className="text-xs font-semibold text-brand-slate mb-2.5">
-              Existing Experience Bullets
-            </p>
-            <ul className="space-y-2 text-xs text-slate-600 list-disc pl-4 leading-relaxed">
-              {(resumeBullets.length > 0
-                ? resumeBullets.slice(0, 6)
-                : ["Upload a resume to inspect extracted bullets."]
-              ).map((b, i) => (
-                <li key={i}>{b}</li>
-              ))}
-            </ul>
-          </div>
-        </Card>
-
-        {/* Right Panel: Target Gaps & STAR Alignment */}
-        <Card className="p-6 space-y-5">
-          <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-            <h2 className="text-xs font-bold uppercase tracking-wider text-brand-indigo">
-              Right Panel: Target Job Skill Gaps
-            </h2>
-            <span className="text-xs text-brand-muted tabular-nums">
-              {confirmedSkills.length} confirmed
-            </span>
-          </div>
-
-          <div className="space-y-2.5">
-            <p className="text-xs text-brand-muted">
-              Check skills you genuinely possess to highlight them in your bullets:
-            </p>
-            {missingSkills.length === 0 ? (
-              <p className="text-xs text-emerald-700 bg-emerald-50 border border-emerald-200 p-3.5 rounded-xl font-medium">
-                No missing skills detected for this role!
-              </p>
-            ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {missingSkills.map((skill) => {
-                  const checked = confirmedSkills.includes(skill);
-                  return (
-                    <label
-                      key={skill}
-                      className={`flex items-center gap-2.5 p-3 rounded-xl border text-xs font-semibold cursor-pointer transition ${
-                        checked
-                          ? "bg-indigo-50 border-brand-indigo text-brand-indigo"
-                          : "bg-slate-50/70 border-slate-200 text-brand-slate hover:bg-slate-50"
-                      }`}
-                    >
-                      <input
-                        type="checkbox"
-                        checked={checked}
-                        onChange={() => toggleSkill(skill)}
-                        className="rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo"
-                      />
-                      <span>{skill}</span>
-                    </label>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-
-          {rewrittenBullets.length > 0 && (
-            <div className="p-4 rounded-2xl bg-indigo-50/70 border border-indigo-200 space-y-2.5">
-              <p className="text-xs font-bold text-brand-indigo flex items-center gap-1.5">
-                <CheckCircle2 className="w-4 h-4" />
-                Aligned STAR Bullets Preview
-              </p>
-              <ul className="space-y-2 text-xs text-slate-700 list-disc pl-4 leading-relaxed">
-                {rewrittenBullets.map((b, i) => (
-                  <li key={i}>{b}</li>
-                ))}
-              </ul>
-            </div>
+      {/* Animated Step Content */}
+      <AnimatePresence mode="wait">
+        <motion.div
+          key={step}
+          initial={{ opacity: 0, y: 10 }}
+          animate={{ opacity: 1, y: 0 }}
+          exit={{ opacity: 0, y: -6 }}
+          transition={{ duration: 0.2, ease: "easeOut" }}
+        >
+          {step === 1 && (
+            <StepSeeDifference
+              jobs={jobs}
+              selectedJobId={selectedJobId}
+              onSelectJob={(id) => {
+                setSelectedJobId(id);
+                setConfirmedSkills([]);
+                setCustomAddedSkills([]);
+                setResult(null);
+              }}
+              resumes={resumes}
+              selectedResumeId={selectedResumeId}
+              onSelectResume={(id) => {
+                setSelectedResumeId(id);
+                setConfirmedSkills([]);
+                setResult(null);
+              }}
+              matchedSkills={matchedSkills}
+              missingSkills={missingSkills}
+              confirmedSkills={confirmedSkills}
+              onTogglePreselectSkill={toggleSkill}
+              score10={score10}
+              candidateRole={candidateRole}
+              candidateYoe={candidateYoe}
+              candidateExperienceLabel={candidateExperienceLabel}
+              candidateEducation={candidateEducation}
+              hasSummary={hasSummary}
+              openAddJobTrigger={openAddJobRequest}
+              onCreateCustomJob={handleCreateCustomJob}
+              onNext={() => setStep(2)}
+            />
           )}
-        </Card>
-      </div>
+
+          {step === 2 && (
+            <StepAlignResume
+              currentScore10={score10}
+              sections={sections}
+              onToggleSection={toggleSection}
+              experienceMode={experienceMode}
+              onChangeExperienceMode={setExperienceMode}
+              skillPlacement={skillPlacement}
+              onChangeSkillPlacement={setSkillPlacement}
+              keepOnePage={keepOnePage}
+              onChangeKeepOnePage={setKeepOnePage}
+              highlightAdditions={highlightAdditions}
+              onChangeHighlightAdditions={setHighlightAdditions}
+              matchedSkills={matchedSkills}
+              missingSkills={missingSkills}
+              customAddedSkills={customAddedSkills}
+              confirmedSkills={confirmedSkills}
+              onToggleSkill={toggleSkill}
+              onSelectAllSkills={() =>
+                setConfirmedSkills(
+                  Array.from(new Set([...missingSkills, ...customAddedSkills]))
+                )
+              }
+              onClearAllSkills={() => setConfirmedSkills([])}
+              onAddCustomSkill={handleAddCustomSkill}
+              customizing={customizing}
+              onBack={() => setStep(1)}
+              onGenerate={handleGenerate}
+            />
+          )}
+
+          {step === 3 && result && (
+            <StepReviewResume
+              result={result}
+              activeJob={activeJob}
+              initialKeepOnePage={keepOnePage}
+              initialHighlightAdditions={highlightAdditions}
+              onUpdateResult={setResult}
+              onBack={() => setStep(2)}
+            />
+          )}
+        </motion.div>
+      </AnimatePresence>
     </div>
   );
 }

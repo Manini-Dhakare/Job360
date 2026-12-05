@@ -14,6 +14,7 @@ from app.core.security import (
 from app.modules.auth.models import User
 from app.modules.auth.schemas import OnboardingCompleteRequest, UserLoginRequest, UserRegisterRequest
 from app.modules.billing.models import Credit, CreditTransaction
+from app.modules.billing.service import BillingService
 from app.modules.profiles.models import Profile
 
 
@@ -96,8 +97,7 @@ class AuthService:
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
 
-        cred_res = await db.execute(select(Credit).where(Credit.user_id == user.user_id))
-        credit = cred_res.scalar_one_or_none()
+        credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
 
         access_token = create_access_token(str(user.user_id))
         refresh_token = create_refresh_token(str(user.user_id))
@@ -112,8 +112,10 @@ class AuthService:
                 "location": profile.location if profile else None,
                 "yoe": float(profile.yoe) if profile and profile.yoe is not None else None,
                 "onboarding_completed": bool(profile and profile.target_role),
-                "credits": credit.balance if credit else 5,
-                "credits_balance": credit.balance if credit else 5,
+                "credits": credit.balance,
+                "credits_balance": credit.balance,
+                "lifetime_granted": credit.lifetime_granted,
+                "lifetime_consumed": credit.lifetime_consumed,
             },
             "access_token": access_token,
             "refresh_token": refresh_token,
