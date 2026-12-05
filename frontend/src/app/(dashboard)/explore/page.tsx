@@ -2,6 +2,7 @@
 
 import React, { useEffect, useRef, useState } from "react";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
   BadgeCheck,
@@ -447,15 +448,13 @@ export default function ExplorePage() {
 
   const handleConfirmPendingApply = async (choice: "APPLIED" | "VIEWED" | "DISMISS") => {
     if (!pendingApply) return;
-    if (choice === "DISMISS") {
-      clearPendingApply();
-      return;
-    }
+    const targetStatus = choice === "DISMISS" ? "VIEWED" : choice;
     setConfirmingApply(true);
     try {
-      const saved = await handleTrackApplication(pendingApply, choice);
-      if (saved) {
+      const saved = await handleTrackApplication(pendingApply, targetStatus);
+      if (saved || choice === "DISMISS") {
         clearPendingApply();
+        setSelected(null);
       }
     } finally {
       setConfirmingApply(false);
@@ -696,10 +695,10 @@ export default function ExplorePage() {
                   <div
                     key={job.job_id}
                     onClick={() => handleSelectJob(job)}
-                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-150 flex flex-col justify-between gap-4 ${
+                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 hover:-translate-y-1 ${
                       isSelected
-                        ? "bg-brand-indigo text-white border-brand-indigo shadow-xl"
-                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-lg shadow-2xs"
+                        ? "bg-brand-indigo text-white border-brand-indigo shadow-xl -translate-y-0.5"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-indigo-300 hover:shadow-xl shadow-2xs"
                     }`}
                   >
                     {/* Top Row: Avatar + Date Pill + Bookmark */}
@@ -846,10 +845,10 @@ export default function ExplorePage() {
                   <div
                     key={job.job_id}
                     onClick={() => handleSelectJob(job)}
-                    className={`rounded-2xl border p-4 sm:p-5 cursor-pointer transition-all duration-150 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                    className={`rounded-2xl border p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:-translate-y-0.5 ${
                       isSelected
                         ? "bg-brand-indigo text-white border-brand-indigo shadow-lg"
-                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-md shadow-2xs"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-indigo-300 hover:shadow-lg shadow-2xs"
                     }`}
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
@@ -1068,16 +1067,29 @@ export default function ExplorePage() {
       )}
 
       {/* Job Detail & Apply Modal Window (Screenshot 2 format) */}
-      {selected && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSelected(null);
-          }}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
-        >
-          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
+      <AnimatePresence>
+        {selected && (
+          <motion.div
+            key="job-detail-modal"
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelected(null);
+            }}
+            className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              className="w-full max-w-3xl"
+            >
+              <Card className="w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
               <div className="space-y-1.5 pr-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1252,19 +1264,39 @@ export default function ExplorePage() {
                 Open {selected.company_name} Interview Prep
               </button>
             </div>
-          </Card>
-        </div>
-      )}
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Return-from-portal Apply Confirmation Modal */}
-      {pendingApply && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="apply-confirm-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
-        >
-          <Card className="w-full max-w-md p-6 space-y-5 shadow-2xl border border-slate-200">
+      <AnimatePresence>
+        {pendingApply && (
+          <motion.div
+            key="apply-confirm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="apply-confirm-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !confirmingApply) {
+                void handleConfirmPendingApply("DISMISS");
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-md"
+            >
+              <Card className="w-full p-6 space-y-5 shadow-2xl border border-slate-200">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <Badge variant="indigo">{pendingApply.source_name}</Badge>
@@ -1318,9 +1350,11 @@ export default function ExplorePage() {
                 No
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

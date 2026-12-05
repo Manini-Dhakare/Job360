@@ -29,6 +29,7 @@ async def lifespan(app: FastAPI):
             import app.modules.jobs.models  # noqa: F401
             import app.modules.matching.models  # noqa: F401
             import app.modules.tracker.models  # noqa: F401
+            import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
 
@@ -68,6 +69,23 @@ async def lifespan(app: FastAPI):
                         if col_name not in prof_cols:
                             await conn.execute(
                                 text(f"ALTER TABLE profiles ADD COLUMN {col_name} {col_def}")
+                            )
+                    outreach_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(outreach_logs)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("contact_id", "VARCHAR(36)"),
+                        ("job_id", "VARCHAR(36)"),
+                        ("recipient_designation", "VARCHAR(255)"),
+                        ("recipient_category", "VARCHAR(60)"),
+                        ("recipient_linkedin", "VARCHAR(500)"),
+                        ("variation", "VARCHAR(40)"),
+                        ("follow_up_days", "INTEGER"),
+                    ):
+                        if col_name not in outreach_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:

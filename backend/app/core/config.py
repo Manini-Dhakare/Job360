@@ -52,6 +52,7 @@ class Settings(BaseSettings):
     EMBEDDING_MODEL_NAME: str = "BAAI/bge-large-en-v1.5"
     CROSS_ENCODER_MODEL_NAME: str = "cross-encoder/ms-marco-MiniLM-L-6-v2"
     OPENAI_API_KEY: str = ""
+    GROQ_API_KEY: str = ""
 
     # Stripe
     STRIPE_SECRET_KEY: str = ""

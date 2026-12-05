@@ -171,6 +171,14 @@ export default function ProfilePage() {
     disability_status: "Prefer not to say",
   });
 
+  // Active resume state
+  const [activeResume, setActiveResume] = useState<{
+    resume_id: string;
+    title: string;
+    created_at?: string;
+  } | null>(null);
+  const [uploadingResume, setUploadingResume] = useState(false);
+
   const hydrateState = (data: ProfileData) => {
     setProfile(data);
     setFullName(data.full_name || "");
@@ -206,8 +214,14 @@ export default function ProfilePage() {
   const loadProfile = async () => {
     setLoading(true);
     try {
-      const res = await apiClient.get("/profiles/me");
-      hydrateState(res.data.data);
+      const [profRes, resList] = await Promise.all([
+        apiClient.get("/profiles/me"),
+        apiClient.get("/resumes").catch(() => ({ data: { data: [] } })),
+      ]);
+      hydrateState(profRes.data.data);
+      const resumes = Array.isArray(resList.data?.data) ? resList.data.data : [];
+      const primary = resumes.find((r: any) => r.is_primary) || resumes[0] || null;
+      setActiveResume(primary);
     } catch {
       setBanner({
         text: "Could not load profile. Make sure the backend server is running.",
@@ -215,6 +229,33 @@ export default function ProfilePage() {
       });
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleResumeUpload = async (file: File) => {
+    setUploadingResume(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const uploadRes = await apiClient.post("/resumes/upload", formData, {
+        headers: { "Content-Type": "multipart/form-data" },
+      });
+      const uploaded = uploadRes.data?.data;
+      if (uploaded) {
+        setActiveResume({
+          resume_id: uploaded.resume_id,
+          title: uploaded.title || file.name,
+          created_at: uploaded.created_at || new Date().toISOString(),
+        });
+      }
+      showSuccess("Resume updated and parsed! Explore & Referral Studio will use it automatically.");
+    } catch {
+      setBanner({
+        text: "Could not upload resume. Please upload a PDF or DOCX file.",
+        isError: true,
+      });
+    } finally {
+      setUploadingResume(false);
     }
   };
 
@@ -697,34 +738,54 @@ export default function ProfilePage() {
                   <button
                     type="button"
                     onClick={openAddEducation}
-                    className="p-2 rounded-xl text-slate-500 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
-                    aria-label="Add or edit education"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
                   >
-                    <Pencil className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
                   </button>
                 </div>
 
                 {profile?.education.length ? (
                   <div className="space-y-5">
                     {profile.education.map((edu) => (
-                      <div key={edu.edu_id} className="relative pl-6 border-l-2 border-emerald-400/70">
+                      <div key={edu.edu_id} className="relative pl-6 border-l-2 border-emerald-400/70 flex items-start justify-between gap-3">
                         <span className="w-3 h-3 rounded-full border-2 border-brand-slate bg-white absolute -left-[7px] top-1" />
-                        <p className="text-xs text-slate-400 font-medium">
-                          {edu.start_date || "Start"} ↔ {edu.end_date || "Present"}
-                        </p>
-                        <p className="text-sm font-bold text-brand-slate mt-0.5">
-                          {edu.institution}
-                        </p>
-                        {(edu.degree || edu.field_of_study) && (
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            {[edu.degree, edu.field_of_study].filter(Boolean).join(" in ")}
+                        <div>
+                          <p className="text-xs text-slate-400 font-medium">
+                            {edu.start_date || "Start"} ↔ {edu.end_date || "Present"}
                           </p>
-                        )}
-                        {edu.gpa != null && (
-                          <p className="text-xs text-slate-600 mt-0.5">
-                            CGPA: {edu.gpa}
+                          <p className="text-sm font-bold text-brand-slate mt-0.5">
+                            {edu.institution}
                           </p>
-                        )}
+                          {(edu.degree || edu.field_of_study) && (
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              {[edu.degree, edu.field_of_study].filter(Boolean).join(" in ")}
+                            </p>
+                          )}
+                          {edu.gpa != null && (
+                            <p className="text-xs text-slate-600 mt-0.5">
+                              CGPA: {edu.gpa}
+                            </p>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditEducation(edu)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
+                            aria-label="Edit education"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteEducation(edu.edu_id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            aria-label="Delete education"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -751,35 +812,55 @@ export default function ProfilePage() {
                   <button
                     type="button"
                     onClick={openAddExperience}
-                    className="p-2 rounded-xl text-slate-500 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
-                    aria-label="Add or edit work experience"
+                    className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
                   >
-                    <Pencil className="w-4 h-4" />
+                    <Plus className="w-3.5 h-3.5" />
+                    Add
                   </button>
                 </div>
 
                 {profile?.experience.length ? (
                   <div className="space-y-5">
                     {profile.experience.map((exp) => (
-                      <div key={exp.exp_id} className="relative pl-6 border-l-2 border-emerald-400/70">
+                      <div key={exp.exp_id} className="relative pl-6 border-l-2 border-emerald-400/70 flex items-start justify-between gap-3">
                         <span className="w-3 h-3 rounded-full border-2 border-brand-slate bg-white absolute -left-[7px] top-1" />
-                        <p className="text-xs text-slate-400 font-medium">
-                          {exp.start_date || "Start"} ↔{" "}
-                          {exp.is_current ? "Present" : exp.end_date || "End"}
-                        </p>
-                        <p className="text-sm font-bold text-brand-slate mt-0.5">
-                          {exp.title} · {exp.company}
-                        </p>
-                        {exp.location && (
-                          <p className="text-xs text-brand-muted">{exp.location}</p>
-                        )}
-                        {exp.bullets?.length > 0 && (
-                          <ul className="list-disc pl-4 mt-1.5 space-y-1 text-xs text-slate-600">
-                            {exp.bullets.map((b, idx) => (
-                              <li key={idx}>{b}</li>
-                            ))}
-                          </ul>
-                        )}
+                        <div>
+                          <p className="text-xs text-slate-400 font-medium">
+                            {exp.start_date || "Start"} ↔{" "}
+                            {exp.is_current ? "Present" : exp.end_date || "End"}
+                          </p>
+                          <p className="text-sm font-bold text-brand-slate mt-0.5">
+                            {exp.title} · {exp.company}
+                          </p>
+                          {exp.location && (
+                            <p className="text-xs text-brand-muted">{exp.location}</p>
+                          )}
+                          {exp.bullets?.length > 0 && (
+                            <ul className="list-disc pl-4 mt-1.5 space-y-1 text-xs text-slate-600">
+                              {exp.bullets.map((b, idx) => (
+                                <li key={idx}>{b}</li>
+                              ))}
+                            </ul>
+                          )}
+                        </div>
+                        <div className="flex items-center gap-1 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => openEditExperience(exp)}
+                            className="p-1.5 rounded-lg text-slate-500 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
+                            aria-label="Edit work experience"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => handleDeleteExperience(exp.exp_id)}
+                            className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                            aria-label="Delete work experience"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
                       </div>
                     ))}
                   </div>
@@ -795,6 +876,57 @@ export default function ProfilePage() {
                     </button>
                   </div>
                 )}
+              </Card>
+
+              {/* Resume Upload Card */}
+              <Card className="p-6 space-y-4">
+                <div>
+                  <h3 className="text-lg font-bold text-brand-slate">Resume</h3>
+                  <p className="text-xs text-brand-muted mt-0.5">
+                    Your resume is the first impression you make on potential employers. Craft it carefully to secure your desired job or internship.
+                  </p>
+                </div>
+
+                {activeResume && (
+                  <div className="flex items-center justify-between gap-3 py-1">
+                    <div>
+                      <p className="text-sm font-bold text-brand-slate">
+                        {activeResume.title}
+                      </p>
+                      {activeResume.created_at && (
+                        <p className="text-xs text-brand-muted mt-0.5">
+                          Uploaded on{" "}
+                          {new Date(activeResume.created_at).toLocaleDateString("en-US", {
+                            month: "short",
+                            day: "numeric",
+                            year: "numeric",
+                          })}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                <label className="block border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center cursor-pointer hover:border-brand-indigo bg-slate-50/40 transition">
+                  <input
+                    type="file"
+                    accept=".pdf,.docx,.doc"
+                    className="hidden"
+                    disabled={uploadingResume}
+                    onChange={(e) => {
+                      const f = e.target.files?.[0];
+                      if (f) void handleResumeUpload(f);
+                      e.target.value = "";
+                    }}
+                  />
+                  <span className="inline-flex items-center gap-2 px-5 py-2 rounded-full border border-brand-indigo text-brand-indigo text-xs font-bold bg-white hover:bg-indigo-50 transition">
+                    {uploadingResume && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    {uploadingResume ? "Uploading..." : "Update resume"}
+                  </span>
+                  <p className="text-xs text-brand-muted mt-2.5">
+                    Supported formats: pdf, docx, up to 10MB
+                  </p>
+                </label>
               </Card>
             </>
           )}
@@ -1311,21 +1443,15 @@ export default function ProfilePage() {
           )}
         </div>
 
-        {/* Right Rail (1/3) matching reference screenshot */}
+        {/* Right Rail (1/3) */}
         <div className="space-y-4">
-          <div
-            className={`rounded-2xl p-5 border space-y-4 ${
-              (profile?.completeness ?? 0) >= 100
-                ? "bg-emerald-50/70 border-emerald-200"
-                : "bg-rose-50/80 border-rose-200"
-            }`}
-          >
+          <Card className="p-5 space-y-4 bg-white border border-slate-200/90">
             <div className="flex items-start gap-3">
               <div
                 className={`w-8 h-8 rounded-full flex items-center justify-center shrink-0 ${
                   (profile?.completeness ?? 0) >= 100
-                    ? "bg-emerald-600 text-white"
-                    : "bg-rose-500 text-white"
+                    ? "bg-emerald-50 text-emerald-600"
+                    : "bg-indigo-50 text-brand-indigo"
                 }`}
               >
                 {(profile?.completeness ?? 0) >= 100 ? (
@@ -1349,45 +1475,12 @@ export default function ProfilePage() {
             <button
               type="button"
               onClick={handleCompleteProfileClick}
-              className="w-full py-2.5 rounded-xl bg-brand-slate text-white text-xs font-bold hover:bg-slate-800 transition cursor-pointer"
+              className="w-full py-2.5 rounded-xl bg-brand-indigo text-white text-xs font-bold hover:bg-indigo-700 transition cursor-pointer shadow-xs"
             >
               {(profile?.completeness ?? 0) >= 100
                 ? "Update Job Preferences"
                 : "Complete Profile"}
             </button>
-          </div>
-
-          <Card className="p-4 space-y-3">
-            <Link
-              href="/resumes"
-              className="flex items-center justify-between py-2 px-2 rounded-xl hover:bg-slate-50 transition group"
-            >
-              <span className="flex items-center gap-2.5 text-sm font-semibold text-brand-slate">
-                <FileText className="w-4 h-4 text-slate-500" />
-                Manage My Resume
-              </span>
-              <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
-            </Link>
-
-            <div className="border-t border-slate-100 pt-3">
-              <button
-                type="button"
-                onClick={() => {
-                  setActiveTab("personal");
-                  setEditingPersonal(true);
-                }}
-                className="w-full flex items-center justify-between py-2 px-2 rounded-xl hover:bg-slate-50 transition group cursor-pointer"
-              >
-                <span className="flex items-center gap-2.5 text-sm font-semibold text-brand-slate">
-                  <Linkedin className="w-4 h-4 text-slate-700" />
-                  Update LinkedIn URL
-                </span>
-                <ChevronRight className="w-4 h-4 text-slate-400 group-hover:translate-x-0.5 transition-transform" />
-              </button>
-              <p className="text-[11px] text-brand-muted px-2 mt-1 leading-relaxed">
-                Keep your LinkedIn profile URL up to date for quick autofill and recruiter links.
-              </p>
-            </div>
           </Card>
         </div>
       </div>

@@ -8,7 +8,7 @@ import {
   FileText,
   SlidersHorizontal,
   Kanban,
-  Bot,
+  TrendingUp,
   BrainCircuit,
   MessageSquare,
   Award,
@@ -27,7 +27,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/explore", label: "Explore Jobs", icon: Compass },
       { href: "/tracker", label: "Application Tracker", icon: Kanban },
-      { href: "/agent", label: "Job-Hunter Agent", icon: Bot },
+      { href: "/agent", label: "Referral & Outreach", icon: TrendingUp },
     ],
   },
   {
