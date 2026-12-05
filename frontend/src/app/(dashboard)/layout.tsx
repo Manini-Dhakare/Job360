@@ -17,6 +17,7 @@ export default function DashboardLayout({
   const pathname = usePathname();
   const setUser = useUserStore((s) => s.setUser);
   const setCredits = useUserStore((s) => s.setCredits);
+  const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
   const [checking, setChecking] = useState(true);
 
   useEffect(() => {
@@ -32,10 +33,22 @@ export default function DashboardLayout({
           lifetime_granted: userData.credits ?? 5,
           lifetime_consumed: 0,
         });
+        try {
+          const resumeRes = await apiClient.get("/resumes");
+          if (active) {
+            const list = resumeRes.data?.data || [];
+            const primary = list.find((r: any) => r.is_primary) || list[0];
+            const ats = primary?.parsed_json?.ats?.ats_score;
+            setResumeAtsScore(typeof ats === "number" ? ats : null);
+          }
+        } catch {
+          if (active) setResumeAtsScore(null);
+        }
         setChecking(false);
       } catch {
         setStoredToken(null);
         setUser(null);
+        setResumeAtsScore(null);
         if (active) {
           router.replace(`/login?next=${encodeURIComponent(pathname || "/explore")}`);
         }
@@ -45,7 +58,7 @@ export default function DashboardLayout({
     return () => {
       active = false;
     };
-  }, [pathname, router, setCredits, setUser]);
+  }, [pathname, router, setCredits, setResumeAtsScore, setUser]);
 
   if (checking) {
     return (

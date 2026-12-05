@@ -85,7 +85,7 @@ def compute_job_scores(
     best_match_score = round(0.55 * job_match_score + 0.45 * resume_match_score, 1)
 
     base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
-    ats_score = round(min(99.0, 0.55 * base_ats + 0.45 * s_skills), 1)
+    ats_score = round(min(99.0, base_ats), 1)
 
     return {
         "best_match_score": best_match_score,

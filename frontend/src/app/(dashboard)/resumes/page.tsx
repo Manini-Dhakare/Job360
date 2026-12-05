@@ -1,8 +1,9 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { UploadCloud, FileText, CheckCircle2, Star, Loader2 } from "lucide-react";
+import { UploadCloud, FileText, CheckCircle2, Star, Loader2, Trash2 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { useUserStore } from "@/stores/user-store";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
 import { Badge, Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -29,10 +30,12 @@ interface ParsedResume {
 }
 
 export default function ResumesPage() {
+  const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
   const [resumes, setResumes] = useState<ParsedResume[]>([]);
   const [selected, setSelected] = useState<ParsedResume | null>(null);
   const [loading, setLoading] = useState(true);
   const [uploading, setUploading] = useState(false);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const fetchResumes = async () => {
@@ -66,8 +69,14 @@ export default function ResumesPage() {
         headers: { "Content-Type": "multipart/form-data" },
       });
       const created: ParsedResume = res.data.data;
-      setResumes((prev) => [created, ...prev]);
+      setResumes((prev) => [
+        created,
+        ...prev.map((r) => (created.is_primary ? { ...r, is_primary: false } : r)),
+      ]);
       setSelected(created);
+      if (typeof created.parsed_json?.ats?.ats_score === "number") {
+        setResumeAtsScore(created.parsed_json.ats.ats_score);
+      }
     } catch (err: unknown) {
       const msg =
         (err as { response?: { data?: { detail?: string } } })?.response?.data
@@ -84,11 +93,46 @@ export default function ResumesPage() {
       setResumes((prev) =>
         prev.map((r) => ({ ...r, is_primary: r.resume_id === resumeId }))
       );
+      const target = resumes.find((r) => r.resume_id === resumeId);
+      const nextAts = target?.parsed_json?.ats?.ats_score;
+      setResumeAtsScore(typeof nextAts === "number" ? nextAts : null);
       if (selected?.resume_id === resumeId) {
         setSelected({ ...selected, is_primary: true });
       }
     } catch {
       setError("Could not update primary resume.");
+    }
+  };
+
+  const handleDelete = async (e: React.MouseEvent, resumeId: string) => {
+    e.stopPropagation();
+    setError(null);
+    setDeletingId(resumeId);
+    try {
+      const target = resumes.find((r) => r.resume_id === resumeId);
+      const res = await apiClient.delete(`/resumes/${resumeId}`);
+      const { new_primary_id, new_primary_ats_score } = res.data.data || {};
+      const remaining = resumes
+        .filter((r) => r.resume_id !== resumeId)
+        .map((r) =>
+          new_primary_id ? { ...r, is_primary: r.resume_id === new_primary_id } : r
+        );
+      setResumes(remaining);
+      if (selected?.resume_id === resumeId) {
+        setSelected(remaining.find((r) => r.is_primary) || remaining[0] || null);
+      }
+      if (target?.is_primary) {
+        setResumeAtsScore(
+          typeof new_primary_ats_score === "number" ? new_primary_ats_score : null
+        );
+      }
+    } catch (err: unknown) {
+      const msg =
+        (err as { response?: { data?: { detail?: string } } })?.response?.data
+          ?.detail || "Could not delete resume.";
+      setError(msg);
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -164,11 +208,27 @@ export default function ResumesPage() {
                       {r.title}
                     </span>
                   </div>
-                  {r.is_primary && (
-                    <Badge variant="emerald" className="shrink-0">
-                      <Star className="w-3 h-3 fill-emerald-600" /> Primary
-                    </Badge>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {r.is_primary && (
+                      <Badge variant="emerald">
+                        <Star className="w-3 h-3 fill-emerald-600" /> Primary
+                      </Badge>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => handleDelete(e, r.resume_id)}
+                      disabled={deletingId === r.resume_id}
+                      title="Delete resume"
+                      aria-label={`Delete ${r.title}`}
+                      className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer disabled:opacity-50"
+                    >
+                      {deletingId === r.resume_id ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Trash2 className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
                 </div>
                 <p className="text-xs text-brand-muted mt-2 tabular-nums">
                   {r.parsed_json?.skills?.length ?? 0} skills &bull; ATS Baseline:{" "}
