@@ -11,7 +11,7 @@ from app.modules.jobs.models import Company, Job
 from app.modules.matching.models import JobMatch
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
-from app.modules.resumes.service import extract_skills_from_text
+from app.modules.resumes.service import extract_experience_from_text, extract_skills_from_text
 
 
 def compute_job_scores(
@@ -27,7 +27,14 @@ def compute_job_scores(
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
     jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
     resume_json = (resume.parsed_json or {}) if resume else {}
-    candidate_skills: List[str] = resume_json.get("skills", [])
+    stored_skills: List[str] = list(resume_json.get("skills", []))
+    raw_extracted = extract_skills_from_text(resume.raw_text or "") if resume and resume.raw_text else []
+    candidate_skills: List[str] = list(raw_extracted)
+    seen_low = {s.lower() for s in candidate_skills}
+    for s in stored_skills:
+        if s and s.lower() not in seen_low:
+            candidate_skills.append(s)
+            seen_low.add(s.lower())
     candidate_set = {s.lower() for s in candidate_skills}
 
     if jd_skills:
@@ -40,7 +47,12 @@ def compute_job_scores(
         s_skills = 75.0 if candidate_skills else 50.0
 
     # Experience fit (S_yoe)
-    cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 1.0
+    if resume and resume.raw_text:
+        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
+    elif resume and resume_json.get("experience_years") is not None:
+        cand_yoe = float(resume_json["experience_years"])
+    else:
+        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
     req_yoe = max(0, job_min_yoe or 0)
     if req_yoe == 0 or cand_yoe >= req_yoe:
         s_yoe = 100.0

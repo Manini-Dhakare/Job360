@@ -5,7 +5,7 @@ import { usePathname, useRouter } from "next/navigation";
 import { Loader2, Sparkles } from "lucide-react";
 import { Header } from "@/components/common/Header";
 import { Sidebar } from "@/components/common/Sidebar";
-import { apiClient, setStoredToken } from "@/lib/api";
+import { apiClient, getStoredToken, setStoredToken } from "@/lib/api";
 import { useUserStore } from "@/stores/user-store";
 
 export default function DashboardLayout({
@@ -22,6 +22,17 @@ export default function DashboardLayout({
   useEffect(() => {
     let active = true;
     const verifyAuth = async () => {
+      if (
+        typeof window !== "undefined" &&
+        !getStoredToken() &&
+        !localStorage.getItem("job360_refresh_token")
+      ) {
+        setUser(null);
+        if (active) {
+          router.replace(`/login?next=${encodeURIComponent(pathname || "/explore")}`);
+        }
+        return;
+      }
       try {
         const res = await apiClient.get("/auth/me");
         if (!active) return;
@@ -29,8 +40,8 @@ export default function DashboardLayout({
         setUser(userData);
         setCredits({
           balance: userData.credits ?? 5,
-          lifetime_granted: userData.credits ?? 5,
-          lifetime_consumed: 0,
+          lifetime_granted: userData.lifetime_granted ?? userData.credits ?? 5,
+          lifetime_consumed: userData.lifetime_consumed ?? 0,
         });
         setChecking(false);
       } catch {
