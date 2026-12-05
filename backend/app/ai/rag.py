@@ -3,12 +3,10 @@ Free-Tier Retrieval-Augmented Generation (RAG) Engine for Interview Prep & Coach
 Retrieves candidate resume context + company/role questions using PyTorch embeddings,
 and optionally generates grounded feedback via free-tier LLM APIs (Groq / Ollama) or local rubric.
 """
-import os
 from typing import Any, Dict, List, Optional
 
-import httpx
-
 from app.ai.embeddings import embedding_engine
+from app.ai.groq_client import generate_groq_completion
 
 
 class InterviewRAGEngine:
@@ -75,33 +73,17 @@ class InterviewRAGEngine:
             feedback.append("Quantify the Result (e.g., latency reduced by X%, uptime improved, bugs eliminated).")
 
         # Free-tier Groq LLM enhancement if GROQ_API_KEY is configured
-        groq_key = os.getenv("GROQ_API_KEY", "").strip()
-        llm_advice: Optional[str] = None
-        if groq_key:
-            try:
-                context_str = "\n".join(resume_context.get("top_bullets", []))
-                prompt = (
-                    f"Company: {company_name or 'General'}\n"
-                    f"Question: {question_text}\n"
-                    f"Candidate Resume Context:\n{context_str}\n\n"
-                    f"Candidate Answer:\n{candidate_answer}\n\n"
-                    "Give 2 concise, grounded sentences of STAR interview feedback referencing only the candidate's real resume context."
-                )
-                async with httpx.AsyncClient(timeout=8.0) as client:
-                    resp = await client.post(
-                        "https://api.groq.com/openai/v1/chat/completions",
-                        headers={"Authorization": f"Bearer {groq_key}"},
-                        json={
-                            "model": "llama-3.1-8b-instant",
-                            "messages": [{"role": "user", "content": prompt}],
-                            "max_tokens": 180,
-                            "temperature": 0.3,
-                        },
-                    )
-                    if resp.status_code == 200:
-                        llm_advice = resp.json()["choices"][0]["message"]["content"].strip()
-            except Exception:
-                pass
+        context_str = "\n".join(resume_context.get("top_bullets", []))
+        prompt = (
+            f"Company: {company_name or 'General'}\n"
+            f"Question: {question_text}\n"
+            f"Candidate Resume Context:\n{context_str}\n\n"
+            f"Candidate Answer:\n{candidate_answer}\n\n"
+            "Give 2 concise, grounded sentences of STAR interview feedback referencing only the candidate's real resume context."
+        )
+        llm_advice = await generate_groq_completion(
+            prompt, max_tokens=400, temperature=0.3, timeout=12.0
+        )
 
         if llm_advice:
             feedback.insert(0, llm_advice)

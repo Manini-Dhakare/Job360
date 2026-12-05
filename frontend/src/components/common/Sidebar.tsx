@@ -35,7 +35,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/resumes", label: "Resume Studio", icon: FileText },
       { href: "/customizer", label: "2-Panel Customizer", icon: SlidersHorizontal },
-      { href: "/coaching", label: "Career Coaching", icon: MessageSquare },
+      { href: "/coaching", label: "AI Career Copilot", icon: MessageSquare },
       { href: "/interview", label: "Mock Interview Studio", icon: BrainCircuit },
       { href: "/assessments", label: "Skill Assessments", icon: Award },
     ],
