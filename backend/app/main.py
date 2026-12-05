@@ -30,6 +30,7 @@ async def lifespan(app: FastAPI):
             import app.modules.tracker.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
+            import app.modules.coaching.models  # noqa: F401
 
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
@@ -48,6 +49,20 @@ async def lifespan(app: FastAPI):
                         await conn.execute(
                             text("ALTER TABLE applications ADD COLUMN interview_date DATETIME")
                         )
+                    coach_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(coaching_sessions)"))).fetchall()
+                    }
+                    if "title" not in coach_cols:
+                        await conn.execute(
+                            text("ALTER TABLE coaching_sessions ADD COLUMN title VARCHAR(160)")
+                        )
+                elif engine.dialect.name == "postgresql":
+                    from sqlalchemy import text
+
+                    await conn.execute(
+                        text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
+                    )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")
