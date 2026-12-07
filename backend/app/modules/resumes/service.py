@@ -18,21 +18,50 @@ from app.modules.resumes.models import Resume
 
 MAX_RESUME_BYTES = 10 * 1024 * 1024  # 10 MB
 
-# Canonical skill catalog used for deterministic skill extraction & matching
+# Canonical skill catalog used for deterministic skill extraction & matching across all domains
 CANONICAL_SKILLS: List[str] = [
-    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "Kotlin", "Swift", "R", "SQL",
+    # Languages & Core CS
+    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "SQL",
     "OOP", "Data Structures", "Algorithms", "System Design", "Microservices",
-    "React", "Next.js", "Redux", "Node.js", "Express", "FastAPI", "Django", "Flask", "Spring Boot",
+    # Web / Full-Stack / Mobile
+    "React", "Next.js", "Redux", "Angular", "Vue.js", "Svelte", "Node.js", "Express", "NestJS",
+    "FastAPI", "Django", "Flask", "Spring Boot", "PHP", "Laravel", "Ruby on Rails", ".NET", "ASP.NET",
     "GraphQL", "REST API", "gRPC", "WebSockets", "Tailwind CSS", "HTML", "CSS", "Streamlit",
+    "Flutter", "Android", "iOS", "Supabase", "Firebase", "Prisma",
+    # Databases & Messaging
     "PostgreSQL", "MySQL", "MongoDB", "Redis", "pgvector", "Elasticsearch", "Snowflake", "BigQuery",
+    "dbt", "Looker", "Kafka", "RabbitMQ", "Celery",
+    # Cloud, DevOps, Networking & Security
     "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Terraform", "CI/CD", "GitHub Actions", "Jenkins",
-    "Git", "GitHub", "Linux", "Bash", "Agile", "Scrum",
+    "Ansible", "Prometheus", "Grafana", "Datadog", "Splunk", "Monitoring", "Git", "GitHub", "Linux", "Bash",
+    "DevSecOps", "OWASP", "SIEM", "Cloud Security", "Cyber Security", "Networking", "CCNA",
+    "System Administration", "Troubleshooting", "Postman",
+    # Hardware / Embedded / Core Engineering
+    "AutoCAD", "SolidWorks", "MATLAB", "Embedded C", "RTOS", "Verilog", "VHDL", "FPGA", "PLC", "SCADA",
+    # AI / ML / Data Science / Analytics
     "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "NumPy", "Pandas", "Matplotlib", "Seaborn",
-    "OpenCV", "Computer Vision", "Deep Learning", "Machine Learning", "Feature Engineering",
+    "OpenCV", "OCR", "EasyOCR", "Computer Vision", "Deep Learning", "Machine Learning",
+    "Time-Series", "LSTM", "GRU", "Feature Engineering", "Predictive Modeling",
     "NLP", "LLM", "RAG", "LangChain", "OpenAI", "Transformers", "Hugging Face", "Prompt Engineering",
-    "Power BI", "Tableau", "Spark", "Airflow",
+    "Embeddings", "AI Agents", "Data Analytics", "Statistical Modeling", "Experimentation",
+    "Power BI", "Tableau", "Excel", "Spark", "Airflow", "ETL", "Financial Modeling",
+    # Product, UI/UX, Marketing, Sales, Finance, Operations & Recruiting
+    "Figma", "UI/UX", "User Research", "Prototyping", "Design Systems",
+    "Adobe Illustrator", "InDesign", "After Effects", "Canva", "Brand Identity", "Typography",
+    "Product Management", "Project Management", "Jira", "Confluence", "Notion",
+    "Salesforce", "HubSpot", "SAP", "ERP", "Tally", "QuickBooks",
+    "Accounting", "Audit", "Budgeting", "Forecasting", "Risk Management",
+    "Supply Chain", "Procurement", "Operations", "Six Sigma",
+    "Business Development", "B2B Sales", "Lead Generation", "Account Management", "Negotiation",
+    "Human Resources", "SEO", "Google Ads", "Meta Ads", "CRM", "Copywriting", "Content Marketing",
+    "Technical Recruiting", "Agile", "Scrum", "Documentation", "Communication", "Leadership",
+    # QA & Security Auth
     "Unit Testing", "Pytest", "Playwright", "Selenium", "Cypress", "Jest", "JUnit", "OAuth", "JWT",
+    # Desktop / Legacy IT Tools
+    "Windows", "Mac OS", "Photoshop",
 ]
+
+CASE_SENSITIVE_SKILLS: List[str] = ["C", "R"]
 
 SKILL_ALIASES: Dict[str, str] = {
     "reactjs": "React",
@@ -54,9 +83,10 @@ SKILL_ALIASES: Dict[str, str] = {
     "ci/cd": "CI/CD",
     "ml": "Machine Learning",
     "machine learning": "Machine Learning",
+    "machine-learning": "Machine Learning",
     "deep learning": "Deep Learning",
+    "deep-learning": "Deep Learning",
     "dl": "Deep Learning",
-    "cv": "Computer Vision",
     "computer vision": "Computer Vision",
     "sklearn": "Scikit-learn",
     "scikit learn": "Scikit-learn",
@@ -64,12 +94,94 @@ SKILL_ALIASES: Dict[str, str] = {
     "object-oriented programming": "OOP",
     "unit test": "Unit Testing",
     "unit tests": "Unit Testing",
+    "unit testing": "Unit Testing",
     "microservices architecture": "Microservices",
     "github actions": "GitHub Actions",
     "huggingface": "Hugging Face",
     "llms": "LLM",
+    "llm orchestration": "LLM",
     "rag pipelines": "RAG",
+    "time series": "Time-Series",
+    "time-series modeling": "Time-Series",
+    "time-series forecasting": "Time-Series",
+    "data cleaning": "Data Analytics",
+    "exploratory data analysis": "Data Analytics",
+    "funnel analytics": "Data Analytics",
+    "analytics": "Data Analytics",
+    "model evaluation": "Predictive Modeling",
+    "predictive modelling": "Predictive Modeling",
+    "observability": "Monitoring",
+    "ec2": "AWS",
+    "s3": "AWS",
+    "iam": "AWS",
+    "iac": "Terraform",
+    "macos": "Mac OS",
+    "ui/ux design": "UI/UX",
+    "a/b testing": "Experimentation",
 }
+
+ROLE_DEFAULT_SKILLS: List[tuple[re.Pattern[str], List[str]]] = [
+    (
+        re.compile(r"\b(recruiter|talent\s+acquisition|sourcer|hr)\b", re.I),
+        ["Technical Recruiting", "Communication", "Agile", "CRM", "Leadership"],
+    ),
+    (
+        re.compile(r"\b(product manager|product owner|product lead)\b", re.I),
+        ["Product Management", "Data Analytics", "Experimentation", "UI/UX", "Agile", "Communication"],
+    ),
+    (
+        re.compile(r"\b(ui/ux|product designer|ux designer|ui designer|graphic designer)\b", re.I),
+        ["Figma", "UI/UX", "User Research", "Prototyping", "Design Systems", "Adobe Illustrator", "Photoshop"],
+    ),
+    (
+        re.compile(r"\b(financial analyst|accountant|finance|fp&a|audit)\b", re.I),
+        ["Excel", "SQL", "Financial Modeling", "Budgeting", "Forecasting", "Accounting", "SAP", "Risk Management"],
+    ),
+    (
+        re.compile(r"\b(sales|business development|account executive)\b", re.I),
+        ["CRM", "Salesforce", "B2B Sales", "Lead Generation", "Account Management", "Negotiation", "Communication"],
+    ),
+    (
+        re.compile(r"\b(project manager|operations|supply chain)\b", re.I),
+        ["Project Management", "Operations", "Agile", "Scrum", "Jira", "Excel", "Leadership", "Communication"],
+    ),
+    (
+        re.compile(r"\b(embedded|mechanical|electrical|hardware|firmware|vlsi)\b", re.I),
+        ["C", "C++", "Embedded C", "RTOS", "Linux", "AutoCAD", "SolidWorks", "MATLAB", "Python"],
+    ),
+    (
+        re.compile(r"\b(ai/ml|aiml|machine learning|deep learning|data scientist|ml engineer)\b", re.I),
+        ["Python", "Machine Learning", "Deep Learning", "SQL", "Scikit-learn", "TensorFlow", "PyTorch", "Pandas", "NumPy", "Git"],
+    ),
+    (
+        re.compile(r"\b(full[\s-]*stack|mern|mean)\b", re.I),
+        ["JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Python", "REST API", "SQL", "PostgreSQL", "Docker", "Git"],
+    ),
+    (
+        re.compile(r"\b(frontend|front-end|ui engineer|web developer)\b", re.I),
+        ["JavaScript", "TypeScript", "React", "Next.js", "HTML", "CSS", "Tailwind CSS", "REST API", "Git"],
+    ),
+    (
+        re.compile(r"\b(backend|back-end|api engineer|platform engineer)\b", re.I),
+        ["Python", "Java", "SQL", "PostgreSQL", "REST API", "Microservices", "Docker", "AWS", "Linux", "Git"],
+    ),
+    (
+        re.compile(r"\b(devops|sre|site reliability|cloud engineer|infrastructure)\b", re.I),
+        ["Linux", "Docker", "Kubernetes", "AWS", "Terraform", "CI/CD", "Jenkins", "Git", "Bash", "Monitoring"],
+    ),
+    (
+        re.compile(r"\b(data analyst|business analyst|bi analyst|analytics)\b", re.I),
+        ["SQL", "Excel", "Python", "Power BI", "Tableau", "Data Analytics", "Pandas", "Communication"],
+    ),
+    (
+        re.compile(r"\b(cyber\s*security|appsec|security engineer|infosec)\b", re.I),
+        ["Cyber Security", "OWASP", "DevSecOps", "SIEM", "AWS", "Linux", "Networking", "Python"],
+    ),
+    (
+        re.compile(r"\b(sde|software engineer|software developer|programmer)\b", re.I),
+        ["Python", "Java", "SQL", "Data Structures", "Algorithms", "OOP", "REST API", "Git", "Linux", "Unit Testing"],
+    ),
+]
 
 
 def skill_in_text(skill: str, text: str) -> bool:
@@ -78,17 +190,99 @@ def skill_in_text(skill: str, text: str) -> bool:
     sk = (skill or "").strip().lower()
     if not sk or not low:
         return False
-    # Allow singular/plural boundary match for multi-letter skills (e.g. REST API vs REST APIs, Unit Test vs Unit Tests)
+    if sk in {"c", "r"}:
+        return bool(re.search(rf"(?<![A-Za-z0-9+#.]){re.escape(skill.strip())}(?![A-Za-z0-9+#.])", text or ""))
+    # Direct canonical or alias check
     plural_opt = "s?" if len(sk) >= 4 and not sk.endswith(("s", "x", "z", "#", "+")) else ""
     if re.search(rf"(?<![a-z0-9]){re.escape(sk)}{plural_opt}(?![a-z0-9])", low):
         return True
     if sk.endswith("ing") and re.search(rf"(?<![a-z0-9]){re.escape(sk[:-3])}s?(?![a-z0-9])", low):
         return True
+    canon = SKILL_ALIASES.get(sk)
+    if canon and canon.lower() != sk and skill_in_text(canon, text):
+        return True
+    for alias, mapped in SKILL_ALIASES.items():
+        if mapped.lower() == sk and re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", low):
+            return True
     return False
 
 
+def _extract_labeled_skills(text: str) -> List[str]:
+    """Capture explicit comma/pipe/bullet-separated tools & skills listed in Skills sections or labeled rows."""
+    if not text:
+        return []
+    skill_section_headings = {
+        "skills", "core skills", "technical skills", "key skills", "competencies",
+        "core competencies", "tools", "tools & technologies", "tools & software",
+        "technologies", "tech stack", "required skills", "preferred skills",
+    }
+    stop_headings = {
+        "summary", "professional summary", "profile", "objective", "about",
+        "experience", "work experience", "employment", "work history", "internships",
+        "internship experience", "projects", "key projects", "academic projects",
+        "personal projects", "relevant projects", "education", "certifications",
+        "certificates", "achievements", "awards", "publications", "languages",
+        "interests", "hobbies", "references", "key responsibilities",
+    }
+    label_prefix_re = re.compile(
+        r"^(?:programming|languages|tools(?:\s*&\s*software|\s*&\s*technologies)?|"
+        r"technologies|frameworks|libraries|databases|cloud|platforms|software|"
+        r"operating\s+systems|required\s+skills|core\s+skills|technical\s+skills|"
+        r"key\s+skills|skills|model\s+evaluation|generative\s+ai|computer\s+vision|"
+        r"data\s+processing|ai/ml\s*&\s*deep\s*learning)\s*:\s*(.+)$",
+        re.IGNORECASE,
+    )
+
+    extracted: List[str] = []
+    seen_low: set[str] = set()
+    in_skills = False
+
+    def add_chunk(chunk: str) -> None:
+        item = re.sub(r"\s+", " ", chunk.strip(" •-*▪●–◦‣\t.")).strip()
+        # Strip trailing version digits like "Python 2.7.3" or "Java 7" or "(basic)"
+        item = re.sub(r"\s*\([^)]*\)\s*$", "", item).strip()
+        item = re.sub(r"\s+v?\d+(?:\.\d+)+$", "", item, flags=re.IGNORECASE).strip()
+        if not item or len(item) < 2 or len(item) > 36:
+            return
+        words = item.split()
+        if len(words) > 4:
+            return
+        if re.search(r"[.!?]|\b(?:years?|experience|working|seeking|building|using|ability|strong)\b", item, re.I):
+            return
+        canon = SKILL_ALIASES.get(item.lower(), item)
+        low = canon.lower()
+        if low in {"and", "or", "etc", "with", "basics", "fundamentals", "english", "hindi", "marathi"}:
+            return
+        if low not in seen_low:
+            seen_low.add(low)
+            extracted.append(canon)
+
+    for raw_line in text.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        norm = line.rstrip(":").lower()
+        if norm in skill_section_headings:
+            in_skills = True
+            continue
+        if in_skills and norm in stop_headings:
+            in_skills = False
+            continue
+
+        m = label_prefix_re.match(line)
+        content = m.group(1) if m else (line if in_skills else "")
+        if not content:
+            continue
+        # Only parse lines that actually look like a skill list (delimited or multi-token item under Skills)
+        if m or any(sep in content for sep in (",", "|", "•", "▪", ";")):
+            for part in re.split(r"[,|•▪;/]+", content):
+                add_chunk(part)
+
+    return extracted
+
+
 def extract_skills_from_text(text: str) -> List[str]:
-    """Deterministically extract canonical skills from text using strict boundary matching."""
+    """Deterministically extract canonical & domain-specific skills from resume or job text."""
     lower = (text or "").lower()
     found: List[str] = []
 
@@ -98,11 +292,48 @@ def extract_skills_from_text(text: str) -> List[str]:
                 found.append(canonical)
 
     for skill in CANONICAL_SKILLS:
-        pattern = rf"(?<![a-z0-9]){re.escape(skill.lower())}(?![a-z0-9])"
+        plural_opt = "s?" if len(skill) >= 4 and not skill.lower().endswith(("s", "x", "z", "#", "+")) else ""
+        pattern = rf"(?<![a-z0-9]){re.escape(skill.lower())}{plural_opt}(?![a-z0-9])"
         if re.search(pattern, lower) and skill not in found:
             found.append(skill)
 
+    for cs_skill in CASE_SENSITIVE_SKILLS:
+        if re.search(rf"(?<![A-Za-z0-9+#.]){re.escape(cs_skill)}(?![A-Za-z0-9+#.])", text or "") and cs_skill not in found:
+            found.append(cs_skill)
+
+    seen_low = {s.lower() for s in found}
+    for dyn_skill in _extract_labeled_skills(text or ""):
+        if dyn_skill.lower() not in seen_low:
+            found.append(dyn_skill)
+            seen_low.add(dyn_skill.lower())
+
     return found
+
+
+def extract_job_skills(job_title: str, job_description: str) -> List[str]:
+    """Extract job skills from title + description, supplementing sparse/custom JDs with role core skills."""
+    jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
+    if len(jd_skills) < 4:
+        seen = {s.lower() for s in jd_skills}
+        # Match against job_title first, then fall back to description if title didn't match
+        matched_defaults: Optional[List[str]] = None
+        for pat, defaults in ROLE_DEFAULT_SKILLS:
+            if pat.search(job_title or ""):
+                matched_defaults = defaults
+                break
+        if matched_defaults is None:
+            for pat, defaults in ROLE_DEFAULT_SKILLS:
+                if pat.search(job_description or ""):
+                    matched_defaults = defaults
+                    break
+        if matched_defaults:
+            for sk in matched_defaults:
+                if sk.lower() not in seen:
+                    jd_skills.append(sk)
+                    seen.add(sk.lower())
+                    if len(jd_skills) >= 10:
+                        break
+    return jd_skills
 
 
 ACTION_VERBS = (
@@ -557,7 +788,17 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
         raw_text = re.sub(r"[\uf020-\uf0ff]", "▪", raw_text)
     elif ext == ".docx":
         doc = Document(io.BytesIO(content))
-        raw_text = "\n".join(p.text for p in doc.paragraphs if p.text.strip()).strip()
+        parts: List[str] = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
+        seen_table_cells: set[str] = set()
+        for table in doc.tables:
+            for row in table.rows:
+                for cell in row.cells:
+                    for cell_line in cell.text.splitlines():
+                        txt = re.sub(r"\s+", " ", cell_line).strip()
+                        if txt and txt not in seen_table_cells:
+                            seen_table_cells.add(txt)
+                            parts.append(txt)
+        raw_text = "\n".join(parts).strip()
     else:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
