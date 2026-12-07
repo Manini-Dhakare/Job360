@@ -31,3 +31,17 @@ class OtpCode(Base):
     is_used = Column(Boolean, default=False, nullable=False)
     expires_at = Column(DateTime, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class OtpCode(Base):
+    __tablename__ = "otp_codes"
+
+    otp_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id = Column(GUID(), ForeignKey("users.user_id"), nullable=False, index=True)
+    channel = Column(String(20), nullable=False)  # "email" or "phone"
+    destination = Column(String(255), nullable=False, index=True)
+    code_hash = Column(String(255), nullable=False)
+    attempts = Column(Integer, default=0, nullable=False)
+    is_used = Column(Boolean, default=False, nullable=False)
+    expires_at = Column(DateTime, nullable=False)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
