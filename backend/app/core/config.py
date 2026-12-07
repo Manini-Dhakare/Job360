@@ -69,6 +69,19 @@ class Settings(BaseSettings):
     JSEARCH_RAPIDAPI_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 
+    # Email & SMS OTP Delivery
+    SENDGRID_API_KEY: str = ""
+    SENDER_EMAIL: str = "alerts@job360.ai"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_USE_TLS: bool = True
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_FROM_NUMBER: str = ""
+    FAST2SMS_API_KEY: str = ""
+
     model_config = SettingsConfigDict(
         env_file=str(_ENV_FILE),
         env_file_encoding="utf-8",

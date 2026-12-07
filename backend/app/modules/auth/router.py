@@ -8,7 +8,14 @@ from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.auth.schemas import OnboardingCompleteRequest, UserLoginRequest, UserRegisterRequest
+from app.modules.auth.schemas import (
+    OnboardingCompleteRequest,
+    OtpSendRequest,
+    OtpVerifyLoginRequest,
+    ResetPasswordRequest,
+    UserLoginRequest,
+    UserRegisterRequest,
+)
 from app.modules.auth.service import AuthService
 from app.modules.billing.service import BillingService
 from app.modules.profiles.models import Profile
@@ -58,6 +65,39 @@ async def login(
     """Authenticate user and issue JWT token pair."""
     data = await AuthService.authenticate_user(db, payload)
     _set_auth_cookies(response, data["access_token"], data["refresh_token"])
+    return standard_success_response(data)
+
+
+@router.post("/forgot-password/send-otp")
+async def send_forgot_password_otp(
+    payload: OtpSendRequest,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Send a 6-digit one-time sign-in OTP via email or contact number."""
+    data = await AuthService.send_login_otp(db, payload)
+    return standard_success_response(data)
+
+
+@router.post("/forgot-password/verify-otp")
+async def verify_forgot_password_otp(
+    payload: OtpVerifyLoginRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Verify OTP and sign the user in directly with JWT token pair."""
+    data = await AuthService.verify_otp_and_login(db, payload)
+    _set_auth_cookies(response, data["access_token"], data["refresh_token"])
+    return standard_success_response(data)
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: ResetPasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Update password for the authenticated user after OTP verification."""
+    data = await AuthService.reset_password(db, current_user, payload)
     return standard_success_response(data)
 
 
