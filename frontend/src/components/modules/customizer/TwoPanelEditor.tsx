@@ -154,35 +154,155 @@ export function TwoPanelEditor() {
   );
 
   const { matchedSkills, missingSkills, score10 } = useMemo(() => {
+    const aliasMap: Record<string, string> = {
+      reactjs: "react",
+      "react.js": "react",
+      nextjs: "next.js",
+      nodejs: "node.js",
+      postgres: "postgresql",
+      k8s: "kubernetes",
+      golang: "go",
+      restful: "rest api",
+      "rest apis": "rest api",
+      "restful api": "rest api",
+      "restful apis": "rest api",
+      tailwind: "tailwind css",
+      ml: "machine learning",
+      dl: "deep learning",
+      sklearn: "scikit-learn",
+      "scikit learn": "scikit-learn",
+      "object oriented programming": "oop",
+      "object-oriented programming": "oop",
+      "unit test": "unit testing",
+      "unit tests": "unit testing",
+      llms: "llm",
+      "llm orchestration": "llm",
+      "rag pipelines": "rag",
+      "time series": "time-series",
+      "time-series modeling": "time-series",
+      "time-series forecasting": "time-series",
+      observability: "monitoring",
+      ec2: "aws",
+      s3: "aws",
+      iam: "aws",
+      macos: "mac os",
+    };
+
+    const normSkill = (val: string) => {
+      const low = val.trim().toLowerCase();
+      return aliasMap[low] || low;
+    };
+
+    const escapeRx = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+    const textMatchesSkill = (skill: string, blob: string) => {
+      const low = blob.toLowerCase();
+      const target = normSkill(skill);
+      if (!target || !low) return false;
+      if (target === "c" || target === "r") {
+        return new RegExp(`(?<![A-Za-z0-9+#.])${escapeRx(skill.trim())}(?![A-Za-z0-9+#.])`).test(blob);
+      }
+      const pluralOpt = target.length >= 4 && !/[sxz#+]$/.test(target) ? "s?" : "";
+      if (new RegExp(`(?<![a-z0-9])${escapeRx(target)}${pluralOpt}(?![a-z0-9])`, "i").test(low)) {
+        return true;
+      }
+      return false;
+    };
+
+    const extraRoleSkills: Array<[RegExp, string[]]> = [
+      [/\b(recruiter|talent\s+acquisition|sourcer|hr)\b/i, ["Technical Recruiting", "Communication", "Agile", "CRM", "Leadership"]],
+      [/\b(product manager|product owner|product lead)\b/i, ["Product Management", "Data Analytics", "Experimentation", "UI/UX", "Agile", "Communication"]],
+      [/\b(ai\/ml|aiml|machine learning|deep learning|data scientist|ml engineer)\b/i, ["Python", "Machine Learning", "Deep Learning", "SQL", "Scikit-learn", "TensorFlow", "PyTorch", "Pandas", "NumPy", "Git"]],
+      [/\b(full[\s-]*stack|mern|mean)\b/i, ["JavaScript", "TypeScript", "React", "Next.js", "Node.js", "Python", "REST API", "SQL", "PostgreSQL", "Docker", "Git"]],
+      [/\b(frontend|front-end|ui engineer|web developer)\b/i, ["JavaScript", "TypeScript", "React", "Next.js", "HTML", "CSS", "Tailwind CSS", "REST API", "Git"]],
+      [/\b(backend|back-end|api engineer|platform engineer)\b/i, ["Python", "Java", "SQL", "PostgreSQL", "REST API", "Microservices", "Docker", "AWS", "Linux", "Git"]],
+      [/\b(devops|sre|site reliability|cloud engineer|infrastructure)\b/i, ["Linux", "Docker", "Kubernetes", "AWS", "Terraform", "CI/CD", "Jenkins", "Git", "Bash", "Monitoring"]],
+      [/\b(data analyst|business analyst|bi analyst|analytics)\b/i, ["SQL", "Excel", "Python", "Power BI", "Tableau", "Data Analytics", "Pandas", "Communication"]],
+      [/\b(cyber\s*security|appsec|security engineer|infosec)\b/i, ["Cyber Security", "OWASP", "DevSecOps", "SIEM", "AWS", "Linux", "Networking", "Python"]],
+      [/\b(sde|software engineer|software developer|programmer)\b/i, ["Python", "Java", "SQL", "Data Structures", "Algorithms", "OOP", "REST API", "Git", "Linux", "Unit Testing"]],
+    ];
+
     const jobMatched = activeJob?.matched_skills || [];
     const jobMissing = activeJob?.missing_skills || [];
-    const jobAllSkills = Array.from(new Set([...jobMatched, ...jobMissing]));
+    const jobAllMap = new Map<string, string>();
+    for (const sk of [...jobMatched, ...jobMissing]) {
+      const key = normSkill(sk);
+      if (key && !jobAllMap.has(key)) {
+        jobAllMap.set(key, sk);
+      }
+    }
+
+    if (jobAllMap.size < 4 && activeJob) {
+      let matchedDefaults: string[] | null = null;
+      for (const [pat, defaults] of extraRoleSkills) {
+        if (pat.test(activeJob.title || "")) {
+          matchedDefaults = defaults;
+          break;
+        }
+      }
+      if (!matchedDefaults) {
+        for (const [pat, defaults] of extraRoleSkills) {
+          if (pat.test(activeJob.description || "")) {
+            matchedDefaults = defaults;
+            break;
+          }
+        }
+      }
+      if (matchedDefaults) {
+        for (const sk of matchedDefaults) {
+          const key = normSkill(sk);
+          if (!jobAllMap.has(key)) {
+            jobAllMap.set(key, sk);
+          }
+          if (jobAllMap.size >= 10) break;
+        }
+      }
+    }
+
+    const jobAllSkills = Array.from(jobAllMap.values());
     const resumeSkillSet = new Set(
-      (activeResume?.parsed_json?.skills || []).map((s) => s.toLowerCase())
+      (activeResume?.parsed_json?.skills || []).flatMap((s) => {
+        const low = s.trim().toLowerCase();
+        const canon = normSkill(s);
+        return canon && canon !== low ? [low, canon] : [low];
+      })
     );
+    const resumePreviewBlob = [
+      ...(activeResume?.parsed_json?.skills || []),
+      ...(activeResume?.parsed_json?.preview_lines || []),
+      ...(activeResume?.parsed_json?.bullets || []),
+    ].join("\n");
 
     if (jobAllSkills.length === 0) {
       return {
-        matchedSkills: activeResume?.parsed_json?.skills?.slice(0, 5) || [],
+        matchedSkills: activeResume?.parsed_json?.skills?.slice(0, 6) || [],
         missingSkills: [],
         score10: toTenScale(activeJob?.best_match_score ?? 65),
       };
     }
 
-    const matched = jobAllSkills.filter((s) =>
-      resumeSkillSet.has(s.toLowerCase())
-    );
-    const missing = jobAllSkills.filter(
-      (s) => !resumeSkillSet.has(s.toLowerCase())
-    );
+    const matched: string[] = [];
+    const missing: string[] = [];
+    for (const s of jobAllSkills) {
+      const low = s.trim().toLowerCase();
+      const canon = normSkill(s);
+      if (resumeSkillSet.has(low) || resumeSkillSet.has(canon) || textMatchesSkill(s, resumePreviewBlob)) {
+        matched.push(s);
+      } else {
+        missing.push(s);
+      }
+    }
+
     const ratioScore =
       jobAllSkills.length > 0
         ? 45 + (matched.length / jobAllSkills.length) * 48
         : 65;
 
-    const computed10 = activeResume?.is_primary
-      ? toTenScale(activeJob?.best_match_score ?? ratioScore)
-      : toTenScale(ratioScore);
+    const computed10 = toTenScale(
+      activeResume?.is_primary && matched.length === jobMatched.length && missing.length === jobMissing.length
+        ? (activeJob?.best_match_score ?? ratioScore)
+        : ratioScore
+    );
 
     return {
       matchedSkills: matched,

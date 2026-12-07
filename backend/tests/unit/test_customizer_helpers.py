@@ -587,3 +587,111 @@ def test_extract_experience_all_resume_types():
     assert res_explicit["yoe"] == 4
     assert res_explicit["level"] == "experienced"
     assert res_explicit["label"] == "4+ years exp"
+
+
+def test_universal_skill_matching_and_sparse_custom_jobs():
+    from app.modules.matching.service import compute_job_scores
+    from app.modules.resumes.models import Resume
+
+    # 1. Sparse custom ML job matches broad AI/ML skills from fresher resume
+    ml_resume = Resume(
+        title="Smita_AIML_Resume",
+        raw_text=(
+            "CORE SKILLS\n"
+            "Programming: Python, SQL, OOP, Data Structures & Algorithms\n"
+            "AI/ML & Deep Learning: TensorFlow, Keras, Scikit-learn, Deep Learning, LSTM, GRU, Time-Series Modeling\n"
+            "Tools: Git, GitHub, Streamlit, REST APIs\n"
+        ),
+        parsed_json={},
+    )
+    sparse_ml_scores = compute_job_scores(
+        "Machine Learning Engineer",
+        "Target role: machine learning engineer at Infosys.",
+        "Bengaluru, India",
+        False,
+        0,
+        None,
+        ml_resume,
+        use_neural=False,
+    )
+    assert len(sparse_ml_scores["matched_skills"]) >= 5
+    assert "Python" in sparse_ml_scores["matched_skills"]
+    assert "TensorFlow" in sparse_ml_scores["matched_skills"]
+    assert "PyTorch" in sparse_ml_scores["missing_skills"]
+
+    # 2. DevOps resume matches Cloud/SRE role cleanly including Monitoring / Observability
+    devops_resume = Resume(
+        title="Vivek_DevOps",
+        raw_text="AWS (EC2, S3) • Linux • Docker • Jenkins • Git • CI/CD • Bash • Python • Terraform • Monitoring",
+        parsed_json={},
+    )
+    devops_scores = compute_job_scores(
+        "DevOps & Site Reliability Engineer",
+        "Manage Kubernetes clusters, Terraform IaC, Prometheus/Grafana observability, CI/CD pipelines, AWS, Docker, and Linux.",
+        "Bengaluru, India",
+        True,
+        2,
+        None,
+        devops_resume,
+        use_neural=False,
+    )
+    assert len(devops_scores["matched_skills"]) >= 5
+    assert "Monitoring" in devops_scores["matched_skills"]
+    assert "Kubernetes" in devops_scores["missing_skills"]
+
+    # 3. Non-coding domain (UI/UX Designer) extracts Figma/UI/UX instead of falling back to arbitrary candidate skills
+    ux_scores = compute_job_scores(
+        "UI/UX Product Designer",
+        "Design intuitive B2B SaaS workflows, interactive prototypes in Figma, user research studies, and design systems.",
+        "Remote",
+        True,
+        1,
+        None,
+        ml_resume,
+        use_neural=False,
+    )
+    assert "Figma" in ux_scores["missing_skills"]
+    assert "Machine Learning" not in ux_scores["matched_skills"]
+
+
+def test_multi_industry_and_table_docx_support():
+    import io
+    from docx import Document
+    from app.modules.resumes.service import parse_resume_bytes
+    from app.modules.matching.service import compute_job_scores
+    from app.modules.resumes.models import Resume
+
+    # 1. Multi-column table-based DOCX (Finance / SAP / Excel / Accounting)
+    doc = Document()
+    tbl = doc.add_table(rows=2, cols=2)
+    tbl.cell(0, 0).text = "Financial Analyst"
+    tbl.cell(0, 1).text = "Skills: SAP FICO, Tally ERP, Financial Modeling, Excel, Forecasting"
+    tbl.cell(1, 0).text = "EXPERIENCE"
+    tbl.cell(1, 1).text = "Senior Financial Analyst | Acme Finance | Jan 2021 - Dec 2024"
+    buf = io.BytesIO()
+    doc.save(buf)
+    parsed = parse_resume_bytes("finance_table.docx", buf.getvalue())
+    assert "SAP FICO" in parsed["parsed_json"]["skills"]
+    assert "Tally ERP" in parsed["parsed_json"]["skills"]
+    assert parsed["parsed_json"]["experience_years"] == 4
+
+    # 2. Custom niche tool matching via labeled skills in both resume & JD
+    designer_resume = Resume(
+        title="Designer",
+        raw_text="SKILLS\nFigma, Adobe Illustrator, InDesign, Typography, Canva",
+        parsed_json={},
+    )
+    scores = compute_job_scores(
+        "Brand & Visual Designer",
+        "Required Skills: Figma, Adobe Illustrator, InDesign, After Effects, Typography",
+        "Remote",
+        True,
+        1,
+        None,
+        designer_resume,
+        use_neural=False,
+    )
+    assert "Adobe Illustrator" in scores["matched_skills"]
+    assert "InDesign" in scores["matched_skills"]
+    assert "Typography" in scores["matched_skills"]
+    assert "After Effects" in scores["missing_skills"]

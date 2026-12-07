@@ -11,7 +11,13 @@ from app.modules.jobs.models import Company, Job
 from app.modules.matching.models import JobMatch
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
-from app.modules.resumes.service import extract_experience_from_text, extract_skills_from_text
+from app.modules.resumes.service import (
+    SKILL_ALIASES,
+    extract_experience_from_text,
+    extract_job_skills,
+    extract_skills_from_text,
+    skill_in_text,
+)
 
 
 def compute_job_scores(
@@ -25,10 +31,11 @@ def compute_job_scores(
     use_neural: bool = True,
 ) -> Dict[str, Any]:
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
-    jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
+    jd_skills = extract_job_skills(job_title, job_description)
     resume_json = (resume.parsed_json or {}) if resume else {}
     stored_skills: List[str] = list(resume_json.get("skills", []))
-    raw_extracted = extract_skills_from_text(resume.raw_text or "") if resume and resume.raw_text else []
+    raw_text = (resume.raw_text or "") if resume else ""
+    raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
     candidate_skills: List[str] = list(raw_extracted)
     seen_low = {s.lower() for s in candidate_skills}
     for s in stored_skills:
@@ -36,13 +43,24 @@ def compute_job_scores(
             candidate_skills.append(s)
             seen_low.add(s.lower())
     candidate_set = {s.lower() for s in candidate_skills}
+    for cs in list(candidate_set):
+        mapped = SKILL_ALIASES.get(cs)
+        if mapped:
+            candidate_set.add(mapped.lower())
 
     if jd_skills:
-        matched = [s for s in jd_skills if s.lower() in candidate_set]
-        missing = [s for s in jd_skills if s.lower() not in candidate_set]
+        matched: List[str] = []
+        missing: List[str] = []
+        for s in jd_skills:
+            s_low = s.lower()
+            s_canon = SKILL_ALIASES.get(s_low, s).lower()
+            if s_low in candidate_set or s_canon in candidate_set or (raw_text and skill_in_text(s, raw_text)):
+                matched.append(s)
+            else:
+                missing.append(s)
         s_skills = (len(matched) / len(jd_skills)) * 100.0
     else:
-        matched = candidate_skills[:5]
+        matched = candidate_skills[:6]
         missing = []
         s_skills = 75.0 if candidate_skills else 50.0
 
