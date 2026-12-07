@@ -496,7 +496,7 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 500
+_MAX_CANDIDATE_SCAN = 1500
 
 
 class JobService:

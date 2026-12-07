@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import {
   AlertCircle,
@@ -21,6 +21,7 @@ import {
   Plus,
   Sparkles,
   Trash2,
+  Upload,
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
@@ -178,6 +179,10 @@ export default function ProfilePage() {
     created_at?: string;
   } | null>(null);
   const [uploadingResume, setUploadingResume] = useState(false);
+  const [autofilling, setAutofilling] = useState(false);
+  const [showAutofillConfirm, setShowAutofillConfirm] = useState(false);
+  const [replaceOnAutofill, setReplaceOnAutofill] = useState(false);
+  const autofillInputRef = useRef<HTMLInputElement | null>(null);
 
   const hydrateState = (data: ProfileData) => {
     setProfile(data);
@@ -256,6 +261,64 @@ export default function ProfilePage() {
       });
     } finally {
       setUploadingResume(false);
+    }
+  };
+
+  const hasExistingProfileData = Boolean(
+    profile &&
+      (profile.full_name?.trim() ||
+        profile.phone?.trim() ||
+        profile.linkedin_url?.trim() ||
+        profile.headline?.trim() ||
+        profile.education.length > 0 ||
+        profile.experience.length > 0 ||
+        profile.skills.length > 0)
+  );
+
+  const handleAutofillButtonClick = () => {
+    if (hasExistingProfileData) {
+      setShowAutofillConfirm(true);
+    } else {
+      setReplaceOnAutofill(false);
+      autofillInputRef.current?.click();
+    }
+  };
+
+  const handleAutofillFromResume = async (file: File, replaceExisting: boolean) => {
+    setAutofilling(true);
+    try {
+      const formData = new FormData();
+      formData.append("file", file);
+      const res = await apiClient.post(
+        `/profiles/autofill-resume?replace=${replaceExisting}`,
+        formData,
+        {
+          headers: { "Content-Type": "multipart/form-data" },
+        }
+      );
+      hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
+      showSuccess(
+        replaceExisting
+          ? "Profile replaced and autofilled from your new resume!"
+          : "Profile autofilled from your resume! Review your details below."
+      );
+    } catch (err: any) {
+      const msg =
+        err?.response?.data?.detail ||
+        "Could not autofill from resume. Please upload a valid text-based PDF or DOCX resume.";
+      setBanner({
+        text: msg,
+        isError: true,
+      });
+    } finally {
+      setAutofilling(false);
+      setReplaceOnAutofill(false);
+      if (autofillInputRef.current) {
+        autofillInputRef.current.value = "";
+      }
     }
   };
 
@@ -408,6 +471,9 @@ export default function ProfilePage() {
     try {
       const res = await apiClient.delete(`/profiles/education/${eduId}`);
       hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
       showSuccess("Education removed.");
     } finally {
       setSaving(false);
@@ -477,6 +543,9 @@ export default function ProfilePage() {
     try {
       const res = await apiClient.delete(`/profiles/experience/${expId}`);
       hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
       showSuccess("Work experience removed.");
     } finally {
       setSaving(false);
@@ -506,6 +575,9 @@ export default function ProfilePage() {
     try {
       const res = await apiClient.put("/profiles/me", { skills: skillsList });
       hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
       showSuccess("Skills updated.");
     } catch {
       setBanner({ text: "Failed to save skills.", isError: true });
@@ -521,6 +593,9 @@ export default function ProfilePage() {
         equal_employment: eeo,
       });
       hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
       showSuccess("Equal employment preferences saved.");
     } catch {
       setBanner({ text: "Failed to save preferences.", isError: true });
@@ -574,14 +649,40 @@ export default function ProfilePage() {
           </p>
         </div>
 
-        <Link
-          href="/explore"
-          className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-indigo text-xs font-semibold border border-indigo-200 hover:bg-indigo-100 transition self-start sm:self-auto"
-        >
-          <Sparkles className="w-3.5 h-3.5" />
-          Go to Explore Jobs
-          <ChevronRight className="w-3.5 h-3.5" />
-        </Link>
+        <div className="flex flex-wrap items-center gap-2 self-start sm:self-auto">
+          <input
+            ref={autofillInputRef}
+            type="file"
+            accept=".pdf,.docx"
+            className="hidden"
+            onChange={(e) => {
+              const file = e.target.files?.[0];
+              if (file) handleAutofillFromResume(file, replaceOnAutofill);
+            }}
+          />
+          <button
+            type="button"
+            onClick={handleAutofillButtonClick}
+            disabled={autofilling}
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-brand-indigo text-white text-xs font-semibold shadow-sm hover:bg-indigo-700 disabled:opacity-60 transition cursor-pointer"
+          >
+            {autofilling ? (
+              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+            ) : (
+              <Upload className="w-3.5 h-3.5" />
+            )}
+            {autofilling ? "Autofilling..." : "Autofill with Resume"}
+          </button>
+
+          <Link
+            href="/explore"
+            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-indigo-50 text-brand-indigo text-xs font-semibold border border-indigo-200 hover:bg-indigo-100 transition"
+          >
+            <Sparkles className="w-3.5 h-3.5" />
+            Go to Explore Jobs
+            <ChevronRight className="w-3.5 h-3.5" />
+          </Link>
+        </div>
       </div>
 
       {/* Feedback Banner */}
@@ -1973,6 +2074,49 @@ export default function ProfilePage() {
               </Button>
             </div>
           </form>
+        </div>
+      )}
+
+      {/* Autofill Replace Confirmation Modal */}
+      {showAutofillConfirm && (
+        <div className="fixed inset-0 z-50 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4">
+          <div className="bg-white rounded-2xl border border-slate-200 shadow-2xl w-full max-w-md p-6 space-y-4">
+            <div className="flex items-center justify-between">
+              <h3 className="text-base font-extrabold text-brand-slate">
+                Replace Existing Profile?
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowAutofillConfirm(false)}
+                className="text-brand-muted hover:text-brand-slate"
+              >
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+            <p className="text-sm text-brand-muted leading-relaxed">
+              Your profile already has saved details. Do you want to replace your
+              complete profile from the start according to the new resume?
+            </p>
+            <div className="flex justify-end gap-2 pt-2">
+              <Button
+                type="button"
+                variant="secondary"
+                onClick={() => setShowAutofillConfirm(false)}
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  setReplaceOnAutofill(true);
+                  setShowAutofillConfirm(false);
+                  autofillInputRef.current?.click();
+                }}
+              >
+                Yes, Replace &amp; Autofill
+              </Button>
+            </div>
+          </div>
         </div>
       )}
     </div>
