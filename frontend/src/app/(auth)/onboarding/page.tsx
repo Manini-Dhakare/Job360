@@ -16,51 +16,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-
-const JOB_FUNCTION_GROUPS = [
-  {
-    category: "Software / Internet / AI",
-    subgroups: [
-      {
-        title: "Engineering",
-        roles: [
-          "Software Engineer",
-          "Full-Stack Engineer",
-          "Frontend Engineer",
-          "Backend Engineer",
-          "AI / ML Engineer",
-          "DevOps / Cloud Engineer",
-          "QA / SDET Engineer",
-        ],
-      },
-      {
-        title: "Data & Product",
-        roles: [
-          "Data Scientist",
-          "Data Analyst",
-          "Data Engineer",
-          "Product Manager",
-          "UI/UX Designer",
-        ],
-      },
-    ],
-  },
-  {
-    category: "Consulting",
-    subgroups: [
-      {
-        title: "IT & Strategy Consulting",
-        roles: [
-          "Business Analyst",
-          "Data Consultant",
-          "IT Consultant",
-          "Cyber Security Consultant",
-          "Business Strategy Consultant",
-        ],
-      },
-    ],
-  },
-];
+import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/constants/job-options";
 
 const JOB_TYPES = ["Full-time", "Contract", "Part-time", "Internship"] as const;
 
@@ -72,7 +28,9 @@ function OnboardingWizard() {
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(["Software Engineer"]);
   const [selectedJobTypes, setSelectedJobTypes] = useState<string[]>(["Full-time"]);
-  const [location, setLocation] = useState("Bengaluru / Remote");
+  const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
+  const [locationInput, setLocationInput] = useState("");
+  const [showLocationDropdown, setShowLocationDropdown] = useState(false);
   const [openToRemote, setOpenToRemote] = useState(true);
   const [yoe, setYoe] = useState("2");
   const [needsSponsorship, setNeedsSponsorship] = useState(false);
@@ -90,6 +48,31 @@ function OnboardingWizard() {
       prev.includes(role) ? prev.filter((r) => r !== role) : [...prev, role]
     );
   };
+
+  const addLocation = (loc: string) => {
+    const trimmed = loc.trim();
+    if (!trimmed) return;
+    setSelectedLocations((prev) =>
+      prev.some((item) => item.toLowerCase() === trimmed.toLowerCase())
+        ? prev
+        : [...prev, trimmed]
+    );
+    setLocationInput("");
+    setShowLocationDropdown(false);
+  };
+
+  const removeLocation = (loc: string) => {
+    setSelectedLocations((prev) => prev.filter((item) => item !== loc));
+  };
+
+  const filteredLocationOptions = INDIAN_LOCATIONS.filter((loc) => {
+    const alreadySelected = selectedLocations.some(
+      (s) => s.toLowerCase() === loc.toLowerCase()
+    );
+    if (alreadySelected) return false;
+    if (!locationInput.trim()) return true;
+    return loc.toLowerCase().includes(locationInput.trim().toLowerCase());
+  });
 
   const toggleJobType = (jt: string) => {
     setSelectedJobTypes((prev) =>
@@ -111,10 +94,19 @@ function OnboardingWizard() {
         resumeId = uploadRes.data?.data?.resume_id;
       }
 
+      const finalLocations = [...selectedLocations];
+      const pendingLoc = locationInput.trim();
+      if (
+        pendingLoc &&
+        !finalLocations.some((l) => l.toLowerCase() === pendingLoc.toLowerCase())
+      ) {
+        finalLocations.push(pendingLoc);
+      }
+
       await apiClient.post("/auth/onboarding/complete", {
         target_role: selectedRoles.join(", ") || "Software Engineer",
         yoe: parseFloat(yoe) || 0,
-        location: location || "Remote",
+        location: finalLocations.join(", ") || (openToRemote ? "Remote (India)" : "India"),
         remote_pref: openToRemote ? "REMOTE" : "HYBRID",
         resume_id: resumeId,
       });
@@ -157,13 +149,30 @@ function OnboardingWizard() {
             </div>
 
             <div className="p-5 overflow-y-auto space-y-4">
-              <input
-                type="text"
-                value={roleSearch}
-                onChange={(e) => setRoleSearch(e.target.value)}
-                placeholder="Please select/enter your expected job function"
-                className="w-full px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
-              />
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={roleSearch}
+                  onChange={(e) => setRoleSearch(e.target.value)}
+                  placeholder="Search roles or type a custom role..."
+                  className="flex-1 px-4 py-2.5 rounded-xl border border-slate-200 bg-slate-50 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                />
+                {roleSearch.trim() &&
+                  !selectedRoles.some(
+                    (r) => r.toLowerCase() === roleSearch.trim().toLowerCase()
+                  ) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        toggleRole(roleSearch.trim());
+                        setRoleSearch("");
+                      }}
+                      className="px-3.5 py-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-brand-indigo text-xs font-semibold hover:bg-indigo-100 whitespace-nowrap cursor-pointer"
+                    >
+                      + Add &ldquo;{roleSearch.trim()}&rdquo;
+                    </button>
+                  )}
+              </div>
 
               {JOB_FUNCTION_GROUPS.map((group) => {
                 const isOpen = openGroup === group.category || roleSearch.trim().length > 0;
@@ -346,15 +355,103 @@ function OnboardingWizard() {
                 <label className="text-xs font-bold text-brand-slate block">
                   Location
                 </label>
+
+                {selectedLocations.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5 pb-1">
+                    {selectedLocations.map((loc) => (
+                      <span
+                        key={loc}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-brand-indigo text-xs font-semibold"
+                      >
+                        <MapPin className="w-3 h-3" />
+                        {loc}
+                        <button
+                          type="button"
+                          onClick={() => removeLocation(loc)}
+                          className="hover:text-indigo-900 cursor-pointer"
+                          aria-label={`Remove ${loc}`}
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    ))}
+                  </div>
+                )}
+
                 <div className="relative">
                   <MapPin className="w-4 h-4 text-slate-400 absolute left-3 top-3" />
                   <input
                     type="text"
-                    value={location}
-                    onChange={(e) => setLocation(e.target.value)}
-                    placeholder="Anywhere in India / US"
-                    className="w-full pl-9 pr-3 py-2.5 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                    value={locationInput}
+                    onFocus={() => setShowLocationDropdown(true)}
+                    onBlur={() => setTimeout(() => setShowLocationDropdown(false), 160)}
+                    onChange={(e) => {
+                      setLocationInput(e.target.value);
+                      setShowLocationDropdown(true);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter" && locationInput.trim()) {
+                        e.preventDefault();
+                        if (filteredLocationOptions.length > 0) {
+                          addLocation(filteredLocationOptions[0]);
+                        } else {
+                          addLocation(locationInput);
+                        }
+                      }
+                    }}
+                    placeholder="Search Indian city or type location (e.g. Bengaluru, Pune)"
+                    className="w-full pl-9 pr-16 py-2.5 rounded-xl bg-slate-50/70 focus:bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
                   />
+                  {locationInput.trim() && (
+                    <button
+                      type="button"
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        addLocation(locationInput);
+                      }}
+                      className="absolute right-2 top-1.5 px-2.5 py-1 rounded-lg bg-brand-indigo text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
+                    >
+                      Add
+                    </button>
+                  )}
+
+                  {showLocationDropdown && (
+                    <div className="absolute z-30 mt-1.5 w-full max-h-48 overflow-y-auto rounded-xl bg-white border border-slate-200 shadow-lg py-1">
+                      {filteredLocationOptions.length > 0 ? (
+                        filteredLocationOptions.slice(0, 10).map((loc) => (
+                          <button
+                            key={loc}
+                            type="button"
+                            onMouseDown={(e) => {
+                              e.preventDefault();
+                              addLocation(loc);
+                            }}
+                            className="w-full px-3.5 py-2 text-left text-xs font-medium text-brand-slate hover:bg-indigo-50 hover:text-brand-indigo flex items-center justify-between cursor-pointer"
+                          >
+                            <span className="flex items-center gap-2">
+                              <MapPin className="w-3.5 h-3.5 text-slate-400" />
+                              {loc}
+                            </span>
+                            <span className="text-[11px] text-brand-indigo font-semibold">
+                              + Add
+                            </span>
+                          </button>
+                        ))
+                      ) : (
+                        <button
+                          type="button"
+                          onMouseDown={(e) => {
+                            e.preventDefault();
+                            addLocation(locationInput);
+                          }}
+                          className="w-full px-3.5 py-2 text-left text-xs font-medium text-brand-indigo hover:bg-indigo-50 flex items-center gap-2 cursor-pointer"
+                        >
+                          <Plus className="w-3.5 h-3.5" />
+                          Add &ldquo;{locationInput.trim()}&rdquo;
+                        </button>
+                      )}
+                    </div>
+                  )}
                 </div>
               </div>
 

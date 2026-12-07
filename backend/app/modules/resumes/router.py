@@ -74,3 +74,14 @@ async def set_primary_resume(
     """Set the active primary resume used for ATS & Best Match scoring."""
     data = await ResumeService.set_primary(db, current_user, resume_id)
     return standard_success_response(data)
+
+
+@router.delete("/{resume_id}")
+async def delete_resume(
+    resume_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete an uploaded resume."""
+    data = await ResumeService.delete_resume(db, current_user, resume_id)
+    return standard_success_response(data)

@@ -1,22 +1,56 @@
 """AI Career Coaching Router (Developer Squad 4)"""
-import os
-import httpx
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from typing import Optional
+from fastapi import APIRouter, Depends, File, Query, UploadFile
+from fastapi.responses import StreamingResponse
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.matching.service import MatchingService
+from app.modules.coaching.attachments import parse_coaching_attachment
+from app.modules.coaching.schemas import (
+    CoachingChatRequest,
+    CoachingSessionRenameRequest,
+)
+from app.modules.coaching.service import CoachingService
 
 router = APIRouter()
 
 
-class CoachingChatRequest(BaseModel):
-    topic: str = "Career Strategy"
-    message: str
+@router.get("/sessions")
+async def list_coaching_sessions(
+    topic: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Fetch all saved coaching chat threads for the authenticated user."""
+    sessions = await CoachingService.list_sessions(
+        db, current_user, topic=topic, query=q
+    )
+    return standard_success_response({"sessions": sessions})
+
+
+@router.get("/sessions/{session_id}")
+async def get_coaching_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Fetch a single saved coaching chat thread."""
+    data = await CoachingService.get_session(db, current_user, session_id=session_id)
+    return standard_success_response(data)
+
+
+@router.post("/attachments")
+async def upload_coaching_attachment(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+):
+    """Parse PDF, DOCX, TXT/MD, or transcribe audio for Career Copilot context."""
+    data = await parse_coaching_attachment(file)
+    return standard_success_response(data)
 
 
 @router.post("/chat")
@@ -25,45 +59,68 @@ async def coaching_chat(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Provide grounded AI career coaching using candidate profile & resume context."""
-    profile, resume = await MatchingService.get_candidate_context(db, current_user)
-    skills = (resume.parsed_json or {}).get("skills", []) if resume else []
-    target_role = profile.target_role if profile and profile.target_role else "Software Engineer"
-
-    groq_key = os.getenv("GROQ_API_KEY", "").strip()
-    if groq_key:
-        try:
-            prompt = (
-                f"You are Job360's AI Career Coach.\n"
-                f"Candidate Target Role: {target_role}\n"
-                f"Verified Skills: {', '.join(skills[:12]) or 'Not uploaded yet'}\n"
-                f"Topic: {payload.topic}\n"
-                f"User Question: {payload.message}\n\n"
-                "Give practical, concise, actionable career advice in 3-4 bullet points."
-            )
-            async with httpx.AsyncClient(timeout=8.0) as client:
-                resp = await client.post(
-                    "https://api.groq.com/openai/v1/chat/completions",
-                    headers={"Authorization": f"Bearer {groq_key}"},
-                    json={
-                        "model": "llama-3.1-8b-instant",
-                        "messages": [{"role": "user", "content": prompt}],
-                        "max_tokens": 280,
-                        "temperature": 0.4,
-                    },
-                )
-                if resp.status_code == 200:
-                    reply = resp.json()["choices"][0]["message"]["content"].strip()
-                    return standard_success_response({"reply": reply, "provider": "groq-free"})
-        except Exception:
-            pass
-
-    skills_note = f"Your verified skills ({', '.join(skills[:6])}) give you a solid foundation." if skills else "Upload your resume in Resume Studio first so I can tailor advice to your exact skills."
-    reply = (
-        f"**{payload.topic} Plan for {target_role}:**\n"
-        f"• {skills_note}\n"
-        f"• Focus on jobs in Explore where your **Best Match >= 75%** and close missing ATS keywords before applying.\n"
-        f"• Log each application in **Application Tracker** and review company-specific STAR questions in **Mock Interview Studio**.\n"
-        f"• Note: For executive salary negotiation or specialized transitions, consider consulting a certified human career coach."
+    """Send or edit-and-resend a message in the All-in-One Career Copilot."""
+    data = await CoachingService.send_message(
+        db=db,
+        user=current_user,
+        topic=payload.topic,
+        message=payload.message,
+        session_id=payload.session_id,
+        edit_index=payload.edit_index,
+        attachments=payload.attachments,
+        regenerate=payload.regenerate,
     )
-    return standard_success_response({"reply": reply, "provider": "grounded-local"})
+    return standard_success_response(data)
+
+
+@router.post("/chat/stream")
+async def coaching_chat_stream(
+    payload: CoachingChatRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Stream real-time SSE chunks from Groq while persisting conversation history."""
+    prepared = await CoachingService.prepare_turn(
+        db=db,
+        user=current_user,
+        topic=payload.topic,
+        message=payload.message,
+        session_id=payload.session_id,
+        edit_index=payload.edit_index,
+        attachments=payload.attachments,
+        regenerate=payload.regenerate,
+    )
+    return StreamingResponse(
+        CoachingService.stream_prepared_turn(prepared),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
+
+
+@router.patch("/sessions/{session_id}")
+async def rename_coaching_session(
+    session_id: str,
+    payload: CoachingSessionRenameRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Rename a saved coaching chat thread."""
+    data = await CoachingService.rename_session(
+        db, current_user, session_id=session_id, title=payload.title
+    )
+    return standard_success_response(data)
+
+
+@router.delete("/sessions/{session_id}")
+async def delete_coaching_session(
+    session_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete a saved coaching chat thread."""
+    data = await CoachingService.delete_session(db, current_user, session_id=session_id)
+    return standard_success_response(data)
