@@ -1,21 +1,30 @@
 "use client";
 
-import React, { useState, Suspense } from "react";
+import React, { useState, useEffect, Suspense } from "react";
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
 import {
   Sparkles,
   ArrowRight,
+  ArrowLeft,
   Lock,
   Mail,
+  Phone,
+  KeyRound,
   AlertCircle,
   AlertTriangle,
   Loader2,
   CheckCircle2,
+  Eye,
+  EyeOff,
+  ShieldCheck,
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { useUserStore } from "@/stores/user-store";
+
+type LoginMode = "password" | "forgot-input" | "forgot-otp" | "create-new-password";
+type OtpChannel = "email" | "phone";
 
 function LoginForm() {
   const router = useRouter();
@@ -25,16 +34,73 @@ function LoginForm() {
 
   const { setUser, setCredits } = useUserStore();
 
+  const [mode, setMode] = useState<LoginMode>("password");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [showPasswordPopup, setShowPasswordPopup] = useState(false);
-  const [infoMessage] = useState<string | null>(
+  const [infoMessage, setInfoMessage] = useState<string | null>(
     justRegistered
       ? "Account successfully created! Please sign in with your email and password to proceed."
       : null
   );
+
+  // Forgot-password OTP state
+  const [otpChannel, setOtpChannel] = useState<OtpChannel>("email");
+  const [otpIdentifier, setOtpIdentifier] = useState("");
+  const [otpCode, setOtpCode] = useState("");
+  const [maskedDestination, setMaskedDestination] = useState("");
+  const [resendCooldown, setResendCooldown] = useState(0);
+
+  // Create new password state (after OTP verification)
+  const [verifiedAuthData, setVerifiedAuthData] = useState<any>(null);
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmNewPassword, setConfirmNewPassword] = useState("");
+  const [showNewPassword, setShowNewPassword] = useState(false);
+  const [showConfirmNewPassword, setShowConfirmNewPassword] = useState(false);
+
+  useEffect(() => {
+    if (resendCooldown <= 0) return;
+    const timer = setTimeout(() => setResendCooldown((c) => c - 1), 1000);
+    return () => clearTimeout(timer);
+  }, [resendCooldown]);
+
+  const completeAuthSession = (authData: any) => {
+    const user = authData.user;
+    const accessToken = authData.access_token;
+
+    if (typeof window !== "undefined") {
+      localStorage.setItem("job360_access_token", accessToken);
+      localStorage.setItem("job360_user", JSON.stringify(user));
+    }
+
+    setUser(user);
+    setCredits({
+      balance: user.credits_balance ?? user.credits ?? 5,
+      lifetime_granted: 5,
+      lifetime_consumed: 0,
+    });
+
+    if (!user.onboarding_completed) {
+      router.push(`/onboarding?next=${encodeURIComponent(nextPath)}`);
+    } else {
+      router.push(nextPath);
+    }
+  };
+
+  const extractApiError = (err: any, fallback: string) => {
+    if (err.message === "Network Error" || err.code === "ERR_NETWORK") {
+      return "Network Error: Unable to connect to backend on port 8000. Please make sure the backend service is running.";
+    }
+    return (
+      err.response?.data?.error?.message ||
+      err.response?.data?.detail ||
+      err.message ||
+      fallback
+    );
+  };
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -60,47 +126,158 @@ function LoginForm() {
       });
 
       if (response.data?.success) {
-        const authData = response.data.data;
-        const user = authData.user;
-        const accessToken = authData.access_token;
-
-        if (typeof window !== "undefined") {
-          localStorage.setItem("job360_access_token", accessToken);
-          localStorage.setItem("job360_user", JSON.stringify(user));
-        }
-
-        setUser(user);
-        setCredits({
-          balance: user.credits_balance ?? user.credits ?? 5,
-          lifetime_granted: 5,
-          lifetime_consumed: 0,
-        });
-
-        if (!user.onboarding_completed) {
-          router.push(`/onboarding?next=${encodeURIComponent(nextPath)}`);
-        } else {
-          router.push(nextPath);
-        }
+        completeAuthSession(response.data.data);
       } else {
         setErrorMessage(
           response.data?.error?.message || "Invalid credentials. Please try again."
         );
       }
     } catch (err: any) {
-      if (err.message === "Network Error" || err.code === "ERR_NETWORK") {
-        setErrorMessage(
-          "Network Error: Unable to connect to backend on port 8000. Please make sure the backend service is running."
-        );
-      } else {
-        const serverError =
-          err.response?.data?.error?.message ||
-          err.response?.data?.detail ||
-          err.message ||
-          "Failed to sign in. Please verify your credentials.";
-        setErrorMessage(serverError);
-      }
+      setErrorMessage(
+        extractApiError(err, "Failed to sign in. Please verify your credentials.")
+      );
     } finally {
       setIsLoading(false);
+    }
+  };
+
+  const openForgotFlow = () => {
+    setErrorMessage(null);
+    setInfoMessage(null);
+    setOtpCode("");
+    setOtpChannel("email");
+    setOtpIdentifier(email.trim());
+    setMode("forgot-input");
+  };
+
+  const handleSelectChannel = (channel: OtpChannel) => {
+    setOtpChannel(channel);
+    setErrorMessage(null);
+    setOtpIdentifier(channel === "email" ? email.trim() : "");
+  };
+
+  const handleSendOtp = async (e?: React.FormEvent) => {
+    if (e) e.preventDefault();
+    setErrorMessage(null);
+
+    const trimmed = otpIdentifier.trim();
+    if (!trimmed) {
+      setErrorMessage(
+        otpChannel === "email"
+          ? "Please enter your registered email address."
+          : "Please enter your registered contact number."
+      );
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await apiClient.post("/auth/forgot-password/send-otp", {
+        channel: otpChannel,
+        identifier: trimmed,
+      });
+
+      if (response.data?.success) {
+        const data = response.data.data;
+        setMaskedDestination(data.masked_destination || trimmed);
+        setOtpCode("");
+        setResendCooldown(30);
+        setInfoMessage(
+          otpChannel === "email"
+            ? `OTP sent to your email (${data.masked_destination || trimmed}). Please check your inbox.`
+            : `SMS OTP sent to your contact number (${data.masked_destination || trimmed}).`
+        );
+        setMode("forgot-otp");
+      } else {
+        setErrorMessage(
+          response.data?.error?.message || "Unable to send OTP. Please try again."
+        );
+      }
+    } catch (err: any) {
+      setErrorMessage(extractApiError(err, "Unable to send OTP. Please try again."));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleVerifyOtpSignIn = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    const cleanOtp = otpCode.replace(/\D/g, "");
+    if (cleanOtp.length !== 6) {
+      setErrorMessage("Please enter the 6-digit OTP.");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await apiClient.post("/auth/forgot-password/verify-otp", {
+        channel: otpChannel,
+        identifier: otpIdentifier.trim(),
+        otp: cleanOtp,
+      });
+
+      if (response.data?.success) {
+        const authData = response.data.data;
+        if (typeof window !== "undefined" && authData?.access_token) {
+          localStorage.setItem("job360_access_token", authData.access_token);
+        }
+        setVerifiedAuthData(authData);
+        setNewPassword("");
+        setConfirmNewPassword("");
+        setErrorMessage(null);
+        setInfoMessage(null);
+        setMode("create-new-password");
+      } else {
+        setErrorMessage(
+          response.data?.error?.message || "Invalid OTP. Please try again."
+        );
+      }
+    } catch (err: any) {
+      setErrorMessage(extractApiError(err, "Invalid or expired OTP. Please try again."));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleCreateNewPassword = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+
+    if (newPassword.length < 8) {
+      setErrorMessage("Password must be at least 8 characters long.");
+      return;
+    }
+    if (newPassword !== confirmNewPassword) {
+      setErrorMessage("Passwords do not match. Please re-enter.");
+      return;
+    }
+
+    setIsLoading(true);
+    try {
+      const response = await apiClient.post("/auth/reset-password", {
+        new_password: newPassword,
+        confirm_password: confirmNewPassword,
+      });
+
+      if (response.data?.success && verifiedAuthData) {
+        completeAuthSession(verifiedAuthData);
+      } else {
+        setErrorMessage(
+          response.data?.error?.message || "Failed to update password. Please try again."
+        );
+      }
+    } catch (err: any) {
+      setErrorMessage(extractApiError(err, "Failed to update password. Please try again."));
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleContinueWithoutChanging = () => {
+    if (verifiedAuthData) {
+      completeAuthSession(verifiedAuthData);
     }
   };
 
@@ -170,75 +347,345 @@ function LoginForm() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
-                Email Address
-              </label>
-              <div className="mt-1.5 relative rounded-xl">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Mail className="h-4 w-4" />
-                </div>
-                <input
-                  type="email"
-                  required
-                  placeholder="name@example.com"
-                  value={email}
-                  onChange={(e) => setEmail(e.target.value)}
-                  disabled={isLoading}
-                  className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
-                />
-              </div>
-            </div>
-
-            <div>
-              <div className="flex items-center justify-between">
+          {mode === "password" && (
+            <form onSubmit={handleSubmit} className="space-y-4">
+              <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
-                  Password
+                  Email Address
                 </label>
-                <span className="text-[11px] text-brand-muted">Min. 8 characters</span>
-              </div>
-              <div className="mt-1.5 relative rounded-xl">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="h-4 w-4" />
+                <div className="mt-1.5 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="email"
+                    required
+                    placeholder="name@example.com"
+                    value={email}
+                    onChange={(e) => setEmail(e.target.value)}
+                    disabled={isLoading}
+                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
                 </div>
-                <input
-                  type="password"
-                  required
-                  placeholder="Enter your password"
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  onBlur={() => {
-                    if (password.length > 0 && password.length < 8) {
-                      setShowPasswordPopup(true);
-                    }
+              </div>
+
+              <div>
+                <div className="flex items-center justify-between">
+                  <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
+                    Password
+                  </label>
+                  <span className="text-[11px] text-brand-muted">Min. 8 characters</span>
+                </div>
+                <div className="mt-1.5 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Lock className="h-4 w-4" />
+                  </div>
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    required
+                    placeholder="Enter your password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    onBlur={() => {
+                      if (password.length > 0 && password.length < 8) {
+                        setShowPasswordPopup(true);
+                      }
+                    }}
+                    disabled={isLoading}
+                    className="block w-full pl-10 pr-10 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                  >
+                    {showPassword ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                  </button>
+                </div>
+                <div className="mt-1.5 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={openForgotFlow}
+                    disabled={isLoading}
+                    className="text-xs font-semibold text-brand-indigo hover:text-indigo-700 transition cursor-pointer"
+                  >
+                    Forgot Password?
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-1">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-brand-indigo hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-indigo-500/20 transition cursor-pointer"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Signing in...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Sign In</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
+
+          {mode === "forgot-input" && (
+            <form onSubmit={handleSendOtp} className="space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-brand-slate">
+                  Forgot Password? Sign in with OTP
+                </h2>
+                <p className="mt-1 text-xs text-brand-muted">
+                  Enter your registered email address to receive a 6-digit verification code.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
+                  Registered Email Address
+                </label>
+                <div className="mt-1.5 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Mail className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="email"
+                    required
+                    placeholder="name@example.com"
+                    value={otpIdentifier}
+                    onChange={(e) => setOtpIdentifier(e.target.value)}
+                    disabled={isLoading}
+                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-1 space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-brand-indigo hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-indigo-500/20 transition cursor-pointer"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Sending OTP...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Send OTP</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setErrorMessage(null);
+                    setInfoMessage(null);
+                    setMode("password");
                   }}
                   disabled={isLoading}
-                  className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
-                />
+                  className="w-full flex items-center justify-center gap-1.5 py-2 text-xs font-medium text-brand-muted hover:text-brand-indigo transition cursor-pointer"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" />
+                  <span>Back to Password Sign In</span>
+                </button>
               </div>
-            </div>
+            </form>
+          )}
 
-            <div className="pt-2">
-              <button
-                type="submit"
-                disabled={isLoading}
-                className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-brand-indigo hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-indigo-500/20 transition cursor-pointer"
-              >
-                {isLoading ? (
-                  <>
-                    <Loader2 className="w-4 h-4 animate-spin" />
-                    <span>Signing in...</span>
-                  </>
-                ) : (
-                  <>
-                    <span>Sign In</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </>
-                )}
-              </button>
-            </div>
-          </form>
+          {mode === "forgot-otp" && (
+            <form onSubmit={handleVerifyOtpSignIn} className="space-y-4">
+              <div>
+                <h2 className="text-base font-bold text-brand-slate">
+                  Enter OTP to Sign In
+                </h2>
+                <p className="mt-1 text-xs text-brand-muted">
+                  Enter the 6-digit OTP sent to{" "}
+                  <span className="font-semibold text-brand-slate">{maskedDestination}</span>.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
+                  6-Digit OTP Code
+                </label>
+                <div className="mt-1.5 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <KeyRound className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={6}
+                    required
+                    placeholder="Enter 6-digit OTP"
+                    value={otpCode}
+                    onChange={(e) => setOtpCode(e.target.value.replace(/\D/g, "").slice(0, 6))}
+                    disabled={isLoading}
+                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm tracking-[0.25em] font-mono rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:tracking-normal placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                </div>
+              </div>
+
+              <div className="pt-1 space-y-2.5">
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 py-3 px-4 rounded-xl text-sm font-semibold text-white bg-brand-indigo hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-indigo-500/20 transition cursor-pointer"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Verifying & Signing in...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Verify & Sign In</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+
+                <div className="flex items-center justify-between pt-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setErrorMessage(null);
+                      setInfoMessage(null);
+                      setMode("forgot-input");
+                    }}
+                    disabled={isLoading}
+                    className="text-xs font-medium text-brand-muted hover:text-brand-indigo transition cursor-pointer"
+                  >
+                    &larr; Change {otpChannel === "email" ? "Email" : "Contact No"}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => handleSendOtp()}
+                    disabled={isLoading || resendCooldown > 0}
+                    className="text-xs font-semibold text-brand-indigo hover:text-indigo-700 disabled:text-slate-400 disabled:cursor-not-allowed transition cursor-pointer"
+                  >
+                    {resendCooldown > 0 ? `Resend in ${resendCooldown}s` : "Resend OTP"}
+                  </button>
+                </div>
+              </div>
+            </form>
+          )}
+
+          {mode === "create-new-password" && (
+            <form onSubmit={handleCreateNewPassword} className="space-y-4">
+              <div className="text-center">
+                <div className="w-16 h-16 rounded-full bg-indigo-50 text-brand-indigo flex items-center justify-center mx-auto relative">
+                  <Lock className="w-7 h-7" />
+                  <span className="absolute -top-0.5 -right-1.5 flex flex-col gap-0.5 rotate-12 text-brand-indigo">
+                    <span className="block w-2.5 h-0.5 rounded-full bg-brand-indigo -rotate-45" />
+                    <span className="block w-3 h-0.5 rounded-full bg-brand-indigo" />
+                    <span className="block w-2.5 h-0.5 rounded-full bg-brand-indigo rotate-45" />
+                  </span>
+                </div>
+                <h2 className="mt-4 text-xl font-extrabold text-brand-slate">
+                  Create New Password
+                </h2>
+                <p className="mt-1.5 text-xs text-brand-muted leading-relaxed">
+                  Your OTP has been verified. Please set a new password to secure your account.
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-brand-slate">
+                  New Password <span className="text-rose-500">*</span>
+                </label>
+                <div className="mt-1.5 relative rounded-xl">
+                  <input
+                    type={showNewPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    placeholder="Enter new password"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    disabled={isLoading}
+                    className="block w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowNewPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={showNewPassword ? "Hide password" : "Show password"}
+                  >
+                    {showNewPassword ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                  </button>
+                </div>
+                <p className="mt-1.5 flex items-center gap-1.5 text-[11px] text-brand-muted">
+                  <ShieldCheck className="w-3.5 h-3.5 text-slate-400 shrink-0" />
+                  <span>Password must be at least 8 characters long</span>
+                </p>
+              </div>
+
+              <div>
+                <label className="block text-xs font-bold text-brand-slate">
+                  Confirm Password <span className="text-rose-500">*</span>
+                </label>
+                <div className="mt-1.5 relative rounded-xl">
+                  <input
+                    type={showConfirmNewPassword ? "text" : "password"}
+                    required
+                    minLength={8}
+                    placeholder="Confirm new password"
+                    value={confirmNewPassword}
+                    onChange={(e) => setConfirmNewPassword(e.target.value)}
+                    disabled={isLoading}
+                    className="block w-full pl-3.5 pr-10 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowConfirmNewPassword((v) => !v)}
+                    className="absolute inset-y-0 right-0 pr-3 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
+                    aria-label={showConfirmNewPassword ? "Hide password" : "Show password"}
+                  >
+                    {showConfirmNewPassword ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
+                  </button>
+                </div>
+              </div>
+
+              <div className="pt-2 space-y-2.5">
+                <button
+                  type="button"
+                  onClick={handleContinueWithoutChanging}
+                  disabled={isLoading}
+                  className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold text-brand-indigo bg-white border border-brand-indigo/60 hover:bg-indigo-50/60 disabled:opacity-60 disabled:cursor-not-allowed transition cursor-pointer"
+                >
+                  Continue without changing
+                </button>
+                <button
+                  type="submit"
+                  disabled={isLoading}
+                  className="w-full flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-sm font-semibold text-white bg-brand-indigo hover:bg-indigo-700 disabled:opacity-60 disabled:cursor-not-allowed shadow-md shadow-indigo-500/20 transition cursor-pointer"
+                >
+                  {isLoading ? (
+                    <>
+                      <Loader2 className="w-4 h-4 animate-spin" />
+                      <span>Updating password...</span>
+                    </>
+                  ) : (
+                    <>
+                      <span>Continue</span>
+                      <ArrowRight className="w-4 h-4" />
+                    </>
+                  )}
+                </button>
+              </div>
+            </form>
+          )}
 
           <div className="mt-6 text-center border-t border-slate-100 pt-4">
             <Link href="/" className="text-xs font-medium text-brand-muted hover:text-brand-indigo transition">
