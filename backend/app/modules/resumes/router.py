@@ -1,5 +1,6 @@
-"""Resume Upload & Parsing Router (Developer Squad 2)"""
-from fastapi import APIRouter, Depends, File, HTTPException, UploadFile, status
+"""Resume Builder, Upload & Parsing Router"""
+from typing import Optional
+from fastapi import APIRouter, Depends, File, HTTPException, Query, Response, UploadFile, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -8,10 +9,70 @@ from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
 from app.modules.profiles.models import Profile
+from app.modules.resumes.builder_service import ResumeBuilderService
 from app.modules.resumes.models import Resume
+from app.modules.resumes.schemas import ResumeBuilderGenerateRequest, ResumeBuilderUpdateRequest
 from app.modules.resumes.service import ResumeService
 
 router = APIRouter()
+
+
+@router.get("/builder/templates")
+async def list_builder_templates():
+    """Return all available ATS-friendly AI Resume Builder templates."""
+    return standard_success_response(ResumeBuilderService.list_templates())
+
+
+@router.post("/builder/generate", status_code=status.HTTP_201_CREATED)
+async def generate_builder_resume(
+    payload: ResumeBuilderGenerateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Generate a polished AI resume from structured form inputs and persist it to DB."""
+    data = await ResumeBuilderService.generate_and_save(db, current_user, payload)
+    return standard_success_response(data)
+
+
+@router.get("/builder/{build_id}")
+async def get_builder_resume(
+    build_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Retrieve a generated resume build by ID."""
+    data = await ResumeBuilderService.get_build(db, current_user, build_id)
+    return standard_success_response(data)
+
+
+@router.put("/builder/{build_id}")
+async def update_builder_resume(
+    build_id: str,
+    payload: ResumeBuilderUpdateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Save user edits or template changes to a generated resume build."""
+    data = await ResumeBuilderService.update_build(db, current_user, build_id, payload)
+    return standard_success_response(data)
+
+
+@router.get("/builder/{build_id}/pdf")
+async def download_builder_resume_pdf(
+    build_id: str,
+    template: Optional[str] = Query(default=None),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Stream a print-ready A4 PDF for the generated resume build."""
+    pdf_bytes, filename = await ResumeBuilderService.export_pdf(
+        db, current_user, build_id, template_override=template
+    )
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{filename}"'},
+    )
 
 
 @router.post("/upload", status_code=status.HTTP_201_CREATED)
@@ -73,4 +134,15 @@ async def set_primary_resume(
 ):
     """Set the active primary resume used for ATS & Best Match scoring."""
     data = await ResumeService.set_primary(db, current_user, resume_id)
+    return standard_success_response(data)
+
+
+@router.delete("/{resume_id}")
+async def delete_resume(
+    resume_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete an uploaded resume."""
+    data = await ResumeService.delete_resume(db, current_user, resume_id)
     return standard_success_response(data)

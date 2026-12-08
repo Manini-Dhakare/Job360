@@ -1,9 +1,16 @@
 """Auth Domain Service Layer (Module 1)"""
+import hashlib
+import hmac
+import re
+import secrets
 import uuid
+from datetime import datetime, timedelta
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
+from app.core.logging import logger
 from app.core.security import (
     create_access_token,
     create_refresh_token,
@@ -11,9 +18,18 @@ from app.core.security import (
     get_password_hash,
     verify_password,
 )
-from app.modules.auth.models import User
-from app.modules.auth.schemas import OnboardingCompleteRequest, UserLoginRequest, UserRegisterRequest
+from app.modules.auth.models import OtpCode, User
+from app.modules.auth.notifications import send_otp_email, send_otp_sms
+from app.modules.auth.schemas import (
+    OnboardingCompleteRequest,
+    OtpSendRequest,
+    OtpVerifyLoginRequest,
+    ResetPasswordRequest,
+    UserLoginRequest,
+    UserRegisterRequest,
+)
 from app.modules.billing.models import Credit, CreditTransaction
+from app.modules.billing.service import BillingService
 from app.modules.profiles.models import Profile
 
 
@@ -41,6 +57,8 @@ class AuthService:
 
         profile = Profile(
             user_id=user.user_id,
+            full_name=payload.full_name.strip() if payload.full_name else None,
+            phone=payload.phone.strip() if payload.phone and payload.phone.strip() else None,
             headline=payload.full_name or payload.email.split("@")[0],
         )
         credit = Credit(
@@ -79,25 +97,11 @@ class AuthService:
         }
 
     @staticmethod
-    async def authenticate_user(db: AsyncSession, payload: UserLoginRequest) -> dict:
-        result = await db.execute(select(User).where(User.email == payload.email.lower()))
-        user = result.scalar_one_or_none()
-        if not user or not verify_password(payload.password, user.password_hash):
-            raise HTTPException(
-                status_code=status.HTTP_401_UNAUTHORIZED,
-                detail="Invalid email or password.",
-            )
-        if user.status != "ACTIVE":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is inactive or suspended.",
-            )
-
+    async def _build_auth_response(db: AsyncSession, user: User) -> dict:
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
 
-        cred_res = await db.execute(select(Credit).where(Credit.user_id == user.user_id))
-        credit = cred_res.scalar_one_or_none()
+        credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
 
         access_token = create_access_token(str(user.user_id))
         refresh_token = create_refresh_token(str(user.user_id))
@@ -112,13 +116,198 @@ class AuthService:
                 "location": profile.location if profile else None,
                 "yoe": float(profile.yoe) if profile and profile.yoe is not None else None,
                 "onboarding_completed": bool(profile and profile.target_role),
-                "credits": credit.balance if credit else 5,
-                "credits_balance": credit.balance if credit else 5,
+                "credits": credit.balance,
+                "credits_balance": credit.balance,
+                "lifetime_granted": credit.lifetime_granted,
+                "lifetime_consumed": credit.lifetime_consumed,
             },
             "access_token": access_token,
             "refresh_token": refresh_token,
             "token_type": "bearer",
         }
+
+    @staticmethod
+    async def authenticate_user(db: AsyncSession, payload: UserLoginRequest) -> dict:
+        result = await db.execute(select(User).where(User.email == payload.email.lower()))
+        user = result.scalar_one_or_none()
+        if not user or not verify_password(payload.password, user.password_hash):
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Invalid email or password.",
+            )
+        if user.status != "ACTIVE":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is inactive or suspended.",
+            )
+
+        return await AuthService._build_auth_response(db, user)
+
+    @staticmethod
+    def _normalize_phone_digits(phone: str) -> str:
+        return re.sub(r"\D", "", phone or "")
+
+    @staticmethod
+    def _hash_otp(user_id: str, otp: str) -> str:
+        return hashlib.sha256(f"{user_id}:{otp}:{settings.JWT_SECRET_KEY}".encode("utf-8")).hexdigest()
+
+    @staticmethod
+    def _mask_destination(channel: str, destination: str) -> str:
+        if channel == "email" and "@" in destination:
+            local, domain = destination.split("@", 1)
+            prefix = local[:2] if len(local) >= 2 else local[:1]
+            return f"{prefix}***@{domain}"
+        digits = re.sub(r"\D", "", destination)
+        if len(digits) > 4:
+            return f"{'*' * (len(digits) - 4)}{digits[-4:]}"
+        return "****"
+
+    @staticmethod
+    async def _resolve_user_by_channel(db: AsyncSession, channel: str, identifier: str) -> tuple[User, str]:
+        if channel == "email":
+            normalized_email = identifier.strip().lower()
+            res = await db.execute(select(User).where(User.email == normalized_email))
+            user = res.scalar_one_or_none()
+            if not user:
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="No account found with this email address.",
+                )
+            return user, normalized_email
+
+        target_digits = AuthService._normalize_phone_digits(identifier)
+        if len(target_digits) < 7:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Please enter a valid contact number.",
+            )
+        prof_res = await db.execute(select(Profile).where(Profile.phone.isnot(None)))
+        profiles = prof_res.scalars().all()
+        matched_profile = None
+        for prof in profiles:
+            prof_digits = AuthService._normalize_phone_digits(prof.phone or "")
+            if not prof_digits:
+                continue
+            if prof_digits == target_digits or (
+                len(prof_digits) >= 10 and len(target_digits) >= 10 and prof_digits[-10:] == target_digits[-10:]
+            ):
+                matched_profile = prof
+                break
+        if not matched_profile:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No account found with this contact number. Please try Email or add your contact number in Profile.",
+            )
+        user_res = await db.execute(select(User).where(User.user_id == matched_profile.user_id))
+        user = user_res.scalar_one_or_none()
+        if not user:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="No account found with this contact number.",
+            )
+        return user, (matched_profile.phone or target_digits)
+
+    @staticmethod
+    async def send_login_otp(db: AsyncSession, payload: OtpSendRequest) -> dict:
+        user, destination = await AuthService._resolve_user_by_channel(db, payload.channel, payload.identifier)
+        if user.status != "ACTIVE":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is inactive or suspended.",
+            )
+
+        await db.execute(
+            update(OtpCode)
+            .where(
+                OtpCode.user_id == user.user_id,
+                OtpCode.channel == payload.channel,
+                OtpCode.is_used == False,  # noqa: E712
+            )
+            .values(is_used=True)
+        )
+
+        otp = f"{secrets.randbelow(900000) + 100000}"
+        otp_record = OtpCode(
+            user_id=user.user_id,
+            channel=payload.channel,
+            destination=destination,
+            code_hash=AuthService._hash_otp(str(user.user_id), otp),
+            expires_at=datetime.utcnow() + timedelta(minutes=10),
+        )
+        db.add(otp_record)
+
+        if payload.channel == "email":
+            await send_otp_email(destination, otp)
+        else:
+            await send_otp_sms(destination, otp)
+
+        await db.commit()
+
+        masked = AuthService._mask_destination(payload.channel, destination)
+        logger.info(f"OTP sent to user={user.user_id} via {payload.channel} ({masked})")
+
+        return {
+            "sent": True,
+            "channel": payload.channel,
+            "masked_destination": masked,
+            "expires_in_seconds": 600,
+        }
+
+    @staticmethod
+    async def verify_otp_and_login(db: AsyncSession, payload: OtpVerifyLoginRequest) -> dict:
+        user, _ = await AuthService._resolve_user_by_channel(db, payload.channel, payload.identifier)
+        if user.status != "ACTIVE":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Account is inactive or suspended.",
+            )
+
+        otp_res = await db.execute(
+            select(OtpCode)
+            .where(
+                OtpCode.user_id == user.user_id,
+                OtpCode.channel == payload.channel,
+                OtpCode.is_used == False,  # noqa: E712
+            )
+            .order_by(OtpCode.created_at.desc())
+            .limit(1)
+        )
+        otp_record = otp_res.scalar_one_or_none()
+        if not otp_record or otp_record.expires_at < datetime.utcnow():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="OTP has expired or is invalid. Please request a new OTP.",
+            )
+        if otp_record.attempts >= 5:
+            raise HTTPException(
+                status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                detail="Too many invalid OTP attempts. Please request a new OTP.",
+            )
+
+        expected_hash = AuthService._hash_otp(str(user.user_id), payload.otp.strip())
+        if not hmac.compare_digest(otp_record.code_hash, expected_hash):
+            otp_record.attempts += 1
+            await db.commit()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Invalid OTP. Please check and try again.",
+            )
+
+        otp_record.is_used = True
+        await db.commit()
+        return await AuthService._build_auth_response(db, user)
+
+    @staticmethod
+    async def reset_password(db: AsyncSession, user: User, payload: ResetPasswordRequest) -> dict:
+        if payload.new_password != payload.confirm_password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Passwords do not match.",
+            )
+        user.password_hash = get_password_hash(payload.new_password)
+        await db.commit()
+        logger.info(f"Password updated via reset-password for user={user.user_id}")
+        return {"password_updated": True}
 
     @staticmethod
     async def refresh_access_token(db: AsyncSession, refresh_token: str) -> dict:

@@ -1,0 +1,50 @@
+# ==============================================================================
+# LEAN PRODUCTION DEPENDENCIES FOR RENDER (512 MB RAM / FREE & STARTER TIERS)
+# Excludes torch / sentence-transformers / transformers and dev-only test tools.
+# BiEncoderEmbeddingEngine automatically uses its lexical_cosine fallback.
+# ==============================================================================
+
+# Core Framework & Asynchronous Web Server
+fastapi>=0.111.0,<0.116.0
+uvicorn[standard]>=0.30.0,<0.32.0
+pydantic[email]>=2.7.0,<3.0.0
+email-validator>=2.1.0
+pydantic-settings>=2.3.0,<3.0.0
+python-multipart>=0.0.9
+
+# Database, Async Driver & Migrations (PostgreSQL + pgvector)
+asyncpg>=0.29.0
+aiosqlite>=0.20.0
+psycopg2-binary>=2.9.9
+SQLAlchemy[asyncio]>=2.0.30
+alembic>=1.13.1
+pgvector>=0.3.0
+
+# Security, Hashing & Authentication
+passlib[bcrypt]>=1.7.4
+bcrypt>=4.1.3
+python-jose[cryptography]>=3.3.0
+
+# Task Queue, Caching & Distributed Workflows (Redis + Celery)
+celery>=5.4.0
+redis>=5.0.4
+
+# Document Ingestion & Parsing
+PyMuPDF>=1.24.5
+pdfplumber>=0.11.0
+python-docx>=1.1.2
+ftfy>=6.2.0
+
+# Resiliency, HTTP Client & Circuit Breakers
+httpx>=0.27.0
+pybreaker>=1.2.0
+
+# Payments & Monetization (Stripe)
+stripe>=9.0.0
+
+# Object Storage (AWS S3 / Cloudflare R2)
+boto3>=1.34.0
+
+# Observability, Logging & Telemetry
+prometheus-client>=0.20.0
+sentry-sdk[fastapi]>=2.5.0

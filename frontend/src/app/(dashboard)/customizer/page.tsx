@@ -1,16 +1,18 @@
+import React, { Suspense } from "react";
 import { TwoPanelEditor } from "@/components/modules/customizer/TwoPanelEditor";
-import { PageHeader } from "@/components/ui/Feedback";
-import { Badge } from "@/components/ui/Card";
+import { Skeleton } from "@/components/ui/Feedback";
 
 export default function CustomizerPage() {
   return (
-    <div className="space-y-6">
-      <PageHeader
-        title="Two-Panel Resume Customizer"
-        badge={<Badge variant="emerald">Anti-Fabrication AI</Badge>}
-        description="Reconcile your verified resume assets against target job requirements and generate STAR-formatted bullets."
-      />
+    <Suspense
+      fallback={
+        <div className="space-y-5">
+          <Skeleton className="h-14 w-full rounded-2xl" />
+          <Skeleton className="h-96 w-full rounded-2xl" />
+        </div>
+      }
+    >
       <TwoPanelEditor />
-    </div>
+    </Suspense>
   );
 }

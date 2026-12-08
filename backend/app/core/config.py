@@ -1,6 +1,7 @@
 """Application Configuration Management with Pydantic v2 Settings"""
 from pathlib import Path
 from typing import List
+from pydantic import field_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+    AUTO_INIT_DB: bool = True
 
     # CORS
     ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
@@ -22,6 +24,21 @@ class Settings(BaseSettings):
     POSTGRES_HOST: str = "localhost"
     POSTGRES_PORT: int = 5432
     DATABASE_URL: str = "sqlite+aiosqlite:///./job360_local.db"
+
+    @field_validator("DATABASE_URL", mode="before")
+    @classmethod
+    def normalize_database_url(cls, value: str) -> str:
+        """Convert standard Render/Neon Postgres URLs to asyncpg-compatible URLs."""
+        if not isinstance(value, str):
+            return value
+        url = value.strip()
+        if url.startswith("postgres://"):
+            url = "postgresql+asyncpg://" + url[len("postgres://") :]
+        elif url.startswith("postgresql://"):
+            url = "postgresql+asyncpg://" + url[len("postgresql://") :]
+        if url.startswith("postgresql+asyncpg://") and "sslmode=" in url:
+            url = url.replace("sslmode=", "ssl=")
+        return url
 
     # Redis & Celery
     REDIS_URL: str = "redis://localhost:6379/0"
@@ -52,6 +69,19 @@ class Settings(BaseSettings):
     JOOBLE_API_KEY: str = ""
     JSEARCH_RAPIDAPI_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
+
+    # Email & SMS OTP Delivery
+    SENDGRID_API_KEY: str = ""
+    SENDER_EMAIL: str = "alerts@job360.ai"
+    SMTP_HOST: str = ""
+    SMTP_PORT: int = 587
+    SMTP_USER: str = ""
+    SMTP_PASSWORD: str = ""
+    SMTP_USE_TLS: bool = True
+    TWILIO_ACCOUNT_SID: str = ""
+    TWILIO_AUTH_TOKEN: str = ""
+    TWILIO_FROM_NUMBER: str = ""
+    FAST2SMS_API_KEY: str = ""
 
     model_config = SettingsConfigDict(
         env_file=str(_ENV_FILE),

@@ -681,7 +681,9 @@ def _build_local_fallback_reply(
     clean_message: str = "",
 ) -> str:
     lowered = clean_message.strip().lower().rstrip(".!,")
-    if lowered in {"ok", "okay", "thanks", "thank you", "ok thank you", "ok, thank you", "cool", "great", "got it", "hi", "hello"}:
+    if re.match(r"^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening))(?:\s+(?:i['’]?m|i\s+am)\s+[a-z\s]{1,30})?$", lowered):
+        return "Hi! I'm your Job360 AI Career Copilot. Ask me anything about your resume, interview prep, learning roadmaps, or job-search strategy."
+    if lowered in {"ok", "okay", "thanks", "thank you", "ok thank you", "ok, thank you", "cool", "great", "got it"}:
         return "You're welcome! Whenever you're ready, feel free to ask about interview prep, skill roadmaps, career decisions, or resume improvement tips."
     if _is_general_offtopic_question(clean_message):
         return "I can only answer career, job-search, interview prep, and resume-related questions."

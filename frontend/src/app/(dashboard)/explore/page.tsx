@@ -1,9 +1,12 @@
 "use client";
 
 import React, { useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
+  ArrowRight,
   BadgeCheck,
   Bookmark,
   BrainCircuit,
@@ -20,10 +23,11 @@ import {
   RefreshCw,
   Rows3,
   Search,
-  SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { useUserStore } from "@/stores/user-store";
 import { formatPostedTimestamp } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
@@ -78,6 +82,7 @@ function formatInrSalary(min?: number | null, max?: number | null): string | nul
 
 export default function ExplorePage() {
   const router = useRouter();
+  const resumeAtsScore = useUserStore((s) => s.resumeAtsScore);
   const [jobs, setJobs] = useState<ExploreJob[]>([]);
   const [selected, setSelected] = useState<ExploreJob | null>(null);
   const [loading, setLoading] = useState(true);
@@ -218,6 +223,13 @@ export default function ExplorePage() {
       }
       setJobs(list);
       setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
+    } catch {
+      setJobs([]);
+      setSelected(null);
+      setTrackMessage({
+        text: "Unable to reach the backend server. Make sure uvicorn is running on port 8000.",
+        isError: true,
+      });
     } finally {
       setLoading(false);
     }
@@ -266,6 +278,11 @@ export default function ExplorePage() {
             : "India portals are up to date — no new duplicates added.",
       });
       setTimeout(() => setTrackMessage(null), 4000);
+    } catch {
+      setTrackMessage({
+        text: "Failed to sync live jobs. Make sure the backend server is running on port 8000.",
+        isError: true,
+      });
     } finally {
       setSyncing(false);
     }
@@ -435,15 +452,13 @@ export default function ExplorePage() {
 
   const handleConfirmPendingApply = async (choice: "APPLIED" | "VIEWED" | "DISMISS") => {
     if (!pendingApply) return;
-    if (choice === "DISMISS") {
-      clearPendingApply();
-      return;
-    }
+    const targetStatus = choice === "DISMISS" ? "VIEWED" : choice;
     setConfirmingApply(true);
     try {
-      const saved = await handleTrackApplication(pendingApply, choice);
-      if (saved) {
+      const saved = await handleTrackApplication(pendingApply, targetStatus);
+      if (saved || choice === "DISMISS") {
         clearPendingApply();
+        setSelected(null);
       }
     } finally {
       setConfirmingApply(false);
@@ -457,14 +472,74 @@ export default function ExplorePage() {
         badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
         description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
         actions={
-          <Button
-            variant="outline"
-            onClick={handleSyncLive}
-            loading={syncing}
-          >
-            <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
-            {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
-          </Button>
+          <>
+            <Link
+              href="/resumes"
+              title="Active Resume ATS Score (consistent across all companies)"
+              className="inline-flex items-center gap-2.5 px-3 py-1.5 rounded-xl bg-indigo-50 border border-indigo-200/80 text-brand-indigo text-xs font-bold tabular-nums hover:bg-indigo-100/70 transition"
+            >
+              {resumeAtsScore !== null ? (
+                <>
+                  {(() => {
+                    const pct = Math.max(0, Math.min(100, Math.round(resumeAtsScore)));
+                    const size = 42;
+                    const strokeWidth = 4;
+                    const r = (size - strokeWidth) / 2;
+                    const c = 2 * Math.PI * r;
+                    const offset = c - (pct / 100) * c;
+                    return (
+                      <span
+                        className="relative inline-flex items-center justify-center shrink-0"
+                        style={{ width: size, height: size }}
+                      >
+                        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+                          <circle
+                            cx={size / 2}
+                            cy={size / 2}
+                            r={r}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={strokeWidth}
+                            className="text-indigo-200/80"
+                          />
+                          <circle
+                            cx={size / 2}
+                            cy={size / 2}
+                            r={r}
+                            fill="none"
+                            stroke="currentColor"
+                            strokeWidth={strokeWidth}
+                            strokeDasharray={c}
+                            strokeDashoffset={offset}
+                            strokeLinecap="round"
+                            className="text-brand-indigo transition-all duration-500 ease-out"
+                          />
+                        </svg>
+                        <span className="absolute inset-0 flex items-center justify-center text-[11px] font-extrabold text-brand-indigo leading-none">
+                          {pct}
+                          <span className="text-[8px] font-bold">%</span>
+                        </span>
+                      </span>
+                    );
+                  })()}
+                  <span>ATS Score</span>
+                </>
+              ) : (
+                <>
+                  <span className="w-2 h-2 rounded-full bg-brand-indigo" />
+                  <span>ATS Score: Upload Resume</span>
+                </>
+              )}
+            </Link>
+            <Button
+              variant="outline"
+              onClick={handleSyncLive}
+              loading={syncing}
+            >
+              <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
+              {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
+            </Button>
+          </>
         }
       />
 
@@ -684,10 +759,10 @@ export default function ExplorePage() {
                   <div
                     key={job.job_id}
                     onClick={() => handleSelectJob(job)}
-                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-150 flex flex-col justify-between gap-4 ${
+                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 hover:-translate-y-1 ${
                       isSelected
-                        ? "bg-brand-indigo text-white border-brand-indigo shadow-xl"
-                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-lg shadow-2xs"
+                        ? "bg-brand-indigo text-white border-brand-indigo shadow-xl -translate-y-0.5"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-indigo-300 hover:shadow-xl shadow-2xs"
                     }`}
                   >
                     {/* Top Row: Avatar + Date Pill + Bookmark */}
@@ -779,15 +854,6 @@ export default function ExplorePage() {
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
                         <MatchScorePill score={job.best_match_score} />
-                        <span
-                          className={`text-[11px] font-bold px-2 py-0.5 rounded-full tabular-nums ${
-                            isSelected
-                              ? "bg-white/20 text-white"
-                              : "bg-indigo-50 text-brand-indigo"
-                          }`}
-                        >
-                          ATS {Math.round(job.ats_score)}%
-                        </span>
                         {isApplied && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3" />
@@ -834,10 +900,10 @@ export default function ExplorePage() {
                   <div
                     key={job.job_id}
                     onClick={() => handleSelectJob(job)}
-                    className={`rounded-2xl border p-4 sm:p-5 cursor-pointer transition-all duration-150 flex flex-col md:flex-row md:items-center justify-between gap-4 ${
+                    className={`rounded-2xl border p-4 sm:p-5 cursor-pointer transition-all duration-200 flex flex-col md:flex-row md:items-center justify-between gap-4 hover:-translate-y-0.5 ${
                       isSelected
                         ? "bg-brand-indigo text-white border-brand-indigo shadow-lg"
-                        : "bg-white text-brand-slate border-slate-200/90 hover:border-brand-indigo/60 hover:shadow-md shadow-2xs"
+                        : "bg-white text-brand-slate border-slate-200/90 hover:border-indigo-300 hover:shadow-lg shadow-2xs"
                     }`}
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
@@ -889,13 +955,6 @@ export default function ExplorePage() {
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0">
                       <MatchScorePill score={job.best_match_score} />
-                      <span
-                        className={`text-[11px] font-bold px-2.5 py-0.5 rounded-full tabular-nums ${
-                          isSelected ? "bg-white/20 text-white" : "bg-indigo-50 text-brand-indigo"
-                        }`}
-                      >
-                        ATS {Math.round(job.ats_score)}%
-                      </span>
                       {isApplied && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           <CheckCircle2 className="w-3 h-3" />
@@ -988,9 +1047,6 @@ export default function ExplorePage() {
 
                     <div className="flex items-center gap-2 shrink-0">
                       <MatchScorePill score={job.best_match_score} />
-                      <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-indigo-50 text-brand-indigo tabular-nums">
-                        ATS {Math.round(job.ats_score)}%
-                      </span>
                       {isApplied && (
                         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                           Applied
@@ -1056,16 +1112,29 @@ export default function ExplorePage() {
       )}
 
       {/* Job Detail & Apply Modal Window (Screenshot 2 format) */}
-      {selected && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setSelected(null);
-          }}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
-        >
-          <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
+      <AnimatePresence>
+        {selected && (
+          <motion.div
+            key="job-detail-modal"
+            role="dialog"
+            aria-modal="true"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget) setSelected(null);
+            }}
+            className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.94, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.96, y: 10 }}
+              transition={{ type: "spring", stiffness: 360, damping: 28 }}
+              className="w-full max-w-3xl"
+            >
+              <Card className="w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
               <div className="space-y-1.5 pr-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1117,6 +1186,17 @@ export default function ExplorePage() {
                 </Button>
                 <button
                   type="button"
+                  onClick={() =>
+                    router.push(`/customizer?job_id=${encodeURIComponent(selected.job_id)}`)
+                  }
+                  className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white text-xs sm:text-sm font-semibold shadow-sm shadow-indigo-500/25 transition cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Improve My Resume for This Job
+                  <ArrowRight className="w-4 h-4" />
+                </button>
+                <button
+                  type="button"
                   onClick={() => setSelected(null)}
                   aria-label="Close job details"
                   className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
@@ -1141,7 +1221,10 @@ export default function ExplorePage() {
                   ATS Score
                 </p>
                 <p className="text-2xl font-extrabold text-brand-indigo tabular-nums mt-0.5">
-                  {Math.round(selected.ats_score)}%
+                  {resumeAtsScore !== null
+                    ? Math.round(resumeAtsScore)
+                    : Math.round(selected.ats_score)}
+                  %
                 </p>
               </div>
               <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
@@ -1220,14 +1303,7 @@ export default function ExplorePage() {
             </div>
 
             {/* Footer Actions */}
-            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
-              <button
-                onClick={() => router.push("/customizer")}
-                className="inline-flex items-center gap-1.5 text-xs font-semibold text-slate-700 hover:text-brand-indigo transition cursor-pointer"
-              >
-                <SlidersHorizontal className="w-4 h-4" />
-                Tailor Resume in 2-Panel Customizer
-              </button>
+            <div className="pt-4 border-t border-slate-100 flex flex-wrap items-center justify-end gap-3">
               <button
                 onClick={() =>
                   router.push(
@@ -1240,19 +1316,39 @@ export default function ExplorePage() {
                 Open {selected.company_name} Interview Prep
               </button>
             </div>
-          </Card>
-        </div>
-      )}
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Return-from-portal Apply Confirmation Modal */}
-      {pendingApply && (
-        <div
-          role="dialog"
-          aria-modal="true"
-          aria-labelledby="apply-confirm-title"
-          className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
-        >
-          <Card className="w-full max-w-md p-6 space-y-5 shadow-2xl border border-slate-200">
+      <AnimatePresence>
+        {pendingApply && (
+          <motion.div
+            key="apply-confirm-modal"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="apply-confirm-title"
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.16 }}
+            onClick={(e) => {
+              if (e.target === e.currentTarget && !confirmingApply) {
+                void handleConfirmPendingApply("DISMISS");
+              }
+            }}
+            className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/50 backdrop-blur-xs p-4"
+          >
+            <motion.div
+              initial={{ opacity: 0, scale: 0.92, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 10 }}
+              transition={{ type: "spring", stiffness: 380, damping: 28 }}
+              className="w-full max-w-md"
+            >
+              <Card className="w-full p-6 space-y-5 shadow-2xl border border-slate-200">
             <div className="flex items-start justify-between gap-3">
               <div className="space-y-1">
                 <Badge variant="indigo">{pendingApply.source_name}</Badge>
@@ -1306,9 +1402,11 @@ export default function ExplorePage() {
                 No
               </Button>
             </div>
-          </Card>
-        </div>
-      )}
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

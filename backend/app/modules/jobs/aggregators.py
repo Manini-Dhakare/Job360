@@ -126,6 +126,12 @@ GREENHOUSE_INDIA_BOARDS = (
     "chargebee",
     "databricks",
     "stripe",
+    "phonepe",
+    "groww",
+    "urbancompany",
+    "gitlab",
+    "coinbase",
+    "notion",
 )
 
 LEVER_INDIA_BOARDS = (
@@ -272,12 +278,12 @@ async def fetch_jsearch_india(
     items: List[Dict[str, Any]] = []
     try:
         resp = await client.get(
-            "https://jsearch.p.rapidapi.com/search",
+            "https://jsearch.p.rapidapi.com/search-v2",
             params={
-                "query": f"{query} India",
-                "page": "1",
-                "num_pages": "1",
+                "query": f"{query} in India",
+                "num_pages": "3",
                 "country": "in",
+                "date_posted": "all",
             },
             headers={
                 "X-RapidAPI-Key": api_key,
@@ -285,11 +291,21 @@ async def fetch_jsearch_india(
             },
         )
         if resp.status_code != 200:
+            logger.warning(
+                f"JSearch India returned {resp.status_code}: {resp.text[:200]}"
+            )
             return []
-        for j in resp.json().get("data", [])[:20]:
+        raw_data = resp.json().get("data")
+        jobs_list = (
+            raw_data.get("jobs", [])
+            if isinstance(raw_data, dict)
+            else (raw_data if isinstance(raw_data, list) else [])
+        )
+        for j in jobs_list[:50]:
             city = j.get("job_city") or ""
             state = j.get("job_state") or ""
-            country = j.get("job_country") or "India"
+            raw_country = (j.get("job_country") or "India").strip()
+            country = "India" if raw_country.upper() == "IN" else raw_country
             loc = ", ".join(part for part in (city, state, country) if part) or "India"
             title = j.get("job_title") or "Software Engineer"
             desc = strip_html(j.get("job_description") or title)
@@ -378,14 +394,19 @@ async def fetch_jooble_india(
     query: str,
     api_key: str,
 ) -> List[Dict[str, Any]]:
-    """Fetch India jobs via Jooble official API (pages 1 and 2)."""
+    """Fetch India jobs via Jooble official API (pages 1 to 4)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
     try:
         responses = await asyncio.gather(
-            client.post(f"https://jooble.org/api/{api_key}", json={"keywords": query, "location": "India", "page": "1"}),
-            client.post(f"https://jooble.org/api/{api_key}", json={"keywords": query, "location": "India", "page": "2"}),
+            *(
+                client.post(
+                    f"https://jooble.org/api/{api_key}",
+                    json={"keywords": query, "location": "India", "page": str(p)},
+                )
+                for p in range(1, 5)
+            ),
             return_exceptions=True,
         )
         for resp in responses:
@@ -452,7 +473,7 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
-            if len(items) >= 8:
+            if len(items) >= 30:
                 break
     except Exception as exc:
         logger.debug(f"Greenhouse board {board} skipped: {exc}")
@@ -505,7 +526,7 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "posted_at": parse_posted_at(j.get("createdAt")),
                 }
             )
-            if len(items) >= 8:
+            if len(items) >= 30:
                 break
     except Exception as exc:
         logger.debug(f"Lever board {board} skipped: {exc}")
@@ -634,7 +655,7 @@ async def collect_all_india_jobs(
     jooble_key: str = "",
 ) -> List[Dict[str, Any]]:
     """Concurrently collect and normalize India-only jobs across all configured providers."""
-    async with httpx.AsyncClient(timeout=8.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         tasks = [
             fetch_greenhouse_india(client),
             fetch_lever_india(client),

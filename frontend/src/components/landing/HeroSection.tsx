@@ -59,7 +59,7 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
             </h1>
 
             <p className="text-base sm:text-lg text-brand-muted max-w-xl mx-auto lg:mx-0 leading-relaxed">
-              Discover high-affinity roles, inspect your Tri-Score compatibility,
+              Discover high-affinity roles, inspect your Dual-Score compatibility,
               tailor your resume without fabrication, and track every application
               from one intelligent workspace.
             </p>
@@ -144,7 +144,7 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
                   </span>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-brand-indigo text-[11px] font-semibold border border-indigo-100">
-                  Tri-Score AI
+                  Dual-Score AI
                 </span>
               </div>
 
@@ -165,14 +165,10 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-3 gap-2 text-center">
+                <div className="grid grid-cols-2 gap-2 text-center">
                   <div className="p-2 rounded-xl bg-white border border-slate-200/80">
                     <p className="text-[10px] text-brand-muted font-medium">Job Match</p>
                     <p className="text-sm font-extrabold text-emerald-600 tabular-nums">92%</p>
-                  </div>
-                  <div className="p-2 rounded-xl bg-white border border-slate-200/80">
-                    <p className="text-[10px] text-brand-muted font-medium">Resume Match</p>
-                    <p className="text-sm font-extrabold text-brand-indigo tabular-nums">84%</p>
                   </div>
                   <div className="p-2 rounded-xl bg-white border border-slate-200/80">
                     <p className="text-[10px] text-brand-muted font-medium">ATS Score</p>

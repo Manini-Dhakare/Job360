@@ -18,8 +18,9 @@ async def lifespan(app: FastAPI):
     """Lifecycle events for backend services."""
     setup_logging()
     logger.info("Initializing Job360 backend application services...")
-    if settings.ENVIRONMENT == "development":
+    if settings.AUTO_INIT_DB:
         try:
+            from sqlalchemy import text
             from app.core.database import Base, engine
             # Ensure all ORM models are registered on Base.metadata
             import app.modules.auth.models  # noqa: F401
@@ -28,16 +29,21 @@ async def lifespan(app: FastAPI):
             import app.modules.jobs.models  # noqa: F401
             import app.modules.matching.models  # noqa: F401
             import app.modules.tracker.models  # noqa: F401
+            import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401
+            if engine.dialect.name == "postgresql":
+                try:
+                    async with engine.begin() as ext_conn:
+                        await ext_conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
+                except Exception as ext_exc:
+                    logger.warning(f"Could not auto-create pgvector extension: {ext_exc}")
 
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
                 if engine.dialect.name == "sqlite":
-                    from sqlalchemy import text
-
                     app_cols = {
                         row[1]
                         for row in (await conn.execute(text("PRAGMA table_info(applications)"))).fetchall()
@@ -50,6 +56,21 @@ async def lifespan(app: FastAPI):
                         await conn.execute(
                             text("ALTER TABLE applications ADD COLUMN interview_date DATETIME")
                         )
+                    prof_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(profiles)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("full_name", "VARCHAR(255)"),
+                        ("phone", "VARCHAR(50)"),
+                        ("linkedin_url", "VARCHAR(500)"),
+                        ("skills", "JSON"),
+                        ("equal_employment", "JSON"),
+                    ):
+                        if col_name not in prof_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE profiles ADD COLUMN {col_name} {col_def}")
+                            )
                     coach_cols = {
                         row[1]
                         for row in (await conn.execute(text("PRAGMA table_info(coaching_sessions)"))).fetchall()
@@ -58,9 +79,24 @@ async def lifespan(app: FastAPI):
                         await conn.execute(
                             text("ALTER TABLE coaching_sessions ADD COLUMN title VARCHAR(160)")
                         )
+                    outreach_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(outreach_logs)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("contact_id", "VARCHAR(36)"),
+                        ("job_id", "VARCHAR(36)"),
+                        ("recipient_designation", "VARCHAR(255)"),
+                        ("recipient_category", "VARCHAR(60)"),
+                        ("recipient_linkedin", "VARCHAR(500)"),
+                        ("variation", "VARCHAR(40)"),
+                        ("follow_up_days", "INTEGER"),
+                    ):
+                        if col_name not in outreach_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
+                            )
                 elif engine.dialect.name == "postgresql":
-                    from sqlalchemy import text
-
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
                     )
@@ -84,7 +120,11 @@ app = FastAPI(
 # CORS Middleware Configuration (credentials allowed per specification)
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=[origin.strip() for origin in settings.ALLOWED_ORIGINS.split(",")],
+    allow_origins=[
+        origin.strip().rstrip("/")
+        for origin in settings.ALLOWED_ORIGINS.split(",")
+        if origin.strip()
+    ],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
