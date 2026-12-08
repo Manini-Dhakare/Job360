@@ -30,7 +30,11 @@ from app.modules.auth.models import User
 from app.modules.customizer.models import CustomizedResume
 from app.modules.jobs.aggregators import strip_html
 from app.modules.jobs.models import Company, Job
-from app.modules.matching.service import MatchingService, compute_job_scores
+from app.modules.matching.service import (
+    MatchingService,
+    build_candidate_match_context,
+    compute_job_scores,
+)
 from app.modules.profiles.models import Education, Experience, Profile, Project
 from app.modules.resumes.models import Resume
 from app.modules.resumes.service import extract_job_title_from_text, extract_skills_from_text, skill_in_text
@@ -1212,6 +1216,7 @@ async def list_custom_jobs_for_customizer(
     )
     cand_skills = (resume.parsed_json or {}).get("skills", []) if resume else []
     cand_raw = (resume.raw_text or "") if resume else ""
+    candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
     out = []
     for job_obj, comp_obj in q.all():
         scores = compute_job_scores(
@@ -1223,6 +1228,7 @@ async def list_custom_jobs_for_customizer(
             profile=profile,
             resume=resume,
             use_neural=False,
+            candidate_context=candidate_ctx,
         )
         matched = list(scores.get("matched_skills", []))
         missing = list(scores.get("missing_skills", []))

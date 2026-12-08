@@ -6,7 +6,7 @@ import hashlib
 import math
 import re
 from collections import Counter
-from typing import Dict, List, Optional
+from typing import Dict, List, Optional, Tuple
 
 from app.core.config import settings
 from app.core.logging import logger
@@ -73,19 +73,36 @@ class BiEncoderEmbeddingEngine:
         return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
     @staticmethod
-    def lexical_cosine(text_a: str, text_b: str) -> float:
-        """Zero-dependency TF cosine similarity fallback when torch is not installed."""
-        tokens_a = Counter(re.findall(r"[a-z0-9+#.]{2,}", text_a.lower()))
+    def tokenize_lexical(text: str) -> Tuple[Counter, float]:
+        """Tokenize text into term-frequency counts and L2 norm for cosine similarity."""
+        tokens = Counter(re.findall(r"[a-z0-9+#.]{2,}", (text or "").lower()))
+        if not tokens:
+            return tokens, 0.0
+        norm = math.sqrt(sum(v * v for v in tokens.values()))
+        return tokens, norm
+
+    @staticmethod
+    def lexical_cosine_precomputed(
+        tokens_a: Counter, norm_a: float, text_b: str
+    ) -> float:
+        """Compute TF cosine similarity using precomputed candidate tokens and norm."""
+        if not tokens_a or norm_a == 0.0 or not text_b:
+            return 0.0
         tokens_b = Counter(re.findall(r"[a-z0-9+#.]{2,}", text_b.lower()))
-        if not tokens_a or not tokens_b:
+        if not tokens_b:
             return 0.0
         common = set(tokens_a.keys()) & set(tokens_b.keys())
         dot = sum(tokens_a[t] * tokens_b[t] for t in common)
-        norm_a = math.sqrt(sum(v * v for v in tokens_a.values()))
         norm_b = math.sqrt(sum(v * v for v in tokens_b.values()))
-        if norm_a == 0.0 or norm_b == 0.0:
+        if norm_b == 0.0:
             return 0.0
         return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+
+    @classmethod
+    def lexical_cosine(cls, text_a: str, text_b: str) -> float:
+        """Zero-dependency TF cosine similarity fallback when torch is not installed."""
+        tokens_a, norm_a = cls.tokenize_lexical(text_a)
+        return cls.lexical_cosine_precomputed(tokens_a, norm_a, text_b)
 
     def semantic_similarity(self, text_a: str, text_b: str) -> float:
         """Compute semantic similarity [0.0, 1.0] using cached PyTorch embeddings or fallback."""

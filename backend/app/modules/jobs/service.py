@@ -13,7 +13,11 @@ from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, strip_html
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
-from app.modules.matching.service import MatchingService, compute_job_scores
+from app.modules.matching.service import (
+    MatchingService,
+    build_candidate_match_context,
+    compute_job_scores,
+)
 
 
 def make_dedup_hash(company: str, title: str, location: str) -> str:
@@ -746,6 +750,7 @@ class JobService:
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
         saved_ids = {str(jid) for jid in saved_res.scalars().all()}
 
+        candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
         scored: List[dict] = []
         for job, company_name, source_name in filtered:
             scores = compute_job_scores(
@@ -757,6 +762,7 @@ class JobService:
                 profile,
                 resume,
                 use_neural=False,
+                candidate_context=candidate_ctx,
             )
             if scores["best_match_score"] < min_score:
                 continue

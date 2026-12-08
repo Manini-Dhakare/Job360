@@ -1,6 +1,9 @@
 """AI Job Matching & Tri-Score Engine (Module 4 - PDF Section 10.3)"""
 import asyncio
-from typing import Any, Dict, List, Optional
+import re
+from collections import Counter
+from dataclasses import dataclass
+from typing import Any, Dict, List, Optional, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -20,6 +23,94 @@ from app.modules.resumes.service import (
 )
 
 
+_GENERIC_LOCATION_TOKENS = {"india", "pan india"}
+
+
+def _extract_location_parts(location: Optional[str]) -> Tuple[str, ...]:
+    """Split comma/slash-delimited locations and drop generic country tokens when cities exist."""
+    if not location:
+        return ()
+    raw_parts = [part.strip().lower() for part in re.split(r"[,/]", location) if part.strip()]
+    if not raw_parts:
+        return ()
+    specific_parts = [p for p in raw_parts if p not in _GENERIC_LOCATION_TOKENS]
+    chosen = specific_parts if specific_parts else raw_parts
+    return tuple(dict.fromkeys(chosen))
+
+
+@dataclass(frozen=True)
+class CandidateMatchContext:
+    """Precomputed candidate resume/profile signals reused across bulk job scoring."""
+
+    raw_text: str
+    candidate_skills: List[str]
+    candidate_set: Set[str]
+    cand_yoe: float
+    s_edu: float
+    resume_text: str
+    comparison_text: str
+    base_ats: float
+    location_parts: Tuple[str, ...] = ()
+    lexical_tokens: Optional[Counter] = None
+    lexical_norm: float = 0.0
+
+
+def build_candidate_match_context(
+    profile: Optional[Profile],
+    resume: Optional[Resume],
+    precompute_lexical: bool = True,
+) -> CandidateMatchContext:
+    """Extract candidate skills, YOE, and lexical token counts once per request."""
+    resume_json = (resume.parsed_json or {}) if resume else {}
+    stored_skills: List[str] = list(resume_json.get("skills", []))
+    raw_text = (resume.raw_text or "") if resume else ""
+    raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
+
+    candidate_skills: List[str] = list(raw_extracted)
+    seen_low = {s.lower() for s in candidate_skills}
+    for s in stored_skills:
+        if s and s.lower() not in seen_low:
+            candidate_skills.append(s)
+            seen_low.add(s.lower())
+
+    candidate_set: Set[str] = {s.lower() for s in candidate_skills}
+    for cs in list(candidate_set):
+        mapped = SKILL_ALIASES.get(cs)
+        if mapped:
+            candidate_set.add(mapped.lower())
+
+    if resume and resume.raw_text:
+        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
+    elif resume and resume_json.get("experience_years") is not None:
+        cand_yoe = float(resume_json["experience_years"])
+    else:
+        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
+
+    s_edu = 90.0 if resume else 70.0
+    resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
+    comparison_text = resume_text or (profile.target_role if profile and profile.target_role else "")
+    base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
+
+    lexical_tokens: Optional[Counter] = None
+    lexical_norm = 0.0
+    if precompute_lexical and comparison_text.strip():
+        lexical_tokens, lexical_norm = embedding_engine.tokenize_lexical(comparison_text)
+
+    return CandidateMatchContext(
+        raw_text=raw_text,
+        candidate_skills=candidate_skills,
+        candidate_set=candidate_set,
+        cand_yoe=cand_yoe,
+        s_edu=s_edu,
+        resume_text=resume_text,
+        comparison_text=comparison_text,
+        base_ats=base_ats,
+        location_parts=_extract_location_parts(profile.location if profile else None),
+        lexical_tokens=lexical_tokens,
+        lexical_norm=lexical_norm,
+    )
+
+
 def compute_job_scores(
     job_title: str,
     job_description: str,
@@ -29,24 +120,16 @@ def compute_job_scores(
     profile: Optional[Profile],
     resume: Optional[Resume],
     use_neural: bool = True,
+    candidate_context: Optional[CandidateMatchContext] = None,
 ) -> Dict[str, Any]:
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
+    ctx = candidate_context or build_candidate_match_context(
+        profile, resume, precompute_lexical=not use_neural
+    )
     jd_skills = extract_job_skills(job_title, job_description)
-    resume_json = (resume.parsed_json or {}) if resume else {}
-    stored_skills: List[str] = list(resume_json.get("skills", []))
-    raw_text = (resume.raw_text or "") if resume else ""
-    raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
-    candidate_skills: List[str] = list(raw_extracted)
-    seen_low = {s.lower() for s in candidate_skills}
-    for s in stored_skills:
-        if s and s.lower() not in seen_low:
-            candidate_skills.append(s)
-            seen_low.add(s.lower())
-    candidate_set = {s.lower() for s in candidate_skills}
-    for cs in list(candidate_set):
-        mapped = SKILL_ALIASES.get(cs)
-        if mapped:
-            candidate_set.add(mapped.lower())
+    raw_text = ctx.raw_text
+    candidate_skills = ctx.candidate_skills
+    candidate_set = ctx.candidate_set
 
     if jd_skills:
         matched: List[str] = []
@@ -65,12 +148,7 @@ def compute_job_scores(
         s_skills = 75.0 if candidate_skills else 50.0
 
     # Experience fit (S_yoe)
-    if resume and resume.raw_text:
-        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
-    elif resume and resume_json.get("experience_years") is not None:
-        cand_yoe = float(resume_json["experience_years"])
-    else:
-        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
+    cand_yoe = ctx.cand_yoe
     req_yoe = max(0, job_min_yoe or 0)
     if req_yoe == 0 or cand_yoe >= req_yoe:
         s_yoe = 100.0
@@ -78,30 +156,29 @@ def compute_job_scores(
         s_yoe = max(35.0, (cand_yoe / req_yoe) * 100.0)
 
     # Education & Location fit (S_edu, S_loc)
-    s_edu = 90.0 if resume else 70.0
+    s_edu = ctx.s_edu
     if job_is_remote and (not profile or profile.remote_pref == "REMOTE"):
         s_loc = 100.0
     elif profile and profile.location and job_location:
-        loc_overlap = any(
-            part.strip().lower() in job_location.lower()
-            for part in profile.location.split("/")
-            if part.strip()
-        )
+        job_loc_low = job_location.lower()
+        loc_overlap = any(part in job_loc_low for part in ctx.location_parts)
         s_loc = 100.0 if loc_overlap else 72.0
     else:
         s_loc = 80.0
 
     # Role & semantic similarity via PyTorch Bi-Encoder (PDF Section 10.3: CosSim(V_res, V_jd))
     # Use fast lexical cosine during bulk search/recommendation so CPU inference never blocks the event loop.
-    resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
-    comparison_text = resume_text or (profile.target_role if profile and profile.target_role else "")
     job_text = f"{job_title}\n{job_description}"
-    if not comparison_text.strip():
+    if not ctx.comparison_text.strip():
         semantic_sim = 0.0
-    elif use_neural and resume_text.strip():
-        semantic_sim = embedding_engine.semantic_similarity(comparison_text, job_text)
+    elif use_neural and ctx.resume_text.strip():
+        semantic_sim = embedding_engine.semantic_similarity(ctx.comparison_text, job_text)
+    elif ctx.lexical_tokens is not None:
+        semantic_sim = embedding_engine.lexical_cosine_precomputed(
+            ctx.lexical_tokens, ctx.lexical_norm, job_text
+        )
     else:
-        semantic_sim = embedding_engine.lexical_cosine(comparison_text, job_text)
+        semantic_sim = embedding_engine.lexical_cosine(ctx.comparison_text, job_text)
     cos_sim_pct = semantic_sim * 100.0
 
     job_match_score = round(
@@ -114,8 +191,7 @@ def compute_job_scores(
     )
     best_match_score = round(0.55 * job_match_score + 0.45 * resume_match_score, 1)
 
-    base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
-    ats_score = round(min(99.0, base_ats), 1)
+    ats_score = round(min(99.0, ctx.base_ats), 1)
 
     return {
         "best_match_score": best_match_score,
@@ -208,6 +284,7 @@ class MatchingService:
             .limit(100)
         )
         rows = res.all()
+        candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
         scored = []
         for job, company in rows:
             s = compute_job_scores(
@@ -219,6 +296,7 @@ class MatchingService:
                 profile,
                 resume,
                 use_neural=False,
+                candidate_context=candidate_ctx,
             )
             scored.append(
                 {
