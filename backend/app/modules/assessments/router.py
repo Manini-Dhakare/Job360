@@ -1,110 +1,103 @@
 """Skill Assessments & Verified Badges Router (Developer Squad 4)"""
-from typing import Dict, List
-from fastapi import APIRouter, Depends
-from pydantic import BaseModel
+from typing import Optional
+from fastapi import APIRouter, Depends, Query
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
+from app.core.database import get_db_session
 from app.core.security import get_current_user
+from app.modules.assessments.schemas import QuizGenerateRequest, QuizSubmitRequest
+from app.modules.assessments.service import AssessmentService
 from app.modules.auth.models import User
 
 router = APIRouter()
 
-QUIZ_BANK = [
-    {
-        "quiz_id": "python-backend",
-        "title": "Python & FastAPI Backend",
-        "skill": "Python / FastAPI",
-        "questions": [
-            {
-                "id": "q1",
-                "question": "Which HTTP status code should an async resume-parsing endpoint return when queuing a background Celery job?",
-                "options": ["200 OK", "202 Accepted", "404 Not Found", "500 Internal Server Error"],
-                "answer_index": 1,
-            },
-            {
-                "id": "q2",
-                "question": "In PostgreSQL, which clause prevents concurrent credit double-spending during a transaction?",
-                "options": ["SELECT FOR UPDATE", "GROUP BY", "ORDER BY", "TRUNCATE"],
-                "answer_index": 0,
-            },
-            {
-                "id": "q3",
-                "question": "Why does Job360 store an MD5 deduplication_hash on aggregated jobs?",
-                "options": ["Encrypt passwords", "Merge identical job postings across portals", "Render PDFs", "Compress images"],
-                "answer_index": 1,
-            },
-        ],
-    },
-    {
-        "quiz_id": "react-nextjs",
-        "title": "React & Next.js App Router",
-        "skill": "React / Next.js",
-        "questions": [
-            {
-                "id": "q1",
-                "question": "Which directive is required at the top of a Next.js App Router file that uses useState or useEffect?",
-                "options": ['"use server"', '"use client"', '"use strict"', '"use cache"'],
-                "answer_index": 1,
-            },
-            {
-                "id": "q2",
-                "question": "Which library is used in Job360 for server-state caching and optimistic mutations?",
-                "options": ["TanStack Query", "jQuery", "Lodash", "Moment.js"],
-                "answer_index": 0,
-            },
-        ],
-    },
-]
-
-
-class QuizSubmitRequest(BaseModel):
-    quiz_id: str
-    answers: Dict[str, int]
-
 
 @router.get("/quizzes")
 async def list_quizzes(current_user: User = Depends(get_current_user)):
-    """Return available skill assessment quizzes."""
-    sanitized = []
-    for q in QUIZ_BANK:
-        sanitized.append(
-            {
-                "quiz_id": q["quiz_id"],
-                "title": q["title"],
-                "skill": q["skill"],
-                "questions": [
-                    {"id": item["id"], "question": item["question"], "options": item["options"]}
-                    for item in q["questions"]
-                ],
-            }
-        )
-    return standard_success_response(sanitized)
+    """Return available scenario-based skill assessment quizzes."""
+    return standard_success_response(AssessmentService.list_quizzes())
+
+
+@router.get("/recommendations")
+async def get_recommended_assessments(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Return personalized IT or Non-IT quiz recommendations from resume & target role."""
+    data = await AssessmentService.get_recommendations(db, current_user)
+    return standard_success_response(data)
+
+
+@router.post("/generate")
+async def generate_quiz(
+    payload: QuizGenerateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Generate a fresh AI quiz (for a track, custom skill, or JD) backed by a server session."""
+    data = await AssessmentService.generate_quiz(
+        db=db,
+        user=current_user,
+        quiz_id=payload.quiz_id,
+        custom_skill=payload.custom_skill,
+        job_description=payload.job_description,
+        difficulty=payload.difficulty,
+        timer_minutes=payload.timer_minutes,
+        prefer_fresh_ai=payload.prefer_fresh_ai,
+    )
+    return standard_success_response(data)
+
+
+@router.get("/history")
+async def get_assessment_history(
+    limit: Optional[int] = Query(default=None, ge=1, le=200),
+    offset: int = Query(default=0, ge=0),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Return persisted Verified Skill Badges and past quiz attempts."""
+    data = await AssessmentService.get_history(db, current_user, limit=limit, offset=offset)
+    return standard_success_response(data)
+
+
+@router.get("/attempts/{attempt_id}")
+async def get_attempt_detail(
+    attempt_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Return full question-by-question review, topic breakdown, and explanations for a saved attempt."""
+    data = await AssessmentService.get_attempt_detail(db, current_user, attempt_id)
+    return standard_success_response(data)
+
+
+@router.delete("/attempts/{attempt_id}")
+async def delete_attempt(
+    attempt_id: str,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Delete an assessment attempt owned by the user and recalculate badges & history."""
+    data = await AssessmentService.delete_attempt(db, current_user, attempt_id)
+    return standard_success_response(data)
 
 
 @router.post("/submit")
 async def submit_quiz(
     payload: QuizSubmitRequest,
     current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
 ):
-    """Grade quiz submission and award Verified Skill Badge if score >= 60%."""
-    quiz = next((q for q in QUIZ_BANK if q["quiz_id"] == payload.quiz_id), None)
-    if not quiz:
-        return standard_success_response({"score": 0, "passed": False})
-
-    total = len(quiz["questions"])
-    correct = sum(
-        1 for item in quiz["questions"] if payload.answers.get(item["id"]) == item["answer_index"]
+    """Grade quiz submission, persist score & Verified Skill Badge, and return topic breakdown."""
+    data = await AssessmentService.submit_quiz(
+        db=db,
+        user=current_user,
+        quiz_id=payload.quiz_id,
+        answers=payload.answers,
+        session_id=payload.session_id,
+        difficulty=payload.difficulty,
+        timer_minutes=payload.timer_minutes,
+        time_spent_seconds=payload.time_spent_seconds,
     )
-    score = round((correct / total) * 100, 1) if total else 0.0
-    passed = score >= 60.0
-    return standard_success_response(
-        {
-            "quiz_id": quiz["quiz_id"],
-            "skill": quiz["skill"],
-            "correct": correct,
-            "total": total,
-            "score": score,
-            "passed": passed,
-            "badge": f"Verified: {quiz['skill']}" if passed else None,
-        }
-    )
+    return standard_success_response(data)
