@@ -1,5 +1,6 @@
 "use client";
 
+<<<<<<< HEAD
 import React, { useState } from "react";
 import {
   ArrowLeft,
@@ -11,6 +12,11 @@ import {
   Save,
   Sparkles,
 } from "lucide-react";
+=======
+import React, { useEffect, useState } from "react";
+import Link from "next/link";
+import { Award, UploadCloud, FileText, CheckCircle2, Star, Loader2 } from "lucide-react";
+>>>>>>> 4a18b84 (updated skill assessments page)
 import { apiClient } from "@/lib/api";
 import { useUserStore } from "@/stores/user-store";
 import { Button } from "@/components/ui/Button";
@@ -30,7 +36,69 @@ import {
 
 type BuilderStage = "landing" | "templates" | "form" | "preview";
 
+interface EarnedBadge {
+  quiz_id: string;
+  skill: string;
+  badge: string;
+  best_score: number;
+  earned_at: string | null;
+}
+
+const RESUME_SKILL_TO_TRACK: Record<string, string> = {
+  python: "python",
+  fastapi: "python",
+  django: "python",
+  flask: "python",
+  sql: "sql",
+  postgresql: "sql",
+  mysql: "sql",
+  pytorch: "aiml",
+  tensorflow: "aiml",
+  "scikit-learn": "aiml",
+  langchain: "aiml",
+  llm: "aiml",
+  nlp: "aiml",
+  react: "react",
+  "next.js": "react",
+  java: "java",
+  "spring boot": "java",
+  docker: "devops",
+  kubernetes: "devops",
+  aws: "devops",
+  gcp: "devops",
+  azure: "devops",
+  terraform: "devops",
+  "ci/cd": "devops",
+  "github actions": "devops",
+  pytest: "qa",
+  playwright: "qa",
+  "unit testing": "qa",
+  "data structures": "dsa",
+  algorithms: "dsa",
+  "system design": "dsa",
+  mechanical: "mechanical",
+  solidworks: "mechanical",
+  autocad: "mechanical",
+  ece: "ece",
+  vlsi: "ece",
+  embedded: "ece",
+  civil: "civil",
+  staad: "civil",
+  electrical: "electrical",
+  plc: "electrical",
+  hr: "hr",
+  recruiting: "hr",
+  finance: "finance",
+  accounting: "finance",
+  marketing: "marketing",
+  seo: "marketing",
+  sales: "sales",
+  operations: "operations",
+  "supply chain": "operations",
+};
+
 export default function ResumesPage() {
+<<<<<<< HEAD
   const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
 
   const [stage, setStage] = useState<BuilderStage>("landing");
@@ -44,10 +112,49 @@ export default function ResumesPage() {
   const [downloading, setDownloading] = useState(false);
   const [showEditor, setShowEditor] = useState(false);
   const [hasUnsavedEdits, setHasUnsavedEdits] = useState(false);
+=======
+  const [resumes, setResumes] = useState<ParsedResume[]>([]);
+  const [badges, setBadges] = useState<EarnedBadge[]>([]);
+  const [selected, setSelected] = useState<ParsedResume | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [uploading, setUploading] = useState(false);
+>>>>>>> 4a18b84 (updated skill assessments page)
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+<<<<<<< HEAD
   const handleGenerate = async () => {
+=======
+  const fetchResumes = async () => {
+    setLoading(true);
+    try {
+      const [res, badgeRes] = await Promise.all([
+        apiClient.get("/resumes"),
+        apiClient.get("/assessments/history").catch(() => null),
+      ]);
+      const list: ParsedResume[] = res.data.data || [];
+      setResumes(list);
+      if (list.length > 0 && !selected) {
+        setSelected(list.find((r) => r.is_primary) || list[0]);
+      }
+      const badgeList = badgeRes?.data?.data?.badges;
+      if (Array.isArray(badgeList)) {
+        setBadges(badgeList);
+      }
+    } catch {
+      setError("Failed to load resumes.");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    fetchResumes();
+  }, []);
+
+  const handleUpload = async (file: File | undefined) => {
+    if (!file) return;
+>>>>>>> 4a18b84 (updated skill assessments page)
     setError(null);
     if (!form.personal.full_name.trim() || !form.personal.email.trim()) {
       setError("Please fill in your Full Name and Email Address before generating.");
@@ -331,6 +438,146 @@ export default function ResumesPage() {
           <div className={showEditor ? "xl:col-span-7" : "w-full"}>
             <ResumePreviewCanvas data={previewData} templateId={activeTemplate} />
           </div>
+<<<<<<< HEAD
+=======
+
+          {selected && (
+            <Card className="lg:col-span-2 p-6 space-y-6">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 pb-4">
+                <div>
+                  <h3 className="text-lg font-extrabold text-brand-slate">
+                    {selected.title}
+                  </h3>
+                  <p className="text-xs text-brand-muted tabular-nums mt-0.5">
+                    Word count: {selected.parsed_json?.ats?.word_count ?? 0} words
+                  </p>
+                </div>
+                {!selected.is_primary && (
+                  <Button
+                    size="sm"
+                    onClick={() => handleSetPrimary(selected.resume_id)}
+                  >
+                    Set as Primary
+                  </Button>
+                )}
+              </div>
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                <div className="p-3.5 rounded-2xl bg-indigo-50/80 border border-indigo-200/80">
+                  <p className="text-[11px] font-semibold text-indigo-800 uppercase tracking-wider">
+                    ATS Readiness
+                  </p>
+                  <p className="text-2xl font-extrabold text-brand-indigo tabular-nums mt-0.5">
+                    {selected.parsed_json?.ats?.ats_score ?? 0}%
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                    Headings
+                  </p>
+                  <p className="text-sm font-bold text-brand-slate mt-1.5 flex items-center gap-1.5">
+                    <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                    {selected.parsed_json?.ats?.checks?.standard_headings
+                      ? "Pass"
+                      : "Needs Work"}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                    Skills Section
+                  </p>
+                  <p className="text-sm font-bold text-brand-slate mt-1.5">
+                    {selected.parsed_json?.ats?.checks?.skills_section
+                      ? "Detected"
+                      : "Missing"}
+                  </p>
+                </div>
+                <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/80">
+                  <p className="text-[11px] font-semibold text-brand-muted uppercase tracking-wider">
+                    Contact Email
+                  </p>
+                  <p className="text-sm font-bold text-brand-slate mt-1.5">
+                    {selected.parsed_json?.ats?.checks?.contact_email
+                      ? "Found"
+                      : "Missing"}
+                  </p>
+                </div>
+              </div>
+
+              <div className="space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-brand-slate">
+                    Extracted Resume Skills ({selected.parsed_json?.skills?.length ?? 0})
+                  </h4>
+                  <Link
+                    href="/assessments"
+                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-brand-indigo hover:underline"
+                  >
+                    <Award className="w-3.5 h-3.5" />
+                    {badges.length > 0
+                      ? `${badges.length} Verified Skill Badge${badges.length > 1 ? "s" : ""} Earned`
+                      : "Verify Skills via Assessments →"}
+                  </Link>
+                </div>
+
+                {badges.length > 0 && (
+                  <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/80 flex flex-wrap items-center gap-2">
+                    <span className="text-xs font-bold text-emerald-900 mr-1">
+                      Verified Job360 Badges:
+                    </span>
+                    {badges.map((b) => (
+                      <span
+                        key={b.quiz_id}
+                        className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white border border-emerald-300 text-xs font-semibold text-emerald-800"
+                      >
+                        <Award className="w-3.5 h-3.5 text-emerald-600" />
+                        {b.badge} ({b.best_score}%)
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  {(selected.parsed_json?.skills || []).map((skill) => {
+                    const lower = skill.trim().toLowerCase();
+                    const mappedTrack = RESUME_SKILL_TO_TRACK[lower];
+                    const matchedBadge = badges.find(
+                      (b) =>
+                        (mappedTrack && b.quiz_id === mappedTrack) ||
+                        b.skill.toLowerCase() === lower
+                    );
+                    const verifyHref = mappedTrack
+                      ? `/assessments?track=${encodeURIComponent(mappedTrack)}`
+                      : `/assessments?custom=${encodeURIComponent(skill)}`;
+
+                    return matchedBadge ? (
+                      <span
+                        key={skill}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-50 text-emerald-800 border border-emerald-300"
+                        title={`Verified via ${matchedBadge.badge}`}
+                      >
+                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600" />
+                        {skill} • {matchedBadge.best_score}%
+                      </span>
+                    ) : (
+                      <Link
+                        key={skill}
+                        href={verifyHref}
+                        className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-slate-100 text-brand-slate border border-slate-200/80 hover:border-brand-indigo hover:bg-indigo-50/60 transition"
+                        title={`Verify ${skill} in Skill Assessments`}
+                      >
+                        <span>{skill}</span>
+                        <span className="text-[11px] font-semibold text-brand-indigo">
+                          Verify →
+                        </span>
+                      </Link>
+                    );
+                  })}
+                </div>
+              </div>
+            </Card>
+          )}
+>>>>>>> 4a18b84 (updated skill assessments page)
         </div>
       )}
     </div>

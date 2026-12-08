@@ -35,6 +35,7 @@ async def lifespan(app: FastAPI):
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401
+<<<<<<< HEAD
 
             if engine.dialect.name == "postgresql":
                 try:
@@ -42,6 +43,8 @@ async def lifespan(app: FastAPI):
                         await ext_conn.execute(text("CREATE EXTENSION IF NOT EXISTS vector"))
                 except Exception as ext_exc:
                     logger.warning(f"Could not auto-create pgvector extension: {ext_exc}")
+=======
+>>>>>>> 4a18b84 (updated skill assessments page)
 
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
