@@ -1,6 +1,7 @@
 "use client";
 
-import React, { useEffect, useRef, useState } from "react";
+import React, { Suspense, useEffect, useRef, useState } from "react";
+import { useSearchParams } from "next/navigation";
 import {
   Check,
   Copy,
@@ -19,7 +20,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { PageHeader } from "@/components/ui/Feedback";
+import { PageHeader, Skeleton } from "@/components/ui/Feedback";
 import { Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { FormattedCoachMessage } from "@/components/modules/coaching/FormattedCoachMessage";
@@ -65,12 +66,16 @@ const ACCEPTED_FILE_TYPES =
   ".pdf,.docx,.txt,.md,.mp3,.wav,.m4a,.webm,.ogg,.flac,.png,.jpg,.jpeg,.webp";
 const MAX_ATTACHMENTS_PER_MSG = 3;
 
-export default function CoachingPage() {
+function CoachingPageContent() {
+  const searchParams = useSearchParams();
+  const initialPrompt = searchParams.get("prompt");
+  const prefillAppliedRef = useRef(false);
+
   const [sessions, setSessions] = useState<SessionDetail[]>([]);
   const [activeSessionId, setActiveSessionId] = useState<string | null>(null);
   const [messages, setMessages] = useState<ChatMsg[]>([]);
 
-  const [input, setInput] = useState("");
+  const [input, setInput] = useState(initialPrompt || "");
   const [pendingAttachments, setPendingAttachments] = useState<
     PendingAttachment[]
   >([]);
@@ -109,7 +114,13 @@ export default function CoachingPage() {
         const saved: SessionDetail[] = res.data?.data?.sessions || [];
         if (!active) return;
         setSessions(saved);
-        if (saved.length > 0) {
+        if (initialPrompt && !prefillAppliedRef.current) {
+          prefillAppliedRef.current = true;
+          setActiveSessionId(null);
+          setMessages([]);
+          setInput(initialPrompt);
+          setTimeout(() => composerRef.current?.focus(), 60);
+        } else if (saved.length > 0) {
           setActiveSessionId(saved[0].session_id);
           setMessages(Array.isArray(saved[0].messages) ? saved[0].messages : []);
         }
@@ -949,5 +960,13 @@ export default function CoachingPage() {
         </div>
       </Card>
     </div>
+  );
+}
+
+export default function CoachingPage() {
+  return (
+    <Suspense fallback={<Skeleton className="h-96 w-full rounded-2xl" />}>
+      <CoachingPageContent />
+    </Suspense>
   );
 }
