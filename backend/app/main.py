@@ -31,6 +31,7 @@ async def lifespan(app: FastAPI):
             import app.modules.tracker.models  # noqa: F401
             import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
+            import app.modules.mock_interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401

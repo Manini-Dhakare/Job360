@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Compass,
+  Building2,
   FileText,
   SlidersHorizontal,
   Kanban,
@@ -36,7 +37,8 @@ const NAV_GROUPS = [
       { href: "/resumes", label: "Resume Studio", icon: FileText },
       { href: "/customizer", label: "2-Panel Customizer", icon: SlidersHorizontal },
       { href: "/coaching", label: "AI Career Copilot", icon: MessageSquare },
-      { href: "/interview", label: "Mock Interview Studio", icon: BrainCircuit },
+      { href: "/mock-interview", label: "Mock Interview Studio", icon: BrainCircuit },
+      { href: "/interview", label: "Interview Prep Studio", icon: Building2 },
       { href: "/assessments", label: "Skill Assessments", icon: Award },
     ],
   },
