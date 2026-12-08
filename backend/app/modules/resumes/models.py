@@ -28,3 +28,20 @@ class ResumeAnalysis(Base):
     score_breakdown = Column(JSONType(), nullable=False)
     bullet_feedback = Column(JSONType(), nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class ResumeBuild(Base):
+    """Structured AI-built resume stored with user input, polished output, and template choice."""
+
+    __tablename__ = "resume_builds"
+
+    build_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    user_id = Column(GUID(), ForeignKey("users.user_id"), nullable=False, index=True)
+    resume_id = Column(GUID(), ForeignKey("resumes.resume_id"), nullable=True, index=True)
+    template_id = Column(String(64), nullable=False, default="executive-classic")
+    title = Column(String(255), nullable=False)
+    input_data = Column(JSONType(), nullable=False)
+    generated_data = Column(JSONType(), nullable=False)
+    provider = Column(String(64), nullable=False, default="groq-free")
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

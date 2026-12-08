@@ -1,0 +1,73 @@
+import { type ClassValue, clsx } from "clsx";
+import { twMerge } from "tailwind-merge";
+
+/**
+ * Utility for combining Tailwind classes with clsx and twMerge.
+ */
+export function cn(...inputs: ClassValue[]) {
+  return twMerge(clsx(inputs));
+}
+
+function parseUtcIso(iso: string): Date | null {
+  const trimmed = iso.trim();
+  if (!trimmed) return null;
+  const hasTz = /(?:Z|[+-]\d{2}:?\d{2})$/i.test(trimmed);
+  const parsed = new Date(hasTz ? trimmed : `${trimmed}Z`);
+  return Number.isNaN(parsed.getTime()) ? null : parsed;
+}
+
+/**
+ * Format a UTC ISO timestamp into an IST day + timing label (e.g., "2h ago • Today, 9:30 AM").
+ */
+export function formatPostedTimestamp(iso?: string | null): string {
+  if (!iso) return "Recently posted";
+  const date = parseUtcIso(iso);
+  if (!date) return "Recently posted";
+
+  const now = new Date();
+  const diffMs = Math.max(0, now.getTime() - date.getTime());
+  const diffMins = Math.floor(diffMs / 60000);
+  const diffHours = Math.floor(diffMs / 3600000);
+  const diffDays = Math.floor(diffMs / 86400000);
+
+  const tz = "Asia/Kolkata";
+  const timeStr = new Intl.DateTimeFormat("en-IN", {
+    timeZone: tz,
+    hour: "numeric",
+    minute: "2-digit",
+    hour12: true,
+  }).format(date);
+
+  const dayKey = (d: Date) =>
+    new Intl.DateTimeFormat("en-CA", {
+      timeZone: tz,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+    }).format(d);
+
+  const yesterday = new Date(now.getTime() - 86400000);
+  const dateKey = dayKey(date);
+
+  if (dateKey === dayKey(now)) {
+    if (diffMins < 5) return `Just now • Today, ${timeStr} IST`;
+    if (diffHours < 1) return `${diffMins}m ago • Today, ${timeStr} IST`;
+    return `${diffHours}h ago • Today, ${timeStr} IST`;
+  }
+
+  if (dateKey === dayKey(yesterday)) {
+    return `Yesterday, ${timeStr} IST`;
+  }
+
+  const dayDate = new Intl.DateTimeFormat("en-IN", {
+    timeZone: tz,
+    weekday: "short",
+    day: "numeric",
+    month: "short",
+  }).format(date);
+
+  if (diffDays < 7) {
+    return `${diffDays}d ago • ${dayDate}, ${timeStr}`;
+  }
+  return `${dayDate}, ${timeStr}`;
+}

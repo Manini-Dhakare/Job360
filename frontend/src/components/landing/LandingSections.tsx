@@ -39,8 +39,8 @@ const TRUST_PILLARS = [
   },
   {
     icon: Target,
-    title: "Tri-Score Transparency",
-    desc: "Separates Job Match %, Resume Match %, and ATS Compatibility % so you know why a role fits.",
+    title: "Dual-Score Transparency",
+    desc: "Separates Job Match % and ATS Compatibility % so you know why a role fits.",
   },
   {
     icon: Lock,
@@ -91,7 +91,7 @@ const HOW_IT_WORKS = [
     step: "02",
     icon: Compass,
     title: "Discover AI-Matched Jobs",
-    desc: "Browse aggregated listings ranked by semantic vector similarity and Tri-Score compatibility.",
+    desc: "Browse aggregated listings ranked by semantic vector similarity and Dual-Score compatibility.",
   },
   {
     step: "03",
@@ -154,7 +154,7 @@ const PRICING_TIERS = [
     desc: "Everything you need to explore jobs and test AI resume tailoring.",
     features: [
       "5 free AI credits on registration",
-      "Explore feed & Tri-Score matching",
+      "Explore feed & Dual-Score matching",
       "Kanban application tracker",
       "Resume parsing & profile builder",
     ],
@@ -358,7 +358,7 @@ export function LandingSections({
             <div className="rounded-3xl bg-white border border-slate-200/90 shadow-saas-lg p-5 sm:p-6 space-y-5">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-bold uppercase tracking-wider text-slate-500">
-                  Illustrative Tri-Score Diagnostic
+                  Illustrative Dual-Score Diagnostic
                 </span>
                 <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-semibold">
                   Anti-Fabrication Active
@@ -372,12 +372,6 @@ export function LandingSections({
                     value: 92,
                     color: "bg-emerald-500",
                     text: "text-emerald-700",
-                  },
-                  {
-                    label: "Resume Match Score (Keyword Alignment)",
-                    value: 78,
-                    color: "bg-brand-indigo",
-                    text: "text-brand-indigo",
                   },
                   {
                     label: "ATS Compatibility Score (Format & Parseability)",
@@ -701,7 +695,7 @@ export function LandingSections({
             Ready to Run a Smarter Job Search?
           </h2>
           <p className="text-sm sm:text-base text-slate-300 max-w-2xl mx-auto leading-relaxed">
-            Create your account, upload your resume, and get instant Tri-Score
+            Create your account, upload your resume, and get instant Dual-Score
             job matches with 5 free AI credits.
           </p>
           <div className="flex flex-wrap items-center justify-center gap-3.5 pt-2">
@@ -737,7 +731,7 @@ export function LandingSections({
               </span>
             </Link>
             <p className="text-xs text-brand-muted max-w-sm leading-relaxed">
-              AI-powered job discovery, Tri-Score resume matching, anti-fabrication
+              AI-powered job discovery, Dual-Score resume matching, anti-fabrication
               2-panel resume customization, and career intelligence workspace.
             </p>
           </div>

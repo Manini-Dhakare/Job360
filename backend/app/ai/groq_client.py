@@ -1,0 +1,274 @@
+"""Shared free-tier Groq LLM client helper with safe config loading, streaming, and logging."""
+import asyncio
+import json
+import os
+from typing import AsyncIterator, Dict, List, Optional
+
+import httpx
+
+from app.core.config import settings
+from app.core.logging import logger
+
+GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
+GROQ_AUDIO_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
+FALLBACK_GROQ_MODELS = (
+    "qwen/qwen3.8-27b",
+    "openai/gpt-oss-120b",
+    "llama-3.3-70b-versatile",
+    "llama-3.1-8b-instant",
+)
+FALLBACK_GROQ_MODEL = FALLBACK_GROQ_MODELS[0]
+
+
+def _resolve_retry_delay(resp: httpx.Response, default: float = 1.0) -> float:
+    """Parse Retry-After header when present and clamp to a safe responsive bound."""
+    raw = (resp.headers.get("retry-after") or "").strip() if hasattr(resp, "headers") else ""
+    try:
+        val = float(raw)
+        if val > 0:
+            return min(max(val, 0.5), 4.0)
+    except ValueError:
+        pass
+    return default
+
+
+def _build_model_candidates(primary_model: str) -> List[str]:
+    """Try configured primary model first, then accessible free-tier fallback models."""
+    candidates = [primary_model]
+    for fallback in FALLBACK_GROQ_MODELS:
+        if fallback not in candidates:
+            candidates.append(fallback)
+    return candidates
+
+
+def _is_daily_limit_429(body_text: str) -> bool:
+    """Detect daily TPD/RPD exhaustion where sleeping 1-2s on the same model cannot help."""
+    lowered = (body_text or "").lower()
+    return "per day" in lowered or "tpd" in lowered or "rpd" in lowered
+
+
+def _build_chat_payload(
+    model: str,
+    chat_messages: List[Dict[str, str]],
+    max_tokens: int,
+    temperature: float,
+    stream: bool = False,
+) -> Dict[str, object]:
+    """Build Groq chat completion payload with low reasoning effort on GPT-OSS models."""
+    payload: Dict[str, object] = {
+        "model": model,
+        "messages": chat_messages,
+        "max_tokens": max_tokens,
+        "temperature": temperature,
+    }
+    if model.startswith("openai/gpt-oss"):
+        payload["reasoning_effort"] = "low"
+    if stream:
+        payload["stream"] = True
+    return payload
+
+
+def _resolve_groq_credentials(
+    prompt: Optional[str],
+    messages: Optional[List[Dict[str, str]]],
+) -> tuple[str, List[Dict[str, str]], str]:
+    """Resolve API key, sanitized chat messages, and active model name."""
+    api_key = (settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")).strip()
+    chat_messages: List[Dict[str, str]] = []
+    if messages:
+        chat_messages = [
+            {"role": m["role"], "content": m["content"]}
+            for m in messages
+            if m.get("role") in ("system", "user", "assistant") and m.get("content")
+        ]
+    elif prompt:
+        chat_messages = [{"role": "user", "content": prompt}]
+    model = (settings.GROQ_MODEL or "openai/gpt-oss-20b").strip()
+    return api_key, chat_messages, model
+
+
+async def generate_groq_completion(
+    prompt: Optional[str] = None,
+    *,
+    messages: Optional[List[Dict[str, str]]] = None,
+    max_tokens: int = 280,
+    temperature: float = 0.4,
+    timeout: float = 10.0,
+) -> Optional[str]:
+    """Send a single-prompt or multi-turn chat completion request to Groq."""
+    api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
+    if not api_key or not chat_messages:
+        return None
+
+    for active_model in _build_model_candidates(primary_model):
+        for attempt in range(2):
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    resp = await client.post(
+                        GROQ_CHAT_COMPLETIONS_URL,
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json=_build_chat_payload(
+                            active_model, chat_messages, max_tokens, temperature
+                        ),
+                    )
+                if resp.status_code in (429, 500, 502, 503):
+                    if attempt == 0 and not (
+                        resp.status_code == 429 and _is_daily_limit_429(resp.text)
+                    ):
+                        await asyncio.sleep(_resolve_retry_delay(resp))
+                        continue
+                    logger.warning(
+                        "Groq API (%s) returned HTTP %s; trying fallback if available.",
+                        active_model,
+                        resp.status_code,
+                    )
+                    break
+                if resp.status_code in (404, 413):
+                    logger.warning(
+                        "Groq API (%s) returned HTTP %s; trying fallback if available.",
+                        active_model,
+                        resp.status_code,
+                    )
+                    break
+                if resp.status_code != 200:
+                    logger.warning("Groq API returned HTTP %s: %s", resp.status_code, resp.text[:300])
+                    return None
+
+                data = resp.json()
+                choices = data.get("choices") or []
+                if not choices:
+                    logger.warning("Groq API returned empty choices payload.")
+                    break
+                content = ((choices[0].get("message") or {}).get("content") or "").strip()
+                if content:
+                    return content
+                break
+            except Exception as exc:
+                if attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                logger.warning("Groq API request failed: %s", exc)
+                return None
+    return None
+
+
+async def stream_groq_completion(
+    prompt: Optional[str] = None,
+    *,
+    messages: Optional[List[Dict[str, str]]] = None,
+    max_tokens: int = 2000,
+    temperature: float = 0.4,
+    timeout: float = 30.0,
+) -> AsyncIterator[str]:
+    """Stream text delta chunks from Groq's chat completions SSE endpoint."""
+    api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
+    if not api_key or not chat_messages:
+        return
+
+    for active_model in _build_model_candidates(primary_model):
+        for attempt in range(2):
+            yielded = False
+            try:
+                async with httpx.AsyncClient(timeout=timeout) as client:
+                    async with client.stream(
+                        "POST",
+                        GROQ_CHAT_COMPLETIONS_URL,
+                        headers={"Authorization": f"Bearer {api_key}"},
+                        json=_build_chat_payload(
+                            active_model, chat_messages, max_tokens, temperature, stream=True
+                        ),
+                    ) as resp:
+                        if resp.status_code in (429, 500, 502, 503):
+                            body_text = ""
+                            if resp.status_code == 429:
+                                body_text = (await resp.aread()).decode("utf-8", errors="replace")
+                            if attempt == 0 and not (
+                                resp.status_code == 429 and _is_daily_limit_429(body_text)
+                            ):
+                                await asyncio.sleep(_resolve_retry_delay(resp))
+                                continue
+                            logger.warning(
+                                "Groq streaming API (%s) returned HTTP %s; trying fallback if available.",
+                                active_model,
+                                resp.status_code,
+                            )
+                            break
+                        if resp.status_code in (404, 413):
+                            logger.warning(
+                                "Groq streaming API (%s) returned HTTP %s; trying fallback if available.",
+                                active_model,
+                                resp.status_code,
+                            )
+                            break
+                        if resp.status_code != 200:
+                            body = await resp.aread()
+                            logger.warning(
+                                "Groq streaming API returned HTTP %s: %s",
+                                resp.status_code,
+                                body.decode("utf-8", errors="replace")[:300],
+                            )
+                            return
+
+                        async for line in resp.aiter_lines():
+                            raw = line.strip()
+                            if not raw or not raw.startswith("data:"):
+                                continue
+                            payload_str = raw[5:].strip()
+                            if payload_str == "[DONE]":
+                                break
+                            try:
+                                chunk_json = json.loads(payload_str)
+                            except json.JSONDecodeError:
+                                continue
+                            choices = chunk_json.get("choices") or []
+                            if not choices:
+                                continue
+                            delta = choices[0].get("delta") or {}
+                            content = delta.get("content")
+                            if content:
+                                yielded = True
+                                yield content
+                        if yielded:
+                            return
+                        break
+            except Exception as exc:
+                if not yielded and attempt == 0:
+                    await asyncio.sleep(0.5)
+                    continue
+                logger.warning("Groq streaming request failed: %s", exc)
+                return
+
+
+async def transcribe_groq_audio(
+    filename: str,
+    content: bytes,
+    *,
+    content_type: Optional[str] = None,
+    timeout: float = 30.0,
+) -> Optional[str]:
+    """Transcribe an uploaded audio file using Groq's free Whisper model."""
+    api_key = (settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")).strip()
+    if not api_key or not content:
+        return None
+
+    mime = content_type or "application/octet-stream"
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                GROQ_AUDIO_TRANSCRIPTIONS_URL,
+                headers={"Authorization": f"Bearer {api_key}"},
+                files={"file": (filename, content, mime)},
+                data={"model": GROQ_WHISPER_MODEL},
+            )
+        if resp.status_code != 200:
+            logger.warning(
+                "Groq Whisper API returned HTTP %s: %s", resp.status_code, resp.text[:300]
+            )
+            return None
+
+        text = (resp.json() or {}).get("text", "")
+        return text.strip() or None
+    except Exception as exc:
+        logger.warning("Groq Whisper transcription failed: %s", exc)
+        return None
