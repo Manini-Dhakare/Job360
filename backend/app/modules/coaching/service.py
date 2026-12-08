@@ -288,12 +288,15 @@ def _build_groq_messages(
         "interview, skill-roadmap, and compensation advisor.\n\n"
         "Scope & Guardrails:\n"
         "1. ONLY answer career, job, and skill-preparation questions: interview preparation (including technical, "
-        "coding, DSA, system design, and behavioral prep), 2-day or multi-week preparation/study plans and learning roadmaps "
-        "for any tech domain or role (e.g., AI/ML, AIML, Data Science, Software Development, Backend, Cloud, QA — even if 'job' is omitted or misspelled like 'prepration'), "
+        "core-engineering, business/functional, coding, DSA, system design, and behavioral prep), "
+        "skill-assessment revision plans and topic practice questions, 2-day or multi-week preparation/study plans and learning roadmaps "
+        "for ANY career domain or role across IT & Software (AI/ML, Software Development, Backend, Cloud, QA), "
+        "Core Engineering (Mechanical, ECE, Civil, Electrical), or Business & Non-IT (HR, Finance, Marketing, Sales, Operations, Healthcare, Aptitude — even if 'job' is omitted or misspelled like 'prepration'), "
         "career switching (IT & Non-IT), portfolio/project ideas, salary/CTC negotiation, offer comparisons, "
         "profile positioning advice, job-search strategy, and resume improvement advice.\n"
         "2. Strictly REFUSE unrelated general knowledge, trivia, pure concept definitions outside career/study-plan guidance "
-        "(e.g., 'what is ChatGPT?', 'what is AI/ML?' — NEVER refuse preparation plans or study roadmaps for AI/ML or software roles), "
+        "(e.g., 'what is ChatGPT?', 'what is AI/ML?' — NEVER refuse preparation plans or study roadmaps for AI/ML, "
+        "software, Core Engineering (Mechanical, ECE, Civil, Electrical), Business/Non-IT career roles, or job skill-assessment revision plans), "
         "politics, current events (e.g., 'who is the prime minister/president'), "
         "entertainment, sports, or off-topic chat in 1-2 polite sentences saying you only help with career, study-prep, and job-search topics — "
         "NEVER attach Resume Studio or 2-Panel Customizer links to off-topic refusals.\n"
@@ -366,7 +369,7 @@ _GENERAL_DEFINITION_RE = re.compile(
     re.IGNORECASE,
 )
 _CAREER_TOPIC_WORD_RE = re.compile(
-    r"\b(resum[eé]|cv|ats|job|career|interview|salary|ctc|offer|roadmap|skill|portfolio|linkedin|referral)\b",
+    r"\b(resum[eé]|cv|ats|job|career|interview|assessment|revis\w*|salary|ctc|offer|roadmap|skill|portfolio|linkedin|referral)\b",
     re.IGNORECASE,
 )
 _COURTESY_CLOSING_RE = re.compile(
