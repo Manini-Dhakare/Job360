@@ -33,6 +33,7 @@ async def lifespan(app: FastAPI):
             import app.modules.interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
+            import app.modules.assessments.attempt_models  # noqa: F401
 
             if engine.dialect.name == "postgresql":
                 try:

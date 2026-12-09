@@ -12,13 +12,23 @@ from app.core.logging import logger
 _FREE_WEBMAIL_DOMAINS = ("@gmail.com", "@yahoo.com", "@outlook.com", "@hotmail.com")
 
 
+def _normalized_smtp_config() -> tuple[str, int, str, str, bool]:
+    host = (settings.SMTP_HOST or "").strip()
+    user = (settings.SMTP_USER or "").strip()
+    password = (settings.SMTP_PASSWORD or "").strip()
+    if "gmail" in host.lower():
+        password = password.replace(" ", "")
+    return host, settings.SMTP_PORT, user, password, settings.SMTP_USE_TLS
+
+
 def _send_smtp_sync(
     to_email: str,
     subject: str,
     body_text: str,
     body_html: str | None = None,
 ) -> None:
-    sender = settings.SMTP_USER or settings.SENDER_EMAIL
+    host, port, user, password, use_tls = _normalized_smtp_config()
+    sender = user or (settings.SENDER_EMAIL or "").strip()
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -31,17 +41,17 @@ def _send_smtp_sync(
     if body_html:
         msg.add_alternative(body_html, subtype="html")
 
-    if settings.SMTP_PORT == 465:
-        with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-            if settings.SMTP_USER and settings.SMTP_PASSWORD:
-                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+    if port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15) as server:
+            if user and password:
+                server.login(user, password)
             server.send_message(msg)
     else:
-        with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
-            if settings.SMTP_USE_TLS:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            if use_tls:
                 server.starttls()
-            if settings.SMTP_USER and settings.SMTP_PASSWORD:
-                server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
+            if user and password:
+                server.login(user, password)
             server.send_message(msg)
 
 
@@ -66,10 +76,14 @@ async def send_otp_email(to_email: str, otp: str) -> None:
         f"</body></html>"
     )
 
-    if settings.SMTP_HOST and settings.SMTP_USER and settings.SMTP_PASSWORD:
+    smtp_host, _, smtp_user, smtp_password, _ = _normalized_smtp_config()
+    sendgrid_key = (settings.SENDGRID_API_KEY or "").strip()
+    sender_email = (settings.SENDER_EMAIL or "").strip()
+
+    if smtp_host and smtp_user and smtp_password:
         try:
             await asyncio.to_thread(_send_smtp_sync, to_email, subject, body_text, body_html)
-            logger.info(f"OTP email delivered via SMTP ({settings.SMTP_HOST}) to {to_email}")
+            logger.info(f"OTP email delivered via SMTP ({smtp_host}) to {to_email}")
             return
         except Exception as exc:
             logger.error(f"SMTP email OTP delivery failed: {exc}")
@@ -78,10 +92,10 @@ async def send_otp_email(to_email: str, otp: str) -> None:
                 detail="Failed to send OTP email via SMTP. Please verify SMTP settings.",
             )
 
-    if settings.SENDGRID_API_KEY:
-        if settings.SENDER_EMAIL.lower().endswith(_FREE_WEBMAIL_DOMAINS):
+    if sendgrid_key:
+        if sender_email.lower().endswith(_FREE_WEBMAIL_DOMAINS):
             logger.warning(
-                f"SENDER_EMAIL ({settings.SENDER_EMAIL}) is a free webmail address sent via SendGrid; "
+                f"SENDER_EMAIL ({sender_email}) is a free webmail address sent via SendGrid; "
                 "DMARC alignment may route OTP emails to Spam. Configure Gmail SMTP (SMTP_HOST=smtp.gmail.com) "
                 "or use a verified custom domain."
             )
@@ -90,13 +104,13 @@ async def send_otp_email(to_email: str, otp: str) -> None:
                 resp = await client.post(
                     "https://api.sendgrid.com/v3/mail/send",
                     headers={
-                        "Authorization": f"Bearer {settings.SENDGRID_API_KEY}",
+                        "Authorization": f"Bearer {sendgrid_key}",
                         "Content-Type": "application/json",
                     },
                     json={
                         "personalizations": [{"to": [{"email": to_email}]}],
-                        "from": {"email": settings.SENDER_EMAIL, "name": "Job360"},
-                        "reply_to": {"email": settings.SENDER_EMAIL, "name": "Job360"},
+                        "from": {"email": sender_email, "name": "Job360"},
+                        "reply_to": {"email": sender_email, "name": "Job360"},
                         "subject": subject,
                         "categories": ["transactional", "otp"],
                         "headers": {
@@ -123,8 +137,13 @@ async def send_otp_email(to_email: str, otp: str) -> None:
                 detail="Failed to send OTP email via SendGrid. Please verify SENDGRID_API_KEY.",
             )
 
-    logger.warning(
-        f"[OTP FALLBACK - NO EMAIL PROVIDER CONFIGURED] OTP for {to_email}: {otp}"
+    logger.error("Email OTP delivery skipped: neither SMTP nor SENDGRID_API_KEY is configured.")
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            "Email OTP service is not configured on the server. "
+            "Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD (or SENDGRID_API_KEY) in backend/.env or Render."
+        ),
     )
 
 

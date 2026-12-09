@@ -41,12 +41,18 @@ interface EvalFeedback {
 function InterviewStudioContent() {
   const searchParams = useSearchParams();
   const initialCompany = searchParams.get("company") || "";
+  const rawType = (searchParams.get("type") || "").toUpperCase();
+  const initialType = ["ALL", "BEHAVIORAL", "TECHNICAL", "CODING"].includes(rawType)
+    ? rawType
+    : "ALL";
+  const initialFocus = searchParams.get("focus") || "";
 
   const [mode, setMode] = useState<"company" | "overall">(
     initialCompany ? "company" : "overall"
   );
   const [selectedCompany, setSelectedCompany] = useState(initialCompany);
-  const [questionType, setQuestionType] = useState<string>("ALL");
+  const [questionType, setQuestionType] = useState<string>(initialType);
+  const [focusTopic, setFocusTopic] = useState<string>(initialFocus);
   const [companies, setCompanies] = useState<string[]>([]);
   const [questions, setQuestions] = useState<InterviewQ[]>([]);
   const [loading, setLoading] = useState(true);
@@ -131,6 +137,22 @@ function InterviewStudioContent() {
           </div>
         }
       />
+
+      {/* Focus topic banner when routed from Skill Assessments */}
+      {focusTopic && (
+        <div className="p-3.5 rounded-xl bg-indigo-50 border border-indigo-200 flex flex-wrap items-center justify-between gap-2 text-xs text-indigo-900">
+          <span>
+            <strong>Practice Focus (from Skill Assessments):</strong> {focusTopic}
+          </span>
+          <button
+            type="button"
+            onClick={() => setFocusTopic("")}
+            className="text-xs font-semibold text-brand-indigo hover:underline cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Filters */}
       <Card className="p-4 flex flex-wrap items-center justify-between gap-4">
