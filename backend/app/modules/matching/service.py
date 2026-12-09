@@ -17,7 +17,7 @@ from app.modules.resumes.models import Resume
 from app.modules.resumes.service import (
     SKILL_ALIASES,
     extract_experience_from_text,
-    extract_job_skills,
+    extract_job_skills_detailed,
     extract_skills_from_text,
     skill_in_text,
 )
@@ -352,6 +352,30 @@ def build_candidate_match_context(
     )
 
 
+_SOFT_GENERIC_SKILLS: FrozenSet[str] = frozenset({
+    "communication", "leadership", "negotiation", "windows", "mac os",
+})
+
+_SUPPORTING_METHODOLOGY_SKILLS: FrozenSet[str] = frozenset({
+    "agile", "scrum", "unit testing", "oop", "monitoring", "documentation",
+    "troubleshooting", "data structures", "algorithms", "experimentation",
+    "prototyping", "user research", "project management", "product management",
+    "risk management", "audit", "budgeting",
+})
+
+
+def _skill_weight(skill: str, is_explicit: bool) -> float:
+    """Assign higher weight to core technical/domain skills than generic soft skills or inferred defaults."""
+    low = skill.lower()
+    if low in _SOFT_GENERIC_SKILLS:
+        base = 0.35
+    elif low in _SUPPORTING_METHODOLOGY_SKILLS:
+        base = 0.60
+    else:
+        base = 1.0
+    return base if is_explicit else base * 0.5
+
+
 def compute_job_scores(
     job_title: str,
     job_description: str,
@@ -367,7 +391,7 @@ def compute_job_scores(
     ctx = candidate_context or build_candidate_match_context(
         profile, resume, precompute_lexical=not use_neural
     )
-    jd_skills = extract_job_skills(job_title, job_description)
+    jd_skills, explicit_jd_low = extract_job_skills_detailed(job_title, job_description)
     raw_text = ctx.raw_text
     candidate_skills = ctx.candidate_skills
     candidate_set = ctx.candidate_set
@@ -375,14 +399,19 @@ def compute_job_scores(
     if jd_skills:
         matched: List[str] = []
         missing: List[str] = []
+        matched_weight = 0.0
+        total_weight = 0.0
         for s in jd_skills:
             s_low = s.lower()
             s_canon = SKILL_ALIASES.get(s_low, s).lower()
+            w = _skill_weight(s, is_explicit=(s_low in explicit_jd_low))
+            total_weight += w
             if s_low in candidate_set or s_canon in candidate_set or (raw_text and skill_in_text(s, raw_text)):
                 matched.append(s)
+                matched_weight += w
             else:
                 missing.append(s)
-        s_skills = (len(matched) / len(jd_skills)) * 100.0
+        s_skills = (matched_weight / total_weight) * 100.0 if total_weight > 0 else 0.0
     else:
         matched = candidate_skills[:6]
         missing = []
