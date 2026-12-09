@@ -60,15 +60,18 @@ def build_candidate_match_context(
     resume: Optional[Resume],
     precompute_lexical: bool = True,
 ) -> CandidateMatchContext:
-    """Extract candidate skills, YOE, and lexical token counts once per request."""
+    """Extract candidate skills (resume + profile), YOE, and lexical tokens once per request."""
     resume_json = (resume.parsed_json or {}) if resume else {}
     stored_skills: List[str] = list(resume_json.get("skills", []))
+    profile_skills: List[str] = (
+        [str(s).strip() for s in (profile.skills or []) if str(s).strip()] if profile else []
+    )
     raw_text = (resume.raw_text or "") if resume else ""
     raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
 
     candidate_skills: List[str] = list(raw_extracted)
     seen_low = {s.lower() for s in candidate_skills}
-    for s in stored_skills:
+    for s in [*stored_skills, *profile_skills]:
         if s and s.lower() not in seen_low:
             candidate_skills.append(s)
             seen_low.add(s.lower())
@@ -88,7 +91,19 @@ def build_candidate_match_context(
 
     s_edu = 90.0 if resume else 70.0
     resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
-    comparison_text = resume_text or (profile.target_role if profile and profile.target_role else "")
+    if resume_text:
+        extra_profile_skills = [
+            s for s in profile_skills if not skill_in_text(s, resume_text)
+        ]
+        comparison_text = (
+            f"{resume_text}\n{' '.join(extra_profile_skills)}"
+            if extra_profile_skills
+            else resume_text
+        )
+    else:
+        role_part = profile.target_role if profile and profile.target_role else ""
+        skills_part = " ".join(candidate_skills)
+        comparison_text = "\n".join(p for p in (role_part, skills_part) if p)
     base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
 
     lexical_tokens: Optional[Counter] = None

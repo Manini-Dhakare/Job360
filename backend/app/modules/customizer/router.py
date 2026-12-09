@@ -37,7 +37,12 @@ from app.modules.matching.service import (
 )
 from app.modules.profiles.models import Education, Experience, Profile, Project
 from app.modules.resumes.models import Resume
-from app.modules.resumes.service import extract_job_title_from_text, extract_skills_from_text, skill_in_text
+from app.modules.resumes.service import (
+    SKILL_ALIASES,
+    extract_job_title_from_text,
+    extract_skills_from_text,
+    skill_in_text,
+)
 
 router = APIRouter()
 
@@ -1077,13 +1082,18 @@ def _merge_explicit_skills_into_scores(
     matched_low = {s.lower() for s in matched}
     missing_low = {s.lower() for s in missing}
     cand_low = {s.lower() for s in candidate_skills}
+    for cs in list(cand_low):
+        mapped = SKILL_ALIASES.get(cs)
+        if mapped:
+            cand_low.add(mapped.lower())
 
     for raw_sk in explicit_skills:
         sk = raw_sk.strip()
         if not sk:
             continue
         sk_low = sk.lower()
-        has_skill = sk_low in cand_low or skill_in_text(sk, resume_raw_text)
+        sk_canon = SKILL_ALIASES.get(sk_low, sk).lower()
+        has_skill = sk_low in cand_low or sk_canon in cand_low or skill_in_text(sk, resume_raw_text)
         if has_skill:
             if sk_low not in matched_low:
                 matched.append(sk)
@@ -1167,6 +1177,7 @@ async def create_custom_job_for_customizer(
         except ValueError:
             pass
 
+    candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
     scores = compute_job_scores(
         job_title=job_obj.title,
         job_description=job_obj.description,
@@ -1176,10 +1187,12 @@ async def create_custom_job_for_customizer(
         profile=profile,
         resume=resume,
         use_neural=False,
+        candidate_context=candidate_ctx,
     )
-    cand_skills = (resume.parsed_json or {}).get("skills", []) if resume else []
-    cand_raw = (resume.raw_text or "") if resume else ""
-    matched, missing = _merge_explicit_skills_into_scores(scores, skills_clean, cand_skills, cand_raw)
+    cand_raw = candidate_ctx.raw_text
+    matched, missing = _merge_explicit_skills_into_scores(
+        scores, skills_clean, candidate_ctx.candidate_skills, cand_raw
+    )
 
     return standard_success_response(
         {
@@ -1214,9 +1227,9 @@ async def list_custom_jobs_for_customizer(
         .order_by(Job.posted_at.desc())
         .limit(20)
     )
-    cand_skills = (resume.parsed_json or {}).get("skills", []) if resume else []
-    cand_raw = (resume.raw_text or "") if resume else ""
     candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+    cand_skills = candidate_ctx.candidate_skills
+    cand_raw = candidate_ctx.raw_text
     out = []
     for job_obj, comp_obj in q.all():
         scores = compute_job_scores(
