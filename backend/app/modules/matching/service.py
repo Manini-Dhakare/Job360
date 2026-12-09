@@ -14,12 +14,368 @@ from app.modules.resumes.models import Resume
 from app.modules.resumes.service import (
     SKILL_ALIASES,
     extract_experience_from_text,
-    extract_job_skills,
+    extract_job_skills_detailed,
     extract_skills_from_text,
     skill_in_text,
 )
 
 
+<<<<<<< HEAD
+=======
+_GENERIC_LOCATION_TOKENS = {"india", "pan india"}
+
+_NO_DEGREE_REQ_RE = re.compile(
+    r"\b(?:no\s+(?:formal\s+)?degree\s+required|degree\s+(?:is\s+)?not\s+required|"
+    r"without\s+(?:a\s+)?(?:formal\s+)?degree)\b",
+    re.IGNORECASE,
+)
+
+_PG_DIPLOMA_RE = re.compile(r"\b(?:post[\s-]*graduate\s+diploma|pg\s+diploma|pgdm)\b", re.IGNORECASE)
+_JD_SEGMENT_SPLIT_RE = re.compile(r"[\n;]+|(?<=[a-z]{4})\.\s+")
+
+_EDU_TIER_PATTERNS: Tuple[Tuple[int, re.Pattern[str]], ...] = (
+    (
+        4,
+        re.compile(
+            r"\b(?:ph\.?\s*d\.?|doctorate|doctor\s+of\s+philosophy|d\.?\s*phil\.?|sc\.?\s*d\.?|ed\.?\s*d\.?)(?![a-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        3,
+        re.compile(
+            r"\b(?:master['’]s|masters\s+(?:degree|of|in)|master\s+(?:of|in|degree)|"
+            r"m\.?\s*tech|m\.?\s*sc\.?|m\.?\s*b\.?\s*a\.?|mba|m\.?\s*c\.?\s*a\.?|mca|"
+            r"m\.?\s*com|post[\s-]*graduate(?:\s+diploma)?|pgdm|pg\s+diploma|"
+            r"m\.s\.|m\.e\.|m\.a\.|bs[\s\-/]*ms)(?![a-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        3,
+        re.compile(r"\b(?:MS|ME|MA)(?=\s+(?:in|of|degree)\b)"),
+    ),
+    (
+        2,
+        re.compile(
+            r"\b(?:bachelor['’]s|bachelors\s+(?:degree|of|in)|bachelor\s+(?:of|in|degree)|"
+            r"b\.?\s*tech|b\.?\s*sc\.?|b\.?\s*c\.?\s*a\.?|bca|b\.?\s*com|"
+            r"b\.?\s*b\.?\s*a\.?|bba|undergraduate\s+degree|4[\s-]*year\s+degree|"
+            r"university\s+degree|college\s+degree|b\.s\.|b\.e\.|b\.a\.)(?![a-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+    (
+        2,
+        re.compile(r"\b(?:BS|BE|BA)(?=\s+(?:in|of|degree)\b)"),
+    ),
+    (
+        1,
+        re.compile(
+            r"\b(?:associate['’]s\s+degree|associates\s+degree|associate\s+degree|"
+            r"diploma|polytechnic|high\s+school|"
+            r"12th\s+(?:pass|grade|standard)|10th\s+(?:pass|grade|standard)|"
+            r"higher\s+secondary|secondary\s+school|hsc|ssc)(?![a-z0-9])",
+            re.IGNORECASE,
+        ),
+    ),
+)
+
+_EDU_FIELD_GROUPS: Dict[str, re.Pattern[str]] = {
+    "cs_tech": re.compile(
+        r"\b(?:computer\s+science|information\s+technology|software\s+engineering|"
+        r"computer\s+engineering|computer\s+applications|artificial\s+intelligence|"
+        r"machine\s+learning|data\s+science|data\s+analytics|cyber\s*security|"
+        r"electronics|electrical|telecommunications|stem|computing|informatics|"
+        r"bca|mca)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "math_stats": re.compile(
+        r"\b(?:mathematics|statistics|applied\s+math|quantitative|physics|econometrics)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "business_finance": re.compile(
+        r"\b(?:business|finance|accounting|economics|commerce|marketing|management|mba|bba|b\.?\s*com|m\.?\s*com)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "design_media": re.compile(
+        r"\b(?:design|fine\s+arts|human[\s-]*computer\s+interaction|hci|visual\s+communication|multimedia)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "arts_humanities": re.compile(
+        r"\b(?:history|literature|english|sociology|psychology|philosophy|political\s+science|liberal\s+arts)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+    "mechanical_core": re.compile(
+        r"\b(?:mechanical|civil|chemical|aerospace|industrial\s+engineering|biotech|biotechnology)(?![a-z0-9])",
+        re.IGNORECASE,
+    ),
+}
+
+_EDU_SECTION_HEADINGS = {
+    "education", "academic background", "qualifications", "educational qualifications", "academics",
+}
+_NON_EDU_SECTION_HEADINGS = {
+    "summary", "professional summary", "profile", "objective", "about",
+    "skills", "core skills", "technical skills", "competencies", "key skills",
+    "experience", "work experience", "professional experience", "employment",
+    "employment history", "work history", "internships", "internship experience",
+    "projects", "key projects", "academic projects", "personal projects",
+    "certifications", "certificates", "achievements", "awards", "publications",
+    "languages", "interests", "hobbies", "references",
+}
+
+
+def _match_education_tiers(text: str) -> List[int]:
+    """Return all degree tiers (1-4) matched in text, keeping PG Diploma at tier 3 only."""
+    clean = (text or "").replace("\u200b", " ")
+    if not clean.strip():
+        return []
+    tiers: List[int] = []
+    # Mask PG Diploma before checking tier 1 'diploma' so it doesn't downgrade min(tiers)
+    tier1_text = _PG_DIPLOMA_RE.sub(" ", clean)
+    for tier, pat in _EDU_TIER_PATTERNS:
+        target = tier1_text if tier == 1 else clean
+        if pat.search(target):
+            tiers.append(tier)
+    return tiers
+
+
+def _extract_education_fields(text: str) -> FrozenSet[str]:
+    """Extract academic field groups from education-scoped text."""
+    clean = (text or "").replace("\u200b", " ")
+    if not clean.strip():
+        return frozenset()
+    return frozenset(name for name, pat in _EDU_FIELD_GROUPS.items() if pat.search(clean))
+
+
+def _extract_candidate_education(
+    raw_text: str,
+    edu_rows: Sequence[Education],
+) -> Tuple[int, FrozenSet[str]]:
+    """Extract highest candidate degree tier and academic fields from Education section + Profile rows."""
+    clean_raw = (raw_text or "").replace("\u200b", " ")
+    all_tiers: List[int] = []
+    field_sources: List[str] = []
+
+    in_edu_section = False
+    for raw_line in clean_raw.splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        norm = line.rstrip(":").lower()
+        if norm in _EDU_SECTION_HEADINGS:
+            in_edu_section = True
+            continue
+        if in_edu_section and norm in _NON_EDU_SECTION_HEADINGS:
+            in_edu_section = False
+            continue
+        line_tiers = _match_education_tiers(line)
+        if line_tiers:
+            all_tiers.extend(line_tiers)
+        if in_edu_section or line_tiers:
+            field_sources.append(line)
+
+    for edu in edu_rows:
+        chunk = " ".join(
+            part.strip()
+            for part in (
+                getattr(edu, "degree", None) or "",
+                getattr(edu, "field_of_study", None) or "",
+                getattr(edu, "institution", None) or "",
+            )
+            if part and part.strip()
+        )
+        if chunk:
+            all_tiers.extend(_match_education_tiers(chunk))
+            field_sources.append(chunk)
+
+    edu_tier = max(all_tiers) if all_tiers else 0
+    edu_fields = _extract_education_fields("\n".join(field_sources))
+    return edu_tier, edu_fields
+
+
+def _extract_job_education(job_title: str, job_description: str) -> Tuple[int, FrozenSet[str]]:
+    """Return minimum required education tier (0 if none) and fields from degree-mentioning sentences."""
+    blob = f"{job_title or ''}\n{job_description or ''}".replace("\u200b", " ")
+    if _NO_DEGREE_REQ_RE.search(blob):
+        return 0, frozenset()
+
+    matched_tiers: List[int] = []
+    degree_segments: List[str] = []
+    for segment in _JD_SEGMENT_SPLIT_RE.split(blob):
+        seg = segment.strip()
+        if not seg:
+            continue
+        seg_tiers = _match_education_tiers(seg)
+        if seg_tiers:
+            matched_tiers.extend(seg_tiers)
+            degree_segments.append(seg)
+
+    if not matched_tiers:
+        return 0, frozenset()
+    fields = _extract_education_fields("\n".join(degree_segments))
+    # A JD listing "Bachelor's or Master's" requires at least the lowest stated tier
+    return min(matched_tiers), fields
+
+
+def _score_education(
+    cand_tier: int,
+    cand_fields: FrozenSet[str],
+    req_tier: int,
+    req_fields: FrozenSet[str],
+) -> float:
+    """Compute education fit score (0-100) comparing candidate degree vs JD requirement."""
+    if req_tier >= 1:
+        if cand_tier == 0:
+            return 0.0
+        if cand_tier >= req_tier:
+            if req_fields and cand_fields and not (req_fields & cand_fields):
+                return 85.0
+            return 100.0
+        gap = req_tier - cand_tier
+        return 60.0 if gap == 1 else 30.0
+    if cand_tier >= 2:
+        return 100.0
+    if cand_tier == 1:
+        return 85.0
+    return 50.0
+
+
+def _extract_location_parts(location: Optional[str]) -> Tuple[str, ...]:
+    """Split comma/slash-delimited locations and drop generic country tokens when cities exist."""
+    if not location:
+        return ()
+    raw_parts = [part.strip().lower() for part in re.split(r"[,/]", location) if part.strip()]
+    if not raw_parts:
+        return ()
+    specific_parts = [p for p in raw_parts if p not in _GENERIC_LOCATION_TOKENS]
+    chosen = specific_parts if specific_parts else raw_parts
+    return tuple(dict.fromkeys(chosen))
+
+
+@dataclass(frozen=True)
+class CandidateMatchContext:
+    """Precomputed candidate resume/profile signals reused across bulk job scoring."""
+
+    raw_text: str
+    candidate_skills: List[str]
+    candidate_set: Set[str]
+    cand_yoe: float
+    edu_tier: int
+    edu_fields: FrozenSet[str]
+    resume_text: str
+    comparison_text: str
+    base_ats: float
+    location_parts: Tuple[str, ...] = ()
+    lexical_tokens: Optional[Counter] = None
+    lexical_norm: float = 0.0
+
+
+def build_candidate_match_context(
+    profile: Optional[Profile],
+    resume: Optional[Resume],
+    precompute_lexical: bool = True,
+    educations: Optional[Sequence[Education]] = None,
+) -> CandidateMatchContext:
+    """Extract candidate skills (resume + profile), YOE, education, and lexical tokens once per request."""
+    resume_json = (resume.parsed_json or {}) if resume else {}
+    stored_skills: List[str] = list(resume_json.get("skills", []))
+    profile_skills: List[str] = (
+        [str(s).strip() for s in (profile.skills or []) if str(s).strip()] if profile else []
+    )
+    raw_text = (resume.raw_text or "") if resume else ""
+    raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
+
+    candidate_skills: List[str] = list(raw_extracted)
+    seen_low = {s.lower() for s in candidate_skills}
+    for s in [*stored_skills, *profile_skills]:
+        if s and s.lower() not in seen_low:
+            candidate_skills.append(s)
+            seen_low.add(s.lower())
+
+    candidate_set: Set[str] = {s.lower() for s in candidate_skills}
+    for cs in list(candidate_set):
+        mapped = SKILL_ALIASES.get(cs)
+        if mapped:
+            candidate_set.add(mapped.lower())
+
+    if resume and resume.raw_text:
+        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
+    elif resume and resume_json.get("experience_years") is not None:
+        cand_yoe = float(resume_json["experience_years"])
+    else:
+        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
+
+    edu_rows = (
+        educations
+        if educations is not None
+        else (getattr(profile, "_education_rows", None) if profile else None)
+    ) or ()
+    edu_tier, edu_fields = _extract_candidate_education(raw_text, edu_rows)
+
+    resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
+    if resume_text:
+        extra_profile_skills = [
+            s for s in profile_skills if not skill_in_text(s, resume_text)
+        ]
+        comparison_text = (
+            f"{resume_text}\n{' '.join(extra_profile_skills)}"
+            if extra_profile_skills
+            else resume_text
+        )
+    else:
+        role_part = profile.target_role if profile and profile.target_role else ""
+        skills_part = " ".join(candidate_skills)
+        comparison_text = "\n".join(p for p in (role_part, skills_part) if p)
+    base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
+
+    lexical_tokens: Optional[Counter] = None
+    lexical_norm = 0.0
+    if precompute_lexical and comparison_text.strip():
+        lexical_tokens, lexical_norm = embedding_engine.tokenize_lexical(comparison_text)
+
+    return CandidateMatchContext(
+        raw_text=raw_text,
+        candidate_skills=candidate_skills,
+        candidate_set=candidate_set,
+        cand_yoe=cand_yoe,
+        edu_tier=edu_tier,
+        edu_fields=edu_fields,
+        resume_text=resume_text,
+        comparison_text=comparison_text,
+        base_ats=base_ats,
+        location_parts=_extract_location_parts(profile.location if profile else None),
+        lexical_tokens=lexical_tokens,
+        lexical_norm=lexical_norm,
+    )
+
+
+_SOFT_GENERIC_SKILLS: FrozenSet[str] = frozenset({
+    "communication", "leadership", "negotiation", "windows", "mac os",
+})
+
+_SUPPORTING_METHODOLOGY_SKILLS: FrozenSet[str] = frozenset({
+    "agile", "scrum", "unit testing", "oop", "monitoring", "documentation",
+    "troubleshooting", "data structures", "algorithms", "experimentation",
+    "prototyping", "user research", "project management", "product management",
+    "risk management", "audit", "budgeting",
+})
+
+
+def _skill_weight(skill: str, is_explicit: bool) -> float:
+    """Assign higher weight to core technical/domain skills than generic soft skills or inferred defaults."""
+    low = skill.lower()
+    if low in _SOFT_GENERIC_SKILLS:
+        base = 0.35
+    elif low in _SUPPORTING_METHODOLOGY_SKILLS:
+        base = 0.60
+    else:
+        base = 1.0
+    return base if is_explicit else base * 0.5
+
+
+>>>>>>> 3829d31 (Improve skill extraction accuracy, prose tool detection, and skill weighting)
 def compute_job_scores(
     job_title: str,
     job_description: str,
@@ -31,6 +387,7 @@ def compute_job_scores(
     use_neural: bool = True,
 ) -> Dict[str, Any]:
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
+<<<<<<< HEAD
     jd_skills = extract_job_skills(job_title, job_description)
     resume_json = (resume.parsed_json or {}) if resume else {}
     stored_skills: List[str] = list(resume_json.get("skills", []))
@@ -47,18 +404,32 @@ def compute_job_scores(
         mapped = SKILL_ALIASES.get(cs)
         if mapped:
             candidate_set.add(mapped.lower())
+=======
+    ctx = candidate_context or build_candidate_match_context(
+        profile, resume, precompute_lexical=not use_neural
+    )
+    jd_skills, explicit_jd_low = extract_job_skills_detailed(job_title, job_description)
+    raw_text = ctx.raw_text
+    candidate_skills = ctx.candidate_skills
+    candidate_set = ctx.candidate_set
+>>>>>>> 3829d31 (Improve skill extraction accuracy, prose tool detection, and skill weighting)
 
     if jd_skills:
         matched: List[str] = []
         missing: List[str] = []
+        matched_weight = 0.0
+        total_weight = 0.0
         for s in jd_skills:
             s_low = s.lower()
             s_canon = SKILL_ALIASES.get(s_low, s).lower()
+            w = _skill_weight(s, is_explicit=(s_low in explicit_jd_low))
+            total_weight += w
             if s_low in candidate_set or s_canon in candidate_set or (raw_text and skill_in_text(s, raw_text)):
                 matched.append(s)
+                matched_weight += w
             else:
                 missing.append(s)
-        s_skills = (len(matched) / len(jd_skills)) * 100.0
+        s_skills = (matched_weight / total_weight) * 100.0 if total_weight > 0 else 0.0
     else:
         matched = candidate_skills[:6]
         missing = []
