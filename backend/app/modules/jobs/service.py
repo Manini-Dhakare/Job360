@@ -190,7 +190,142 @@ SEED_JOBS: List[Dict[str, Any]] = [
         "salary_max": 6800000,
         "posted_hours_ago": 4,
         "source_url": "https://stripe.com/jobs/search?query=Backend+Engineer&location=India",
-        "description": "Design resilient distributed payment systems using Python, Go, PostgreSQL, Redis, Kafka, Microservices, Docker, and AWS. Experience with high-throughput REST APIs and idempotent ledgers.",
+        "description": """Design resilient distributed payment systems using Python, Go, PostgreSQL, Redis, Kafka, Microservices, Docker, and AWS. Experience with high-throughput REST APIs and idempotent ledgers. About the Role
+
+We are seeking a highly motivated Backend Engineer to design, develop, maintain, and optimize scalable backend systems that power modern web and mobile applications. The ideal candidate will have experience building robust APIs, distributed systems, cloud-native services, and data-driven applications.
+
+The Backend Engineer will collaborate with product managers, frontend developers, DevOps engineers, QA teams, and stakeholders to deliver reliable software solutions.
+
+Key Responsibilities
+Backend Development
+Design and develop scalable backend applications.
+Build RESTful APIs and microservices.
+Implement business logic efficiently.
+Develop reusable components.
+Maintain coding standards.
+Optimize application performance.
+Design application architecture.
+Implement service integrations.
+Develop backend frameworks.
+Ensure code quality.
+API Development
+Create REST APIs.
+Develop GraphQL APIs.
+Maintain API documentation.
+Handle API versioning.
+Implement authentication mechanisms.
+Create authorization layers.
+Design API contracts.
+Integrate third-party APIs.
+Monitor API performance.
+Optimize API response times.
+
+Database Engineering
+Design normalized relational schemas in PostgreSQL.
+Write optimized SQL queries and tune slow execution plans.
+Manage database migrations safely in production.
+Implement Redis caching strategies for low-latency reads.
+Ensure transactional consistency and idempotent payment ledgers.
+Configure read replicas and connection pooling.
+Handle high-volume batch writes and archival pipelines.
+Implement optimistic and pessimistic locking where required.
+Ensure backup and disaster-recovery readiness.
+Support analytical query workloads without impacting OLTP paths.
+
+Distributed Systems & Messaging
+Architect event-driven workflows using Apache Kafka.
+Build fault-tolerant consumers with dead-letter queues and retries.
+Implement distributed locks, rate limiting, and circuit breakers.
+Prevent duplicate payment execution via idempotency keys.
+Handle backpressure across asynchronous worker pools.
+Design horizontally scalable stateless backend services.
+Manage service discovery and inter-service RPC timeouts.
+Ensure graceful degradation during downstream outages.
+Coordinate distributed transactions via Saga / outbox patterns.
+Profile tail latency (p95 / p99) under peak payment traffic.
+
+Cloud Infrastructure & DevOps
+Containerize services cleanly with multi-stage Docker builds.
+Deploy and scale workloads on Kubernetes clusters.
+Automate CI/CD pipelines with GitHub Actions and Jenkins.
+Provision infrastructure as code using Terraform.
+Manage IAM roles, secrets, and VPC networking on AWS / GCP / Azure.
+Configure zero-downtime rolling and blue-green deployments.
+Maintain structured logging, metrics, and distributed tracing.
+Set up alerting SLOs and automated incident runbooks.
+Optimize cloud compute, storage, and egress costs.
+Conduct capacity planning and load testing before peak events.
+
+Security & Compliance
+Apply OWASP API Top 10 best practices across every endpoint.
+Implement JWT, OAuth2, and mutual TLS service-to-service auth.
+Enforce role-based access control (RBAC) and least privilege.
+Encrypt sensitive PII and financial tokens in transit and at rest.
+Sanitize inputs, validate payloads strictly, and prevent injection.
+Maintain tamper-evident audit logs for financial operations.
+Rotate credentials, webhook secrets, and signing keys safely.
+Participate in threat modeling and periodic security audits.
+Ensure strict PCI-DSS and data-privacy compliance in payments.
+Follow secure coding and dependency vulnerability scanning practices.
+
+Testing, Reliability & Collaboration
+Write comprehensive unit, integration, and contract tests.
+Build deterministic mocks for external payment gateways and webhooks.
+Conduct thorough peer code reviews focused on correctness and clarity.
+Participate in architecture RFCs and technical design reviews.
+Mentor junior engineers and share debugging best practices.
+Partner closely with Product, Frontend, Mobile, and Data teams.
+Document APIs, system diagrams, and operational runbooks.
+Lead blameless postmortems and drive systemic reliability fixes.
+Participate in rotating on-call schedules with clear escalation paths.
+Continuously simplify legacy bottlenecks without breaking SLA contracts.
+
+Preferred Qualifications
+3-6+ years of hands-on experience building production backend systems.
+Strong proficiency in Python (FastAPI / Django) and/or Go.
+Deep knowledge of PostgreSQL, Redis, and asynchronous messaging (Kafka).
+Proven experience running containerized microservices in Kubernetes on AWS.
+Solid foundation in data structures, algorithms, concurrency, and system design.
+Bachelor's or Master's degree in Computer Science or equivalent practical experience.
+
+Tech Stack Summary
+Languages & Frameworks
+
+✅ Python
+✅ Go
+✅ FastAPI
+✅ REST & GraphQL APIs
+✅ Microservices
+
+Cloud & Containers
+
+✅ AWS
+✅ Azure
+✅ GCP
+✅ Kubernetes
+✅ Docker
+
+Databases
+
+✅ PostgreSQL
+✅ MySQL
+✅ MongoDB
+✅ Redis
+
+DevOps
+
+✅ Git
+✅ Jenkins
+✅ GitHub Actions
+✅ Terraform
+✅ Monitoring
+
+Security
+
+✅ OWASP
+✅ JWT
+✅ OAuth2
+✅ Secure Coding""",
     },
     {
         "company": "Microsoft",
