@@ -39,13 +39,41 @@ class BiEncoderEmbeddingEngine:
     def is_neural(self) -> bool:
         return self._load_model()
 
+    _CHUNK_CHARS = 1500
+    _MAX_CHUNKS = 64
+
+    @staticmethod
+    def _mean_pool_normalized(vectors: List[List[float]]) -> List[float]:
+        """Average chunk embeddings and L2-normalize to unit length."""
+        if len(vectors) == 1:
+            return vectors[0]
+        dim = len(vectors[0])
+        if dim == 0:
+            return []
+        inv_n = 1.0 / len(vectors)
+        pooled = [sum(vec[idx] for vec in vectors) * inv_n for idx in range(dim)]
+        norm = math.sqrt(sum(v * v for v in pooled))
+        if norm > 0.0:
+            pooled = [v / norm for v in pooled]
+        return pooled
+
     def _get_cached_or_encode(self, text: str) -> Optional[List[float]]:
-        snippet = text[:1500]
-        key = hashlib.md5(snippet.encode("utf-8")).hexdigest()
+        clean = (text or "").strip()
+        if not clean:
+            return None
+        key = hashlib.md5(clean.encode("utf-8", errors="replace")).hexdigest()
         if key in self._vec_cache:
             return self._vec_cache[key]
         if self._load_model() and self._model is not None:
-            vec = self._model.encode([snippet], normalize_embeddings=True)[0].tolist()
+            limit = self._CHUNK_CHARS * self._MAX_CHUNKS
+            capped = clean[:limit]
+            chunks = [
+                capped[i:i + self._CHUNK_CHARS]
+                for i in range(0, len(capped), self._CHUNK_CHARS)
+            ]
+            encoded = self._model.encode(chunks, normalize_embeddings=True)
+            chunk_vecs = [v.tolist() if hasattr(v, "tolist") else list(v) for v in encoded]
+            vec = self._mean_pool_normalized(chunk_vecs)
             if len(self._vec_cache) > 1000:
                 self._vec_cache.clear()
             self._vec_cache[key] = vec
@@ -82,21 +110,31 @@ class BiEncoderEmbeddingEngine:
         return tokens, norm
 
     @staticmethod
+    def lexical_cosine_tokens(
+        tokens_a: Counter,
+        norm_a: float,
+        tokens_b: Counter,
+        norm_b: float,
+    ) -> float:
+        """Compute TF cosine similarity from two precomputed token-frequency vectors."""
+        if not tokens_a or norm_a == 0.0 or not tokens_b or norm_b == 0.0:
+            return 0.0
+        common = set(tokens_a.keys()) & set(tokens_b.keys())
+        dot = sum(tokens_a[t] * tokens_b[t] for t in common)
+        return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+
+    @classmethod
     def lexical_cosine_precomputed(
-        tokens_a: Counter, norm_a: float, text_b: str
+        cls,
+        tokens_a: Counter,
+        norm_a: float,
+        text_b: str,
     ) -> float:
         """Compute TF cosine similarity using precomputed candidate tokens and norm."""
         if not tokens_a or norm_a == 0.0 or not text_b:
             return 0.0
-        tokens_b = Counter(re.findall(r"[a-z0-9+#.]{2,}", text_b.lower()))
-        if not tokens_b:
-            return 0.0
-        common = set(tokens_a.keys()) & set(tokens_b.keys())
-        dot = sum(tokens_a[t] * tokens_b[t] for t in common)
-        norm_b = math.sqrt(sum(v * v for v in tokens_b.values()))
-        if norm_b == 0.0:
-            return 0.0
-        return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+        tokens_b, norm_b = cls.tokenize_lexical(text_b)
+        return cls.lexical_cosine_tokens(tokens_a, norm_a, tokens_b, norm_b)
 
     @classmethod
     def lexical_cosine(cls, text_a: str, text_b: str) -> float:

@@ -1132,11 +1132,11 @@ export default function ExplorePage() {
               animate={{ opacity: 1, scale: 1, y: 0 }}
               exit={{ opacity: 0, scale: 0.96, y: 10 }}
               transition={{ type: "spring", stiffness: 360, damping: 28 }}
-              className="w-full max-w-3xl"
+              className="w-full max-w-3xl min-w-0"
             >
-              <Card className="w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
-            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
-              <div className="space-y-1.5 pr-2">
+              <Card className="w-full max-h-[90vh] flex flex-col overflow-hidden shadow-2xl border border-slate-200">
+            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 px-6 pt-6 pb-5 shrink-0">
+              <div className="space-y-1.5 pr-2 min-w-0 max-w-full">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="indigo">{selected.source_name}</Badge>
                   {appliedJobIds.has(selected.job_id) && (
@@ -1147,7 +1147,7 @@ export default function ExplorePage() {
                       <Badge variant="default">Viewed in Tracker</Badge>
                     )}
                 </div>
-                <h2 className="text-xl font-extrabold text-brand-slate tracking-tight">
+                <h2 className="text-xl font-extrabold text-brand-slate tracking-tight [overflow-wrap:anywhere]">
                   {selected.title}
                 </h2>
                 <p className="text-sm text-brand-muted">
@@ -1206,7 +1206,8 @@ export default function ExplorePage() {
               </div>
             </div>
 
-            {/* Best Match & ATS Breakdown */}
+            <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden px-6 py-5 space-y-6">
+              {/* Best Match & ATS Breakdown */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
                 <p className="text-[11px] font-semibold text-emerald-800 uppercase tracking-wider">
@@ -1295,9 +1296,9 @@ export default function ExplorePage() {
             </div>
 
             {/* Job Description */}
-            <div className="space-y-2">
+            <div className="space-y-2 min-w-0">
               <h4 className="text-sm font-bold text-brand-slate">Job Description</h4>
-              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line">
+              <p className="text-sm text-slate-600 leading-relaxed whitespace-pre-line [overflow-wrap:anywhere] max-w-full">
                 {selected.description}
               </p>
             </div>
@@ -1315,6 +1316,7 @@ export default function ExplorePage() {
                 <BrainCircuit className="w-4 h-4" />
                 Open {selected.company_name} Interview Prep
               </button>
+            </div>
             </div>
               </Card>
             </motion.div>

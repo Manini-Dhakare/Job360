@@ -28,7 +28,7 @@ from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
 from app.modules.customizer.models import CustomizedResume
-from app.modules.jobs.aggregators import strip_html
+from app.modules.jobs.aggregators import extract_required_yoe, strip_html
 from app.modules.jobs.models import Company, Job
 from app.modules.matching.service import (
     MatchingService,
@@ -1139,12 +1139,17 @@ async def create_custom_job_for_customizer(
     dedup_raw = f"{clean_company.lower()}|{clean_title.lower()}|{clean_location.lower()}|{str(current_user.user_id)[:8]}"
     dedup_hash = hashlib.md5(dedup_raw.encode("utf-8")).hexdigest()
 
+    resolved_yoe = (
+        max(0, min(20, int(payload.min_yoe)))
+        if payload.min_yoe and int(payload.min_yoe) > 0
+        else extract_required_yoe(clean_title, full_description)
+    )
     existing_job_res = await db.execute(select(Job).where(Job.deduplication_hash == dedup_hash))
     job_obj = existing_job_res.scalar_one_or_none()
     if job_obj:
         job_obj.description = full_description
         job_obj.is_remote = bool(payload.is_remote)
-        job_obj.min_yoe = max(0, int(payload.min_yoe or 0))
+        job_obj.min_yoe = resolved_yoe
         if payload.source_url and payload.source_url.strip():
             job_obj.source_url = payload.source_url.strip()
     else:
@@ -1155,7 +1160,7 @@ async def create_custom_job_for_customizer(
             description=full_description,
             location=clean_location,
             is_remote=bool(payload.is_remote),
-            min_yoe=max(0, int(payload.min_yoe or 0)),
+            min_yoe=resolved_yoe,
             source_url=(payload.source_url or "").strip() or f"https://www.google.com/search?q={clean_company}+{clean_title}",
             source_platform="Custom Job",
             deduplication_hash=dedup_hash,

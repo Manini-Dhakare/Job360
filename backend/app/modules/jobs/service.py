@@ -3,15 +3,21 @@ import hashlib
 import math
 import os
 import re
+from collections import OrderedDict
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.modules.auth.models import User
-from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, strip_html
+from app.modules.jobs.aggregators import (
+    collect_all_india_jobs,
+    extract_required_yoe,
+    is_india_job,
+    strip_html,
+)
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
 from app.modules.matching.service import (
     MatchingService,
@@ -501,6 +507,112 @@ _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
 _MAX_CANDIDATE_SCAN = 1500
+_SEARCH_CACHE_TTL = timedelta(minutes=3)
+_SEARCH_CACHE_MAX = 128
+# Cache entry: (cached_at, auto_synced, mode, payload, page_memo)
+_SEARCH_RESULTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, int, str, List[Any], Dict[Tuple[int, int], List[dict]]]]" = OrderedDict()
+
+
+def _candidate_cache_fingerprint(user: User, profile: Optional[Any], resume: Optional[Any]) -> str:
+    """Build a deterministic fingerprint covering every user/profile/resume scoring input."""
+    edu_rows = getattr(profile, "_education_rows", None) or [] if profile else []
+    edu_sig = tuple(
+        (
+            (getattr(e, "degree", None) or "").strip().lower(),
+            (getattr(e, "field_of_study", None) or "").strip().lower(),
+            (getattr(e, "institution", None) or "").strip().lower(),
+        )
+        for e in edu_rows
+    )
+    prof_sig = (
+        (
+            profile.target_role or "",
+            str(profile.yoe) if profile.yoe is not None else "",
+            profile.location or "",
+            profile.remote_pref or "",
+            tuple(str(s) for s in (profile.skills or [])),
+            edu_sig,
+        )
+        if profile
+        else ()
+    )
+    if resume:
+        raw_txt = resume.raw_text or ""
+        raw_hash = hashlib.md5(raw_txt.encode("utf-8", errors="replace")).hexdigest()
+        parsed = resume.parsed_json or {}
+        res_sig = (
+            str(resume.resume_id),
+            len(raw_txt),
+            raw_hash,
+            parsed.get("ats", {}).get("ats_score"),
+            tuple(str(s) for s in parsed.get("skills", [])),
+        )
+    else:
+        res_sig = ()
+    blob = repr((str(user.user_id), prof_sig, res_sig))
+    return hashlib.md5(blob.encode("utf-8", errors="replace")).hexdigest()
+
+
+async def _catalog_fingerprint(db: AsyncSession) -> Tuple[Any, ...]:
+    """Read a fast aggregate signature of ACTIVE jobs so sync/edits bust pagination cache."""
+    row = (
+        await db.execute(
+            select(
+                func.count(Job.job_id),
+                func.max(Job.synced_at),
+                func.max(Job.posted_at),
+                func.coalesce(func.sum(Job.min_yoe), 0),
+            ).where(Job.status == "ACTIVE")
+        )
+    ).first()
+    bind = db.get_bind()
+    bind_id = id(bind) if bind is not None else 0
+    if not row:
+        return (bind_id, 0, None, None, 0)
+    return (
+        bind_id,
+        int(row[0] or 0),
+        row[1].isoformat() if row[1] else None,
+        row[2].isoformat() if row[2] else None,
+        int(row[3] or 0),
+    )
+
+
+def _build_base_job_item(
+    job: Job,
+    company_name: str,
+    source_name: str,
+    scores: Dict[str, Any],
+) -> Dict[str, Any]:
+    """Assemble lightweight job result with unstripped description for lazy page rendering."""
+    return {
+        "job_id": str(job.job_id),
+        "title": job.title,
+        "company_id": str(job.company_id) if job.company_id else None,
+        "company_name": company_name,
+        "source_name": source_name,
+        "source_url": job.source_url,
+        "location": job.location,
+        "is_remote": bool(job.is_remote),
+        "min_yoe": job.min_yoe,
+        "salary_min": float(job.salary_min) if job.salary_min else None,
+        "salary_max": float(job.salary_max) if job.salary_max else None,
+        "_raw_desc": job.description,
+        "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+        **scores,
+    }
+
+
+def _materialize_page_items(items: List[Dict[str, Any]], saved_ids: set[str]) -> List[dict]:
+    """Strip HTML and resolve current bookmark status only for the paginated slice."""
+    out: List[dict] = []
+    for item in items:
+        clean = {k: v for k, v in item.items() if k != "_raw_desc"}
+        if "description" not in clean:
+            clean["description"] = strip_html(item.get("_raw_desc") or "")
+        clean["is_saved"] = item["job_id"] in saved_ids
+        out.append(clean)
+    return out
 
 
 class JobService:
@@ -616,34 +728,57 @@ class JobService:
                 break
 
         inserted = 0
+        seen_hashes: set[str] = set()
         for item in items_to_insert:
-            loc = item.get("location") or ""
-            title = item.get("title") or ""
+            loc = (item.get("location") or "").strip()
+            title = (item.get("title") or "").strip()
             desc = item.get("description") or ""
-            if not is_india_job(loc, title, desc):
+            if not title or not is_india_job(loc, title, desc):
                 continue
 
-            d_hash = make_dedup_hash(item["company"], title, loc)
+            company_raw = (item.get("company") or "Company").strip()[:255] or "Company"
+            source_raw = (item.get("source_name") or "API").strip()[:100] or "API"
+            raw_yoe = item.get("min_yoe")
+            resolved_yoe = (
+                max(0, min(20, int(raw_yoe)))
+                if raw_yoe is not None
+                else extract_required_yoe(title, desc)
+            )
+            d_hash = make_dedup_hash(company_raw, title, loc)
+            if d_hash in seen_hashes:
+                continue
+            seen_hashes.add(d_hash)
+
             dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
-            if dup.scalar_one_or_none():
+            existing_job = dup.scalar_one_or_none()
+            if existing_job is not None:
+                changed = False
+                if desc and len(desc) > len(existing_job.description or ""):
+                    existing_job.description = desc
+                    changed = True
+                if existing_job.min_yoe != resolved_yoe:
+                    existing_job.min_yoe = resolved_yoe
+                    changed = True
+                if changed:
+                    existing_job.synced_at = datetime.utcnow()
                 continue
 
-            company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
-            source = await _get_or_create_source(db, item["source_name"], item.get("source_type", "API"))
+            company = await _get_or_create_company(db, company_raw, (item.get("domain") or "")[:255])
+            source = await _get_or_create_source(db, source_raw, item.get("source_type", "API"))
             db.add(
                 Job(
                     company_id=company.company_id,
                     source_id=source.source_id,
                     title=title[:255],
-                    company_name=item["company"][:255],
+                    company_name=company_raw,
                     description=desc or title,
                     location=loc[:255],
                     is_remote=bool(item.get("is_remote")),
-                    min_yoe=2,
+                    min_yoe=resolved_yoe,
                     salary_min=item.get("salary_min"),
                     salary_max=item.get("salary_max"),
-                    source_url=item["source_url"][:1000],
-                    source_platform=item["source_name"][:100],
+                    source_url=(item.get("source_url") or "")[:1000],
+                    source_platform=source_raw,
                     deduplication_hash=d_hash,
                     status="ACTIVE",
                     posted_at=item.get("posted_at") or datetime.utcnow(),
@@ -652,8 +787,9 @@ class JobService:
             )
             inserted += 1
 
-        if inserted:
+        if inserted or seen_hashes:
             await db.commit()
+            _SEARCH_RESULTS_CACHE.clear()
         await JobService.expire_stale_jobs(db, days=90)
         return inserted
 
@@ -667,6 +803,8 @@ class JobService:
         db: AsyncSession,
         location: Optional[str],
         remote: Optional[bool],
+        query: Optional[str] = None,
+        source_filter: Optional[str] = None,
     ):
         stmt = (
             select(Job, Company, JobSource)
@@ -680,6 +818,24 @@ class JobService:
             loc_terms = [part.strip() for part in re.split(r"[,/]", location) if part.strip()]
             if loc_terms:
                 stmt = stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
+        if query and query.strip():
+            q_trim = query.strip()
+            stmt = stmt.where(
+                or_(
+                    Job.title.ilike(f"%{q_trim}%"),
+                    Job.company_name.ilike(f"%{q_trim}%"),
+                    Job.description.ilike(f"%{q_trim}%"),
+                    Company.name.ilike(f"%{q_trim}%"),
+                )
+            )
+        if source_filter and source_filter.strip():
+            src_trim = source_filter.strip()
+            stmt = stmt.where(
+                or_(
+                    Job.source_platform.ilike(f"%{src_trim}%"),
+                    JobSource.source_name.ilike(f"%{src_trim}%"),
+                )
+            )
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
         res = await db.execute(stmt)
         return res.all()
@@ -714,6 +870,79 @@ class JobService:
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
+        min_score_val = float(min_score or 0.0)
+        safe_page_size = max(1, min(100, page_size))
+
+        cand_fp = _candidate_cache_fingerprint(user, profile, resume)
+        cat_fp = await _catalog_fingerprint(db)
+        cache_key = (
+            cand_fp,
+            cat_fp,
+            q_low,
+            tuple(loc_terms),
+            bool(remote) if remote is not None else None,
+            src_low,
+            min_score_val,
+            sort_by,
+            bool(india_only),
+            bool(match_roles),
+        )
+
+        saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
+        saved_ids = {str(jid) for jid in saved_res.scalars().all()}
+
+        cached_entry = _SEARCH_RESULTS_CACHE.get(cache_key)
+        if cached_entry is not None and (now - cached_entry[0]) <= _SEARCH_CACHE_TTL:
+            _SEARCH_RESULTS_CACHE.move_to_end(cache_key)
+            _, cached_auto_synced, mode, cached_payload, page_memo = cached_entry
+            total = len(cached_payload)
+            total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+            safe_page = max(1, min(page, total_pages))
+            start = (safe_page - 1) * safe_page_size
+            slice_key = (start, safe_page_size)
+
+            if mode == "scored":
+                raw_slice = cached_payload[start : start + safe_page_size]
+                page_items = _materialize_page_items(raw_slice, saved_ids)
+                return {
+                    "jobs": page_items,
+                    "total": total,
+                    "page": safe_page,
+                    "page_size": safe_page_size,
+                    "total_pages": total_pages,
+                    "target_roles": target_roles,
+                    "auto_synced": cached_auto_synced,
+                }
+
+            # Lazy recent-sort mode: only score & strip HTML for uncached page slices
+            memo_slice = page_memo.get(slice_key)
+            if memo_slice is None:
+                candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+                memo_slice = []
+                for job, company_name, source_name in cached_payload[start : start + safe_page_size]:
+                    scores = compute_job_scores(
+                        job.title,
+                        job.description,
+                        job.location,
+                        bool(job.is_remote),
+                        job.min_yoe or 0,
+                        profile,
+                        resume,
+                        use_neural=False,
+                        candidate_context=candidate_ctx,
+                    )
+                    memo_slice.append(_build_base_job_item(job, company_name, source_name, scores))
+                page_memo[slice_key] = memo_slice
+
+            return {
+                "jobs": _materialize_page_items(memo_slice, saved_ids),
+                "total": total,
+                "page": safe_page,
+                "page_size": safe_page_size,
+                "total_pages": total_pages,
+                "target_roles": target_roles,
+                "auto_synced": cached_auto_synced,
+            }
 
         def _filter_rows(raw_rows):
             matched = []
@@ -736,7 +965,9 @@ class JobService:
                 matched.append((job, company_name, source_name))
             return matched
 
-        rows = await JobService._fetch_candidate_rows(db, location, remote)
+        rows = await JobService._fetch_candidate_rows(
+            db, location, remote, query=query, source_filter=source_filter
+        )
         filtered = _filter_rows(rows)
 
         auto_synced = 0
@@ -744,13 +975,67 @@ class JobService:
             sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
-                rows = await JobService._fetch_candidate_rows(db, location, remote)
+                cat_fp = await _catalog_fingerprint(db)
+                cache_key = (
+                    cand_fp,
+                    cat_fp,
+                    q_low,
+                    tuple(loc_terms),
+                    bool(remote) if remote is not None else None,
+                    src_low,
+                    min_score_val,
+                    sort_by,
+                    bool(india_only),
+                    bool(match_roles),
+                )
+                rows = await JobService._fetch_candidate_rows(
+                    db, location, remote, query=query, source_filter=source_filter
+                )
                 filtered = _filter_rows(rows)
 
-        saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
-        saved_ids = {str(jid) for jid in saved_res.scalars().all()}
-
         candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+
+        if sort_by == "recent" and min_score_val <= 0.0:
+            filtered.sort(
+                key=lambda tup: tup[0].posted_at.isoformat() if tup[0].posted_at else "",
+                reverse=True,
+            )
+            total = len(filtered)
+            total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+            safe_page = max(1, min(page, total_pages))
+            start = (safe_page - 1) * safe_page_size
+            slice_key = (start, safe_page_size)
+
+            scored_slice: List[dict] = []
+            for job, company_name, source_name in filtered[start : start + safe_page_size]:
+                scores = compute_job_scores(
+                    job.title,
+                    job.description,
+                    job.location,
+                    bool(job.is_remote),
+                    job.min_yoe or 0,
+                    profile,
+                    resume,
+                    use_neural=False,
+                    candidate_context=candidate_ctx,
+                )
+                scored_slice.append(_build_base_job_item(job, company_name, source_name, scores))
+
+            page_memo: Dict[Tuple[int, int], List[dict]] = {slice_key: scored_slice}
+            if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+                _SEARCH_RESULTS_CACHE.popitem(last=False)
+            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "recent", filtered, page_memo)
+
+            return {
+                "jobs": _materialize_page_items(scored_slice, saved_ids),
+                "total": total,
+                "page": safe_page,
+                "page_size": safe_page_size,
+                "total_pages": total_pages,
+                "target_roles": target_roles,
+                "auto_synced": auto_synced,
+            }
+
         scored: List[dict] = []
         for job, company_name, source_name in filtered:
             scores = compute_job_scores(
@@ -764,28 +1049,9 @@ class JobService:
                 use_neural=False,
                 candidate_context=candidate_ctx,
             )
-            if scores["best_match_score"] < min_score:
+            if scores["best_match_score"] < min_score_val:
                 continue
-
-            scored.append(
-                {
-                    "job_id": str(job.job_id),
-                    "title": job.title,
-                    "company_id": str(job.company_id) if job.company_id else None,
-                    "company_name": company_name,
-                    "source_name": source_name,
-                    "source_url": job.source_url,
-                    "location": job.location,
-                    "is_remote": bool(job.is_remote),
-                    "min_yoe": job.min_yoe,
-                    "salary_min": float(job.salary_min) if job.salary_min else None,
-                    "salary_max": float(job.salary_max) if job.salary_max else None,
-                    "description": strip_html(job.description),
-                    "posted_at": job.posted_at.isoformat() if job.posted_at else None,
-                    "is_saved": str(job.job_id) in saved_ids,
-                    **scores,
-                }
-            )
+            scored.append(_build_base_job_item(job, company_name, source_name, scores))
 
         if sort_by == "ats_score":
             scored.sort(key=lambda x: x["ats_score"], reverse=True)
@@ -794,12 +1060,15 @@ class JobService:
         else:
             scored.sort(key=lambda x: x["best_match_score"], reverse=True)
 
+        if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+            _SEARCH_RESULTS_CACHE.popitem(last=False)
+        _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "scored", scored, {})
+
         total = len(scored)
-        safe_page_size = max(1, min(100, page_size))
         total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
         safe_page = max(1, min(page, total_pages))
         start = (safe_page - 1) * safe_page_size
-        page_items = scored[start : start + safe_page_size]
+        page_items = _materialize_page_items(scored[start : start + safe_page_size], saved_ids)
 
         return {
             "jobs": page_items,

@@ -1,8 +1,9 @@
 """AI Job Matching & Tri-Score Engine (Module 4 - PDF Section 10.3)"""
 import asyncio
+import hashlib
 import re
-from collections import Counter
-from dataclasses import dataclass
+from collections import Counter, OrderedDict
+from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -271,6 +272,61 @@ class CandidateMatchContext:
     location_parts: Tuple[str, ...] = ()
     lexical_tokens: Optional[Counter] = None
     lexical_norm: float = 0.0
+    _skill_check_cache: Dict[str, bool] = field(default_factory=dict, compare=False, repr=False)
+
+
+@dataclass
+class _ParsedJobFeatures:
+    """Cached job-side extracted skills, education requirement, and lexical vector."""
+
+    jd_skills: List[str]
+    explicit_jd_low: FrozenSet[str]
+    req_edu_tier: int
+    req_edu_fields: FrozenSet[str]
+    lexical_tokens: Optional[Counter] = None
+    lexical_norm: float = 0.0
+
+
+_MAX_PARSED_JOB_CACHE = 2500
+_PARSED_JOB_CACHE: "OrderedDict[str, _ParsedJobFeatures]" = OrderedDict()
+
+
+def _get_parsed_job_features(
+    job_title: str,
+    job_description: str,
+    need_lexical: bool,
+) -> _ParsedJobFeatures:
+    """Extract and cache deterministic job-side signals keyed by title+description hash."""
+    raw_key = f"{job_title or ''}\0{job_description or ''}"
+    cache_key = hashlib.md5(raw_key.encode("utf-8", errors="replace")).hexdigest()
+    cached = _PARSED_JOB_CACHE.get(cache_key)
+    if cached is not None:
+        _PARSED_JOB_CACHE.move_to_end(cache_key)
+        if need_lexical and cached.lexical_tokens is None:
+            tokens, norm = embedding_engine.tokenize_lexical(f"{job_title}\n{job_description}")
+            cached.lexical_tokens = tokens
+            cached.lexical_norm = norm
+        return cached
+
+    jd_skills, explicit_jd_low = extract_job_skills_detailed(job_title, job_description)
+    req_edu_tier, req_edu_fields = _extract_job_education(job_title, job_description)
+    lex_tokens: Optional[Counter] = None
+    lex_norm = 0.0
+    if need_lexical:
+        lex_tokens, lex_norm = embedding_engine.tokenize_lexical(f"{job_title}\n{job_description}")
+
+    feat = _ParsedJobFeatures(
+        jd_skills=jd_skills,
+        explicit_jd_low=frozenset(explicit_jd_low),
+        req_edu_tier=req_edu_tier,
+        req_edu_fields=req_edu_fields,
+        lexical_tokens=lex_tokens,
+        lexical_norm=lex_norm,
+    )
+    if len(_PARSED_JOB_CACHE) >= _MAX_PARSED_JOB_CACHE:
+        _PARSED_JOB_CACHE.popitem(last=False)
+    _PARSED_JOB_CACHE[cache_key] = feat
+    return feat
 
 
 def build_candidate_match_context(
@@ -391,7 +447,14 @@ def compute_job_scores(
     ctx = candidate_context or build_candidate_match_context(
         profile, resume, precompute_lexical=not use_neural
     )
-    jd_skills, explicit_jd_low = extract_job_skills_detailed(job_title, job_description)
+    need_lexical = bool(
+        ctx.comparison_text.strip()
+        and not (use_neural and ctx.resume_text.strip())
+        and ctx.lexical_tokens is not None
+    )
+    job_feat = _get_parsed_job_features(job_title, job_description, need_lexical=need_lexical)
+    jd_skills = job_feat.jd_skills
+    explicit_jd_low = job_feat.explicit_jd_low
     raw_text = ctx.raw_text
     candidate_skills = ctx.candidate_skills
     candidate_set = ctx.candidate_set
@@ -406,7 +469,14 @@ def compute_job_scores(
             s_canon = SKILL_ALIASES.get(s_low, s).lower()
             w = _skill_weight(s, is_explicit=(s_low in explicit_jd_low))
             total_weight += w
-            if s_low in candidate_set or s_canon in candidate_set or (raw_text and skill_in_text(s, raw_text)):
+            in_cand = s_low in candidate_set or s_canon in candidate_set
+            if not in_cand and raw_text:
+                cached_hit = ctx._skill_check_cache.get(s_low)
+                if cached_hit is None:
+                    cached_hit = skill_in_text(s, raw_text)
+                    ctx._skill_check_cache[s_low] = cached_hit
+                in_cand = cached_hit
+            if in_cand:
                 matched.append(s)
                 matched_weight += w
             else:
@@ -426,8 +496,7 @@ def compute_job_scores(
         s_yoe = max(35.0, (cand_yoe / req_yoe) * 100.0)
 
     # Education & Location fit (S_edu, S_loc)
-    req_edu_tier, req_edu_fields = _extract_job_education(job_title, job_description)
-    s_edu = _score_education(ctx.edu_tier, ctx.edu_fields, req_edu_tier, req_edu_fields)
+    s_edu = _score_education(ctx.edu_tier, ctx.edu_fields, job_feat.req_edu_tier, job_feat.req_edu_fields)
     if job_is_remote and (not profile or profile.remote_pref == "REMOTE"):
         s_loc = 100.0
     elif profile and profile.location and job_location:
@@ -439,16 +508,17 @@ def compute_job_scores(
 
     # Role & semantic similarity via PyTorch Bi-Encoder (PDF Section 10.3: CosSim(V_res, V_jd))
     # Use fast lexical cosine during bulk search/recommendation so CPU inference never blocks the event loop.
-    job_text = f"{job_title}\n{job_description}"
     if not ctx.comparison_text.strip():
         semantic_sim = 0.0
     elif use_neural and ctx.resume_text.strip():
+        job_text = f"{job_title}\n{job_description}"
         semantic_sim = embedding_engine.semantic_similarity(ctx.comparison_text, job_text)
-    elif ctx.lexical_tokens is not None:
-        semantic_sim = embedding_engine.lexical_cosine_precomputed(
-            ctx.lexical_tokens, ctx.lexical_norm, job_text
+    elif ctx.lexical_tokens is not None and job_feat.lexical_tokens is not None:
+        semantic_sim = embedding_engine.lexical_cosine_tokens(
+            ctx.lexical_tokens, ctx.lexical_norm, job_feat.lexical_tokens, job_feat.lexical_norm
         )
     else:
+        job_text = f"{job_title}\n{job_description}"
         semantic_sim = embedding_engine.lexical_cosine(ctx.comparison_text, job_text)
     cos_sim_pct = semantic_sim * 100.0
 

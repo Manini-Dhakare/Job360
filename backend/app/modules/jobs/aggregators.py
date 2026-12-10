@@ -140,8 +140,16 @@ LEVER_INDIA_BOARDS = (
     "hevodata",
 )
 
+_STYLE_SCRIPT_RE = re.compile(
+    r"<(script|style|noscript)[^>]*>.*?</\1>",
+    re.IGNORECASE | re.DOTALL,
+)
+_BLOCK_TAG_RE = re.compile(
+    r"<(?:br|p|div|li|tr|h[1-6]|ul|ol|section|article)\b[^>]*>|</(?:p|div|tr|h[1-6]|ul|ol|section|article)>",
+    re.IGNORECASE,
+)
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
-_WHITESPACE_RE = re.compile(r"[ \t]+")
+_WHITESPACE_RE = re.compile(r"[ \t\u00a0]+")
 _NEWLINE_RE = re.compile(r"\n{3,}")
 _RELATIVE_TIME_RE = re.compile(
     r"(\d+)\+?\s*(minute|min|hour|hr|day|week|month)s?\s*ago",
@@ -153,14 +161,215 @@ def strip_html(raw: Optional[str]) -> str:
     """Convert HTML (including double-escaped ATS entities) to clean plain text."""
     if not raw:
         return ""
-    text = html.unescape(html.unescape(raw))
-    text = re.sub(r"<(br|p|div|li|tr|h[1-6])[^>]*>", "\n", text, flags=re.IGNORECASE)
+    text = html.unescape(html.unescape(str(raw))).replace("\r\n", "\n").replace("\r", "\n")
+    text = _STYLE_SCRIPT_RE.sub(" ", text)
+    text = _BLOCK_TAG_RE.sub("\n", text)
     text = _HTML_TAG_RE.sub(" ", text)
     text = html.unescape(text)
     text = _WHITESPACE_RE.sub(" ", text)
     text = "\n".join(line.strip() for line in text.splitlines())
     text = _NEWLINE_RE.sub("\n\n", text)
     return text.strip()
+
+
+_WORD_NUMBERS: Dict[str, int] = {
+    "zero": 0,
+    "one": 1,
+    "two": 2,
+    "three": 3,
+    "four": 4,
+    "five": 5,
+    "six": 6,
+    "seven": 7,
+    "eight": 8,
+    "nine": 9,
+    "ten": 10,
+    "twelve": 12,
+}
+_NUM_TOK = r"(?:\d{1,2}(?:\.\d+)?|zero|one|two|three|four|five|six|seven|eight|nine|ten|twelve)"
+
+_YOE_RANGE_RE = re.compile(
+    rf"\b(?:at\s+least|atleast|min(?:imum)?\.?|with|have|having|around|approx(?:imately)?\.?|requires?)?\s*"
+    rf"({_NUM_TOK})\s*(?:-|–|—|to)\s*({_NUM_TOK})\s*\+?\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+_YOE_SINGLE_RE = re.compile(
+    rf"\b(?:at\s+least|atleast|min(?:imum)?\.?\s*(?:of)?|over|more\s+than|>\s*)?\s*"
+    rf"({_NUM_TOK})\s*(?:\+|plus)?[-\s]+(?:years?|yrs?)(?:'s|s')?\b",
+    re.IGNORECASE,
+)
+_YOE_COLON_RE = re.compile(
+    r"\b(?:experience|exp)\s*(?:required|level|needed)?\s*[:\-]\s*"
+    r"(\d{1,2})(?:\s*(?:-|–|to)\s*\d{1,2})?\s*\+?\s*(?:yrs?|years?)?\b",
+    re.IGNORECASE,
+)
+_YOE_MONTHS_RE = re.compile(
+    r"\b(\d{1,3})\s*(?:\+|(?:-|–|to)\s*\d{1,3})?\s*(?:months?|mos?)\s+"
+    r"(?:of\s+)?(?:[a-z0-9.+#/-]+\s+){0,4}(?:experience|exp)\b",
+    re.IGNORECASE,
+)
+_NON_EXP_AFTER_RE = re.compile(
+    r"^\s*(?:-\s*)?(?:of\s+)?(?:in\s+)?"
+    r"(?:contract(?:s)?|fixed[\s-]term\s+contract|bond(?:s)?|service\s+(?:bond|agreement)|agreement(?:s)?|"
+    r"lock[\s-]?in|warranty|guarantee|degree(?:s)?|bachelor(?:'s|s)?|master(?:'s|s)?|"
+    r"diploma|certification|course|program|bootcamp|mba|b\.?\s?tech|b\.?\s?e\.?|m\.?\s?tech|ph\.?\s?d|"
+    r"notice(?:\s+period)?|vesting|cliff|anniversary|milestone)\b",
+    re.IGNORECASE,
+)
+_NON_EXP_BEFORE_RE = re.compile(
+    r"(?:contract\s+(?:for|of|duration|term|period|length)\s*(?:of|:)?|"
+    r"bond\s+(?:for|of|duration|period|agreement)\s*(?:of|:)?|"
+    r"service\s+agreement\s+(?:for|of)|"
+    r"for\s+(?:over|more\s+than|nearly|almost)|"
+    r"over\s+the\s+(?:past|last)|"
+    r"founded|established|in\s+business(?:\s+for)?|"
+    r"serving\s+(?:customers|clients|users)\s+for)\s*$",
+    re.IGNORECASE,
+)
+_EXP_CUE_RE = re.compile(
+    r"\b(?:experience|exp|background|track\s+record|hands[\s-]on|career|working|professional|relevant|software|industry)\b",
+    re.IGNORECASE,
+)
+_PREFERRED_CUE_RE = re.compile(
+    r"\b(?:preferred|nice\s+to\s+have|good\s+to\s+have|bonus|desired|ideally|plus)\b",
+    re.IGNORECASE,
+)
+_MANDATORY_CUE_RE = re.compile(r"\b(?:required|must\s+have|minimum|min\.?|at\s+least)\b", re.IGNORECASE)
+_GENERAL_EXP_RE = re.compile(
+    r"\b(?:overall|total|relevant|professional|software|engineering|development|backend|frontend|"
+    r"full[\s-]?stack|data|industry|work|prior)\b",
+    re.IGNORECASE,
+)
+_SUBTOOL_AFTER_RE = re.compile(
+    r"^\s*(?:of\s+)?(?:experience\s+)?(?:in|with|using|on)\s+[a-z0-9.+#_-]+",
+    re.IGNORECASE,
+)
+_EXPLICIT_FRESHER_RE = re.compile(
+    r"\b(?:freshers?|no\s+(?:prior\s+)?experience\s+(?:required|needed)|entry[\s-]level|"
+    r"new\s+grad(?:uate)?|graduate\s+(?:trainee|engineer|program)|campus\s+hire)\b",
+    re.IGNORECASE,
+)
+_TITLE_ZERO_RE = re.compile(
+    r"\b(?:intern|internship|trainee|apprentice|fresher|new\s+grad|graduate|entry[\s-]level|associate|junior|jr\.?)\b",
+    re.IGNORECASE,
+)
+_TITLE_EXEC_RE = re.compile(
+    r"\b(?:staff|principal|architect|distinguished|director|vp|vice\s+president|head\s+of)\b",
+    re.IGNORECASE,
+)
+_TITLE_SENIOR_RE = re.compile(
+    r"\b(?:senior|sr\.?|tech\s+lead|team\s+lead|engineering\s+manager|sde[\s-]?(?:iii|3))\b",
+    re.IGNORECASE,
+)
+_TITLE_MID_RE = re.compile(
+    r"\b(?:sde[\s-]?(?:ii|2)|engineer[\s-]?(?:ii|2)|mid[\s-]?level|manager)\b",
+    re.IGNORECASE,
+)
+
+
+def _parse_num_token(tok: str) -> Optional[int]:
+    low = (tok or "").strip().lower()
+    if low in _WORD_NUMBERS:
+        return _WORD_NUMBERS[low]
+    try:
+        val = int(float(low))
+        return val if 0 <= val <= 20 else None
+    except ValueError:
+        return None
+
+
+def extract_required_yoe(
+    title: str = "",
+    description: str = "",
+    explicit_months: Optional[int] = None,
+) -> int:
+    """Extract minimum required years of experience from structured fields, JD text, or title."""
+    if explicit_months is not None and explicit_months > 0:
+        return max(0, min(20, int(explicit_months) // 12))
+
+    combined = f"{title or ''}\n{description or ''}"
+    # Ranked candidates: (is_mandatory, is_general, years)
+    candidates: List[Tuple[bool, bool, int]] = []
+    consumed_spans: List[Tuple[int, int]] = []
+
+    def _is_excluded(start: int, end: int) -> bool:
+        before = combined[max(0, start - 45):start]
+        after = combined[end:min(len(combined), end + 35)]
+        return bool(_NON_EXP_BEFORE_RE.search(before) or _NON_EXP_AFTER_RE.search(after))
+
+    def _classify_match(start: int, end: int, val: int, has_strong_cue: bool) -> None:
+        if _is_excluded(start, end):
+            return
+        window = combined[max(0, start - 55):min(len(combined), end + 55)]
+        if not has_strong_cue and not _EXP_CUE_RE.search(window):
+            return
+        pref_ctx = combined[max(0, start - 35):min(len(combined), end + 45)]
+        is_mandatory = not (
+            bool(_PREFERRED_CUE_RE.search(pref_ctx)) and not bool(_MANDATORY_CUE_RE.search(pref_ctx))
+        )
+        after = combined[end:min(len(combined), end + 45)]
+        is_general = bool(_GENERAL_EXP_RE.search(window)) or not bool(_SUBTOOL_AFTER_RE.search(after))
+        candidates.append((is_mandatory, is_general, val))
+
+    for m in _YOE_RANGE_RE.finditer(combined):
+        low_val = _parse_num_token(m.group(1))
+        high_val = _parse_num_token(m.group(2))
+        if low_val is None or high_val is None or low_val > high_val:
+            continue
+        consumed_spans.append(m.span())
+        _classify_match(m.start(), m.end(), low_val, has_strong_cue=True)
+
+    for m in _YOE_SINGLE_RE.finditer(combined):
+        if any(not (m.end() <= s or m.start() >= e) for s, e in consumed_spans):
+            continue
+        val = _parse_num_token(m.group(1))
+        if val is None:
+            continue
+        raw_match = m.group(0).lower()
+        strong = "+" in raw_match or "plus" in raw_match or "least" in raw_match or "min" in raw_match or ">" in raw_match
+        consumed_spans.append(m.span())
+        _classify_match(m.start(), m.end(), val, has_strong_cue=strong)
+
+    for m in _YOE_COLON_RE.finditer(combined):
+        if any(not (m.end() <= s or m.start() >= e) for s, e in consumed_spans):
+            continue
+        val = _parse_num_token(m.group(1))
+        if val is not None:
+            consumed_spans.append(m.span())
+            _classify_match(m.start(), m.end(), val, has_strong_cue=True)
+
+    for m in _YOE_MONTHS_RE.finditer(combined):
+        if any(not (m.end() <= s or m.start() >= e) for s, e in consumed_spans):
+            continue
+        try:
+            months = int(m.group(1))
+        except ValueError:
+            continue
+        if 0 <= months <= 240:
+            _classify_match(m.start(), m.end(), min(20, months // 12), has_strong_cue=True)
+
+    if candidates:
+        mandatory = [c for c in candidates if c[0]]
+        pool = mandatory if mandatory else candidates
+        general = [c for c in pool if c[1]]
+        best_pool = general if general else pool
+        return best_pool[0][2] if any(c[2] == 0 for c in best_pool) and all(c[2] <= 1 for c in best_pool) else max(
+            c[2] for c in best_pool
+        )
+
+    if _EXPLICIT_FRESHER_RE.search(combined):
+        return 0
+
+    t_low = (title or "").strip()
+    if _TITLE_ZERO_RE.search(t_low):
+        return 0
+    if _TITLE_EXEC_RE.search(t_low):
+        return 7
+    if _TITLE_SENIOR_RE.search(t_low):
+        return 4
+    if _TITLE_MID_RE.search(t_low):
+        return 2
+    return 0
 
 
 def _contains_word_or_phrase(haystack: str, phrases: Tuple[str, ...]) -> bool:
@@ -314,6 +523,13 @@ async def fetch_jsearch_india(
 
             posted_raw = j.get("job_posted_at_datetime_utc") or j.get("job_posted_at_timestamp")
             publisher = (j.get("job_publisher") or "Google Jobs India").strip()
+            exp_obj = j.get("job_required_experience")
+            exp_months = (
+                exp_obj.get("required_experience_in_months")
+                if isinstance(exp_obj, dict)
+                else None
+            )
+            full_desc = desc or title
             items.append(
                 {
                     "company": j.get("employer_name") or "Company",
@@ -323,10 +539,11 @@ async def fetch_jsearch_india(
                     "title": title,
                     "location": _normalize_location(loc),
                     "is_remote": bool(j.get("job_is_remote")),
+                    "min_yoe": extract_required_yoe(title, full_desc, explicit_months=exp_months),
                     "salary_min": j.get("job_min_salary"),
                     "salary_max": j.get("job_max_salary"),
                     "source_url": j.get("job_apply_link") or j.get("job_google_link") or "https://www.linkedin.com/jobs",
-                    "description": desc[:3500],
+                    "description": full_desc,
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
@@ -368,6 +585,7 @@ async def fetch_adzuna_india(
             if not is_india_job(loc, title, desc):
                 continue
 
+            full_desc = desc or title
             items.append(
                 {
                     "company": company_obj.get("display_name") or "Company",
@@ -377,10 +595,11 @@ async def fetch_adzuna_india(
                     "title": title,
                     "location": _normalize_location(loc),
                     "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                    "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": j.get("salary_min"),
                     "salary_max": j.get("salary_max"),
                     "source_url": j.get("redirect_url") or "https://www.adzuna.in",
-                    "description": desc[:3500],
+                    "description": full_desc,
                     "posted_at": parse_posted_at(j.get("created")),
                 }
             )
@@ -419,6 +638,7 @@ async def fetch_jooble_india(
                 if not is_india_job(loc, title, desc):
                     continue
 
+                full_desc = desc or title
                 items.append(
                     {
                         "company": j.get("company") or "Company",
@@ -428,10 +648,11 @@ async def fetch_jooble_india(
                         "title": title,
                         "location": _normalize_location(loc),
                         "is_remote": "remote" in f"{title} {loc}".lower(),
+                        "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
                         "source_url": j.get("link") or "https://in.jooble.org",
-                        "description": desc[:3500],
+                        "description": full_desc,
                         "posted_at": parse_posted_at(j.get("updated")),
                     }
                 )
@@ -457,6 +678,7 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                 continue
 
             posted_raw = j.get("updated_at") or j.get("first_published")
+            full_desc = desc or f"{title} at {board.capitalize()} ({loc})."
             items.append(
                 {
                     "company": board.capitalize(),
@@ -466,10 +688,11 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "title": title,
                     "location": _normalize_location(loc),
                     "is_remote": "remote" in loc.lower(),
+                    "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": None,
                     "salary_max": None,
                     "source_url": j.get("absolute_url") or f"https://boards.greenhouse.io/{board}",
-                    "description": desc[:3500],
+                    "description": full_desc,
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
@@ -510,6 +733,7 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
             if not is_india_job(loc, title, desc):
                 continue
 
+            full_desc = desc or title
             items.append(
                 {
                     "company": board.capitalize(),
@@ -519,10 +743,11 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "title": title,
                     "location": _normalize_location(loc),
                     "is_remote": "remote" in loc.lower() or "remote" in (j.get("workplaceType") or "").lower(),
+                    "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": None,
                     "salary_max": None,
                     "source_url": j.get("hostedUrl") or j.get("applyUrl") or f"https://jobs.lever.co/{board}",
-                    "description": desc[:3500],
+                    "description": full_desc,
                     "posted_at": parse_posted_at(j.get("createdAt")),
                 }
             )
@@ -561,6 +786,7 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                 desc = strip_html(j.get("description") or title)
                 if not is_india_job(loc, title, desc):
                     continue
+                full_desc = desc or title
                 items.append(
                     {
                         "company": j.get("company_name") or "Remote Company",
@@ -570,10 +796,11 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                         "title": title,
                         "location": _normalize_location(loc),
                         "is_remote": True,
+                        "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
                         "source_url": j.get("url") or "https://remotive.com",
-                        "description": desc[:3500],
+                        "description": full_desc,
                         "posted_at": parse_posted_at(j.get("publication_date")),
                     }
                 )
@@ -589,6 +816,7 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                 desc = strip_html(j.get("description") or title)
                 if not is_india_job(loc, title, desc):
                     continue
+                full_desc = desc or title
                 items.append(
                     {
                         "company": j.get("company_name") or "Company",
@@ -598,10 +826,11 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                         "title": title,
                         "location": _normalize_location(loc),
                         "is_remote": bool(j.get("remote")),
+                        "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
                         "source_url": j.get("url") or "https://www.arbeitnow.com",
-                        "description": desc[:3500],
+                        "description": full_desc,
                         "posted_at": parse_posted_at(j.get("created_at")),
                     }
                 )
@@ -628,6 +857,7 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
         pub_date = elem.findtext("pubDate") or elem.findtext("dc:date")
         if not title:
             continue
+        full_desc = desc or title
         items.append(
             {
                 "company": source_name,
@@ -637,10 +867,11 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
                 "title": title[:255],
                 "location": "India",
                 "is_remote": "remote" in f"{title} {desc}".lower(),
+                "min_yoe": extract_required_yoe(title, full_desc),
                 "salary_min": None,
                 "salary_max": None,
                 "source_url": link,
-                "description": desc[:3500],
+                "description": full_desc,
                 "posted_at": parse_posted_at(pub_date),
             }
         )

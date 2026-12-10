@@ -1485,7 +1485,7 @@ export default function ReferralOutreachStudioPage() {
                       </div>
 
                       {isOpen && (
-                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 whitespace-pre-line leading-relaxed">
+                        <div className="p-3 rounded-lg bg-white border border-slate-200 text-slate-700 whitespace-pre-line [overflow-wrap:anywhere] leading-relaxed">
                           {item.message_body}
                         </div>
                       )}
