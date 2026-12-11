@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useMemo, useRef, useState } from "react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
 import Link from "next/link";
 import {
   ArrowLeft,
@@ -270,6 +270,21 @@ export function StepReviewResume({
   const [newSkillInput, setNewSkillInput] = useState("");
   const [customTextEdited, setCustomTextEdited] = useState(false);
   const paperRef = useRef<HTMLDivElement | null>(null);
+  const resultRef = useRef(result);
+  resultRef.current = result;
+  const onUpdateResultRef = useRef(onUpdateResult);
+  onUpdateResultRef.current = onUpdateResult;
+  const rescoreSeqRef = useRef(0);
+
+  const buildContentSig = (r: CustomizedResult) =>
+    JSON.stringify([
+      r.cust_id,
+      r.tailored_skills,
+      r.customized_bullets,
+      r.tailored_raw_text || "",
+      r.tailored_summary || "",
+    ]);
+  const lastScoredSigRef = useRef<string>(buildContentSig(result));
 
   const [style, setStyle] = useState<StyleSettings>({
     fontFamily: result.font_family || "sans",
@@ -300,32 +315,46 @@ export function StepReviewResume({
     const matchedCount = jobAll.length - remainingMissing.length;
     const pct = jobAll.length > 0 ? Math.round((matchedCount / jobAll.length) * 100) : 100;
 
-    if (result.added_skills.length === 0) {
-      return {
-        liveScore: result.before_score,
-        keywordCoveragePct: pct,
-        remainingJobMissing: remainingMissing,
-      };
-    }
-
-    const addedInJob = result.added_skills.filter((s) =>
-      jobAll.some((j) => j.toLowerCase() === s.toLowerCase())
-    ).length;
-    const gain =
-      jobAll.length > 0
-        ? (Math.max(addedInJob, result.added_skills.length * 0.5) / Math.max(jobAll.length, 4)) *
-          (9.7 - result.before_score)
-        : result.added_skills.length * 0.4;
-    const computed = Math.max(
-      result.after_score,
-      Math.min(9.8, Number((result.before_score + gain).toFixed(1)))
-    );
     return {
-      liveScore: computed,
+      liveScore: result.after_score,
       keywordCoveragePct: pct,
       remainingJobMissing: remainingMissing,
     };
-  }, [activeJob, result.after_score, result.before_score, result.tailored_skills, result.added_skills]);
+  }, [activeJob, result.after_score, result.tailored_skills]);
+
+  const contentSig = buildContentSig(result);
+  useEffect(() => {
+    if (!result.cust_id || contentSig === lastScoredSigRef.current) return;
+    const seq = ++rescoreSeqRef.current;
+    const timer = window.setTimeout(async () => {
+      try {
+        const cur = resultRef.current;
+        const res = await apiClient.post(`/resumes/customized/${cur.cust_id}/rescore`, {
+          skills: cur.tailored_skills,
+          bullets: cur.customized_bullets,
+          raw_text: cur.tailored_raw_text || cur.original_raw_text || "",
+          summary: cur.tailored_summary || "",
+          job_title: cur.job_title,
+        });
+        if (seq !== rescoreSeqRef.current) return;
+        const nextScores = res.data?.data;
+        if (nextScores && typeof nextScores.after_score === "number") {
+          lastScoredSigRef.current = buildContentSig(resultRef.current);
+          onUpdateResultRef.current({
+            ...resultRef.current,
+            before_score:
+              typeof nextScores.before_score === "number"
+                ? nextScores.before_score
+                : resultRef.current.before_score,
+            after_score: nextScores.after_score,
+          });
+        }
+      } catch {
+        // Ignore transient rescore network errors during rapid typing
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [contentSig, result.cust_id]);
 
   const scoreDelta = Number(Math.max(0, liveScore - result.before_score).toFixed(1));
 
@@ -580,7 +609,7 @@ export function StepReviewResume({
         noteText,
       ];
 
-      commitChange({
+      const tweakedResult: CustomizedResult = {
         ...result,
         tailored_summary: data.tailored_summary ?? result.tailored_summary,
         tailored_skills: data.tailored_skills ?? result.tailored_skills,
@@ -588,12 +617,20 @@ export function StepReviewResume({
         customized_bullets: data.customized_bullets ?? result.customized_bullets,
         tailored_raw_text: nextRaw,
         layout_rows: nextLayout,
+        before_score:
+          typeof data.before_score === "number" ? data.before_score : result.before_score,
+        after_score:
+          typeof data.after_score === "number" ? data.after_score : result.after_score,
         changes_summary: nextChanges,
         candidate: {
           ...result.candidate,
           headline: nextHeadline,
         },
-      });
+      };
+      if (typeof data.after_score === "number") {
+        lastScoredSigRef.current = buildContentSig(tweakedResult);
+      }
+      commitChange(tweakedResult);
       setChatTurns((prev) => [
         ...prev.slice(-4),
         {

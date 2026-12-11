@@ -900,10 +900,24 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
     """Extract raw text, skills, and ATS metrics from PDF or DOCX bytes."""
     ext = Path(filename).suffix.lower()
     raw_text = ""
+    extracted_links: List[str] = []
 
     if ext == ".pdf":
         doc = fitz.open(stream=content, filetype="pdf")
-        pages = [page.get_text("text", sort=True) for page in doc]
+        pages: List[str] = []
+        seen_links: set[str] = set()
+        for page in doc:
+            pages.append(page.get_text("text", sort=True))
+            try:
+                for lnk in page.get_links() or []:
+                    uri = str(lnk.get("uri") or "").strip()
+                    if uri.lower().startswith(("http://", "https://", "www.")):
+                        norm = uri.lower().rstrip("/")
+                        if norm not in seen_links:
+                            seen_links.add(norm)
+                            extracted_links.append(uri)
+            except Exception:
+                pass
         raw_text = "\n".join(pages).strip()
         raw_text = re.sub(r"[\uf020-\uf0ff]", "▪", raw_text)
     elif ext == ".docx":
@@ -918,6 +932,18 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
                         if txt and txt not in seen_table_cells:
                             seen_table_cells.add(txt)
                             parts.append(txt)
+        try:
+            seen_links = set()
+            for rel in doc.part.rels.values():
+                if "hyperlink" in str(getattr(rel, "reltype", "")).lower():
+                    uri = str(getattr(rel, "target_ref", "") or "").strip()
+                    if uri.lower().startswith(("http://", "https://", "www.")):
+                        norm = uri.lower().rstrip("/")
+                        if norm not in seen_links:
+                            seen_links.add(norm)
+                            extracted_links.append(uri)
+        except Exception:
+            pass
         raw_text = "\n".join(parts).strip()
     else:
         raise HTTPException(
@@ -930,6 +956,9 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
             status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
             detail="Could not extract text from this file. Please upload a text-based PDF or DOCX.",
         )
+
+    # Strip invisible zero-width / BOM characters injected by Google Docs / Canva / Word PDFs
+    raw_text = re.sub(r"[\u200b-\u200f\u2060\ufeff]", "", raw_text).replace("\u00a0", " ")
 
     skills = extract_skills_from_text(raw_text)
     lines = [line.strip() for line in raw_text.splitlines() if line.strip()]
@@ -948,6 +977,7 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
             "skills": skills,
             "bullets": bullets,
             "ats": ats,
+            "links": extracted_links,
             "job_title": job_title,
             "experience_years": exp_info["yoe"],
             "experience_level": exp_info["level"],

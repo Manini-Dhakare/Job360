@@ -9,6 +9,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.auth.models import User
+from app.modules.profiles.health_score import compute_resume_health_score
 from app.modules.profiles.models import Education, Experience, Profile
 from app.modules.profiles.resume_autofill import extract_profile_from_resume_text
 from app.modules.profiles.schemas import (
@@ -81,6 +82,13 @@ class ProfileService:
         )
         experience_rows = exp_res.scalars().all()
 
+        resume_res = await db.execute(
+            select(Resume)
+            .where(Resume.profile_id == profile.profile_id)
+            .order_by(Resume.is_primary.desc(), Resume.created_at.desc())
+        )
+        active_resume = resume_res.scalars().first()
+
         skills_list = list(profile.skills or [])
         eeo = dict(profile.equal_employment or {})
 
@@ -95,6 +103,7 @@ class ProfileService:
             len(skills_list) > 0,
         ]
         completeness = int(round((sum(1 for c in checks if c) / len(checks)) * 100))
+        resume_health = compute_resume_health_score(resume=active_resume)
 
         return {
             "profile_id": str(profile.profile_id),
@@ -111,6 +120,16 @@ class ProfileService:
             "skills": skills_list,
             "equal_employment": eeo,
             "completeness": completeness,
+            "resume_health": resume_health,
+            "active_resume": (
+                {
+                    "resume_id": str(active_resume.resume_id),
+                    "title": active_resume.title,
+                    "created_at": active_resume.created_at.isoformat(),
+                }
+                if active_resume
+                else None
+            ),
             "education": [
                 {
                     "edu_id": str(e.edu_id),

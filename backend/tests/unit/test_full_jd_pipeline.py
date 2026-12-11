@@ -615,3 +615,382 @@ async def test_explore_pagination_cache_invalidation_sql_filter_and_parity():
         assert after_new_job["total"] == 1
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_explore_ats_sort_ranks_by_job_specific_resume_match_score():
+    from datetime import datetime, timedelta
+    from app.modules.jobs.service import _SEARCH_RESULTS_CACHE
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="atssort@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+        profile = Profile(
+            user_id=user.user_id,
+            target_role="Backend Engineer",
+            location="Bengaluru, India",
+            yoe=2,
+            skills=["Python", "FastAPI", "Redis"],
+        )
+        db.add(profile)
+        await db.commit()
+        await db.refresh(profile)
+
+        resume = Resume(
+            profile_id=profile.profile_id,
+            title="Python CV",
+            file_url="/tmp/python.pdf",
+            raw_text="Senior Python Engineer building FastAPI Redis PostgreSQL microservices in India",
+            parsed_json={"skills": ["Python", "FastAPI", "Redis", "PostgreSQL"], "ats": {"ats_score": 78.0}},
+            is_primary=True,
+        )
+        db.add(resume)
+
+        now = datetime.utcnow()
+        # Most recent posted job has LOWEST resume alignment (Ruby/Rails)
+        db.add(
+            Job(
+                title="Ruby Engineer",
+                company_name="LowMatchCo",
+                description="Ruby on Rails GraphQL Sidekiq in Mumbai, India",
+                location="Mumbai, India",
+                min_yoe=2,
+                source_url="https://example.in/ruby",
+                source_platform="Naukri",
+                deduplication_hash="1" * 32,
+                status="ACTIVE",
+                posted_at=now,
+                synced_at=now,
+            )
+        )
+        # Middle posted job has medium resume alignment
+        db.add(
+            Job(
+                title="Platform Engineer",
+                company_name="MedMatchCo",
+                description="Python PostgreSQL Kubernetes Terraform in Pune, India",
+                location="Pune, India",
+                min_yoe=2,
+                source_url="https://example.in/med",
+                source_platform="Naukri",
+                deduplication_hash="2" * 32,
+                status="ACTIVE",
+                posted_at=now - timedelta(hours=1),
+                synced_at=now,
+            )
+        )
+        # Oldest posted job has HIGHEST resume alignment (Python FastAPI Redis PostgreSQL)
+        db.add(
+            Job(
+                title="Python FastAPI Engineer",
+                company_name="HighMatchCo",
+                description="Senior Python Engineer building FastAPI Redis PostgreSQL microservices in Bengaluru, India",
+                location="Bengaluru, India",
+                min_yoe=5,
+                source_url="https://example.in/high",
+                source_platform="Naukri",
+                deduplication_hash="3" * 32,
+                status="ACTIVE",
+                posted_at=now - timedelta(hours=2),
+                synced_at=now,
+            )
+        )
+        await db.commit()
+
+        # Filter to our 3 specific jobs via company_name or query? Use query=None and verify those 3 relative ordering!
+        ats_sorted = await JobService.search_jobs_paginated(
+            db, user, page=1, page_size=50, sort_by="ats_score", match_roles=False, auto_sync_if_low=False
+        )
+        subset = [j for j in ats_sorted["jobs"] if j["company_name"] in {"HighMatchCo", "MedMatchCo", "LowMatchCo"}]
+        assert [j["company_name"] for j in subset] == ["HighMatchCo", "MedMatchCo", "LowMatchCo"]
+        # ats_score itself now varies per JD based on resume quality + JD alignment
+        assert subset[0]["ats_score"] > subset[1]["ats_score"] > subset[2]["ats_score"]
+        assert len({j["ats_score"] for j in subset}) == 3
+        assert subset[0]["resume_match_score"] > subset[1]["resume_match_score"] > subset[2]["resume_match_score"]
+
+        # Aliases ("resume_match", "cv_alignment") produce identical ordering
+        alias_sorted = await JobService.search_jobs_paginated(
+            db, user, page=1, page_size=50, sort_by="cv_alignment", match_roles=False, auto_sync_if_low=False
+        )
+        assert [j["job_id"] for j in alias_sorted["jobs"]] == [j["job_id"] for j in ats_sorted["jobs"]]
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_job_match_read_through_cache_invalidation_and_recommended_jobs():
+    from datetime import datetime, timedelta
+    from app.modules.matching.models import JobMatch
+    from app.modules.matching.router import calculate_match_scores, get_job_match_breakdown, MatchCalculateRequest
+    from app.modules.matching.service import MatchingService
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="matchcache@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+        profile = Profile(
+            user_id=user.user_id,
+            target_role="Backend Engineer",
+            location="Bengaluru, India",
+            yoe=3,
+            skills=["Python", "FastAPI"],
+            updated_at=datetime.utcnow() - timedelta(minutes=10),
+        )
+        db.add(profile)
+        await db.commit()
+        await db.refresh(profile)
+
+        resume = Resume(
+            profile_id=profile.profile_id,
+            title="CV.pdf",
+            file_url="/tmp/cv.pdf",
+            raw_text="Python FastAPI PostgreSQL Bengaluru Engineer",
+            parsed_json={"skills": ["Python", "FastAPI", "PostgreSQL"], "ats": {"ats_score": 81.0}},
+            is_primary=True,
+            created_at=datetime.utcnow() - timedelta(minutes=10),
+        )
+        db.add(resume)
+
+        now = datetime.utcnow()
+        # Add 115 lower-match / older jobs so total exceeds the old .limit(100) cap
+        for i in range(115):
+            db.add(
+                Job(
+                    title=f"Legacy Ruby Role {i}",
+                    company_name=f"RubyCo {i}",
+                    description="Ruby Rails Sidekiq in Pune, India",
+                    location="Pune, India",
+                    min_yoe=4,
+                    source_url=f"https://example.in/r/{i}",
+                    source_platform="Naukri",
+                    deduplication_hash=f"{i + 500:032x}",
+                    status="ACTIVE",
+                    posted_at=now - timedelta(hours=24, minutes=i),
+                    synced_at=now - timedelta(hours=24),
+                )
+            )
+        # Add a non-India newest job that must be excluded from India recommendations
+        db.add(
+            Job(
+                title="Python FastAPI Engineer",
+                company_name="USOnlyCo",
+                description="Python FastAPI PostgreSQL in San Francisco, USA",
+                location="San Francisco, USA",
+                min_yoe=2,
+                source_url="https://example.com/us",
+                source_platform="Naukri",
+                deduplication_hash="e" * 32,
+                status="ACTIVE",
+                posted_at=now + timedelta(minutes=5),
+                synced_at=now,
+            )
+        )
+        # Add the top recent India match past the first 115 rows
+        top_job = Job(
+            title="Senior Python FastAPI Engineer",
+            company_name="IndiaTopCo",
+            description="Python FastAPI PostgreSQL in Bengaluru, India",
+            location="Bengaluru, India",
+            min_yoe=2,
+            source_url="https://example.in/top",
+            source_platform="Greenhouse ATS",
+            deduplication_hash="d" * 32,
+            status="ACTIVE",
+            posted_at=now,
+            synced_at=now - timedelta(minutes=10),
+        )
+        db.add(top_job)
+        await db.commit()
+        await db.refresh(top_job)
+
+        # 1. Explicit calculate stores JobMatch and sets from_cache=False
+        calc = await calculate_match_scores(
+            MatchCalculateRequest(job_id=str(top_job.job_id)),
+            current_user=user,
+            db=db,
+        )
+        assert calc["data"]["from_cache"] is False
+        assert 60.0 <= calc["data"]["ats_score"] <= 99.0
+
+        # Modify stored JobMatch value directly to prove GET reads saved JobMatch rather than recomputing
+        saved_row = (
+            await db.execute(select(JobMatch).where(JobMatch.user_id == user.user_id, JobMatch.job_id == top_job.job_id))
+        ).scalar_one()
+        saved_row.resume_match_score = 94.0
+        await db.commit()
+
+        # 2. GET /matching/job/{id} reads fresh JobMatch (from_cache=True) without calling neural scoring
+        breakdown = await get_job_match_breakdown(str(top_job.job_id), current_user=user, db=db)
+        assert breakdown["data"]["from_cache"] is True
+        assert breakdown["data"]["resume_match_score"] == 94.0
+
+        # 3. Updating profile invalidates stale JobMatch -> triggers recalculation
+        profile.updated_at = datetime.utcnow() + timedelta(seconds=5)
+        await db.commit()
+        refreshed = await get_job_match_breakdown(str(top_job.job_id), current_user=user, db=db)
+        assert refreshed["data"]["from_cache"] is False
+
+        # 4. get_recommended_jobs finds IndiaTopCo past >100 rows and excludes San Francisco USOnlyCo
+        recs = await MatchingService.get_recommended_jobs(db, user, limit=5)
+        assert len(recs) == 5
+        assert recs[0]["company_name"] == "IndiaTopCo"
+        assert all(r["company_name"] != "USOnlyCo" for r in recs)
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_job_specific_ats_score_edge_cases():
+    from datetime import datetime, timedelta
+    from app.modules.matching.models import JobMatch
+    from app.modules.matching.router import MatchCalculateRequest, calculate_match_scores, get_job_match_breakdown
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="ats_edge@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+
+        profile = Profile(
+            user_id=user.user_id,
+            target_role="Backend Engineer",
+            location="Bengaluru, India",
+            yoe=3,
+            skills=["Python", "FastAPI", "Redis"],
+            updated_at=datetime.utcnow() - timedelta(minutes=10),
+        )
+        db.add(profile)
+        await db.commit()
+        await db.refresh(profile)
+        db.add(Education(profile_id=profile.profile_id, institution="IIT", degree="Bachelor of Technology"))
+
+        resume_high = Resume(
+            profile_id=profile.profile_id,
+            title="StrongCV.pdf",
+            file_url="/tmp/strong.pdf",
+            raw_text="Summary Experience Skills Education. Built scalable Python FastAPI Redis microservices with PostgreSQL.",
+            parsed_json={"skills": ["Python", "FastAPI", "Redis", "PostgreSQL"], "ats": {"ats_score": 85.0}},
+            is_primary=True,
+            created_at=datetime.utcnow() - timedelta(minutes=5),
+        )
+        resume_well_formatted = Resume(
+            profile_id=profile.profile_id,
+            title="FormattedCV.pdf",
+            file_url="/tmp/fmt.pdf",
+            raw_text="Python FastAPI Redis PostgreSQL",
+            parsed_json={"skills": ["Python", "FastAPI", "Redis"], "ats": {"ats_score": 90.0}},
+            is_primary=False,
+        )
+        resume_poorly_formatted = Resume(
+            profile_id=profile.profile_id,
+            title="PoorCV.pdf",
+            file_url="/tmp/poor.pdf",
+            raw_text="Python FastAPI Redis PostgreSQL",
+            parsed_json={"skills": ["Python", "FastAPI", "Redis"], "ats": {"ats_score": 35.0}},
+            is_primary=False,
+        )
+        db.add_all([resume_high, resume_well_formatted, resume_poorly_formatted])
+
+        # (a) Same resume against matching JD vs mismatched JD
+        matching_jd = "Requirements: Bachelor's degree. 2+ years experience in Python, FastAPI, Redis, PostgreSQL."
+        mismatched_jd = "Requirements: 2+ years experience in Ruby on Rails, Sidekiq, GraphQL, Kubernetes."
+        s_match = compute_job_scores(
+            "Backend Engineer", matching_jd, "Bengaluru, India", False, 2, profile, resume_high, use_neural=False
+        )
+        s_mismatch = compute_job_scores(
+            "Ruby Engineer", mismatched_jd, "Bengaluru, India", False, 2, profile, resume_high, use_neural=False
+        )
+        assert s_match["ats_score"] > s_mismatch["ats_score"] + 20.0
+
+        # (b) Same JD scores higher for better-formatted resume (base_ats=90 vs 35) with identical text/skills
+        s_fmt = compute_job_scores(
+            "Backend Engineer", matching_jd, "Bengaluru, India", False, 2, profile, resume_well_formatted, use_neural=False
+        )
+        s_poor = compute_job_scores(
+            "Backend Engineer", matching_jd, "Bengaluru, India", False, 2, profile, resume_poorly_formatted, use_neural=False
+        )
+        assert s_fmt["ats_score"] > s_poor["ats_score"] + 15.0
+
+        # (c) Experience & degree criteria in JD lower ats_score
+        strict_jd = "Requirements: PhD required. Minimum 8+ years experience in Python, FastAPI, Redis, PostgreSQL."
+        s_strict = compute_job_scores(
+            "Principal Engineer", strict_jd, "Bengaluru, India", False, 8, profile, resume_high, use_neural=False
+        )
+        assert s_match["ats_score"] > s_strict["ats_score"]
+
+        # (d) Sparse / empty JD stays bounded without crashing
+        s_empty = compute_job_scores(
+            "Engineer", "", None, True, 0, profile, resume_high, use_neural=False
+        )
+        assert 0.0 <= s_empty["ats_score"] <= 99.0
+
+        # (e) No resume -> ats_score == 0.0 cleanly & deleting resume invalidates cached JobMatch
+        s_no_resume = compute_job_scores(
+            "Backend Engineer", matching_jd, "Bengaluru, India", False, 2, profile, None, use_neural=False
+        )
+        assert s_no_resume["ats_score"] == 0.0
+
+        job = Job(
+            title="Backend Engineer",
+            company_name="ATSCacheCo",
+            description=matching_jd,
+            location="Bengaluru, India",
+            min_yoe=2,
+            source_url="https://example.in/atscache",
+            source_platform="Greenhouse ATS",
+            deduplication_hash="f" * 32,
+            status="ACTIVE",
+            posted_at=datetime.utcnow(),
+            synced_at=datetime.utcnow(),
+        )
+        db.add(job)
+        await db.commit()
+        await db.refresh(job)
+
+        calc = await calculate_match_scores(
+            MatchCalculateRequest(job_id=str(job.job_id)),
+            current_user=user,
+            db=db,
+        )
+        assert calc["data"]["from_cache"] is False
+        assert calc["data"]["ats_score"] > 0.0
+        cached = await get_job_match_breakdown(str(job.job_id), current_user=user, db=db)
+        assert cached["data"]["from_cache"] is True
+        assert cached["data"]["ats_score"] > 0.0
+
+        # Simulate deleting all resumes for the user
+        await db.delete(resume_high)
+        await db.delete(resume_well_formatted)
+        await db.delete(resume_poorly_formatted)
+        await db.commit()
+
+        after_delete = await get_job_match_breakdown(str(job.job_id), current_user=user, db=db)
+        assert after_delete["data"]["from_cache"] is False
+        assert after_delete["data"]["ats_score"] == 0.0
+        row = (
+            await db.execute(select(JobMatch).where(JobMatch.user_id == user.user_id, JobMatch.job_id == job.job_id))
+        ).scalar_one()
+        assert row.ats_score == 0.0
+
+    await engine.dispose()

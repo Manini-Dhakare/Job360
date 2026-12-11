@@ -39,6 +39,7 @@ from app.modules.profiles.models import Education, Experience, Profile, Project
 from app.modules.resumes.models import Resume
 from app.modules.resumes.service import (
     SKILL_ALIASES,
+    compute_ats_structure_score,
     extract_job_title_from_text,
     extract_skills_from_text,
     skill_in_text,
@@ -92,6 +93,14 @@ class TweakRequest(BaseModel):
     layout_rows: List[Dict[str, Any]] = []
     headline: Optional[str] = None
     added_skills: List[str] = []
+
+
+class RescoreRequest(BaseModel):
+    skills: List[str] = []
+    bullets: List[str] = []
+    raw_text: str = ""
+    summary: str = ""
+    job_title: Optional[str] = None
 
 
 class DownloadCustomizedRequest(BaseModel):
@@ -794,6 +803,126 @@ def _to_ten_scale(pct_score: float) -> float:
     return round(max(1.0, min(9.9, pct_score / 10.0)), 1)
 
 
+def _compute_truthful_custom_scores(
+    *,
+    profile: Optional[Profile],
+    resume: Resume,
+    tailored_raw_text: str,
+    tailored_skills: List[str],
+    tailored_bullets: List[str],
+    job_title: Optional[str],
+    job_description: str,
+    job_location: Optional[str],
+    job_is_remote: bool,
+    job_min_yoe: int,
+    original_raw_text: Optional[str] = None,
+) -> Tuple[float, float]:
+    """Compute real (before_score, after_score) from compute_job_scores or ATS structure without synthetic boosts."""
+    parsed = resume.parsed_json or {}
+    base_raw = (original_raw_text if original_raw_text is not None else resume.raw_text) or ""
+    base_skills = list(parsed.get("skills", []))
+    base_bullets = list(parsed.get("bullets", []))
+
+    if job_title:
+        before_metrics = compute_job_scores(
+            job_title,
+            job_description,
+            job_location,
+            job_is_remote,
+            job_min_yoe,
+            profile,
+            resume,
+            use_neural=False,
+        )
+        before_pct = float(before_metrics["best_match_score"])
+
+        if (tailored_raw_text or "").strip() == (resume.raw_text or "").strip() and {
+            s.lower() for s in tailored_skills
+        } == {s.lower() for s in base_skills}:
+            after_pct = before_pct
+        else:
+            virtual_resume = Resume(
+                profile_id=resume.profile_id,
+                title=resume.title,
+                file_url=resume.file_url,
+                raw_text=tailored_raw_text,
+                parsed_json={
+                    **parsed,
+                    "skills": tailored_skills,
+                    "bullets": tailored_bullets,
+                },
+            )
+            after_metrics = compute_job_scores(
+                job_title,
+                job_description,
+                job_location,
+                job_is_remote,
+                job_min_yoe,
+                profile,
+                virtual_resume,
+                use_neural=False,
+            )
+            after_pct = float(after_metrics["best_match_score"])
+    else:
+        before_computed = float(
+            compute_ats_structure_score(base_raw, skills=base_skills, bullets=base_bullets)["ats_score"]
+        )
+        stored_ats = parsed.get("ats", {}).get("ats_score")
+        before_pct = float(stored_ats) if stored_ats is not None else before_computed
+
+        if (tailored_raw_text or "").strip() == base_raw.strip() and {
+            s.lower() for s in tailored_skills
+        } == {s.lower() for s in base_skills} and tailored_bullets == base_bullets:
+            after_pct = before_pct
+        else:
+            after_computed = float(
+                compute_ats_structure_score(
+                    tailored_raw_text or base_raw,
+                    skills=tailored_skills,
+                    bullets=tailored_bullets,
+                )["ats_score"]
+            )
+            after_pct = max(0.0, min(99.0, before_pct + (after_computed - before_computed)))
+
+    return _to_ten_scale(before_pct), _to_ten_scale(after_pct)
+
+
+async def _load_cust_scoring_context(
+    db: AsyncSession,
+    current_user: User,
+    cust: CustomizedResume,
+) -> Tuple[Optional[Profile], Optional[Resume], Optional[str], str, Optional[str], bool, int]:
+    """Load candidate profile/resume and target job metadata for truthful customization re-scoring."""
+    profile, active_resume = await MatchingService.get_candidate_context(db, current_user)
+    resume = active_resume
+    if profile and cust.resume_id:
+        r_res = await db.execute(
+            select(Resume).where(Resume.resume_id == cust.resume_id, Resume.profile_id == profile.profile_id)
+        )
+        found_resume = r_res.scalar_one_or_none()
+        if found_resume:
+            resume = found_resume
+    if profile:
+        edu_res = await db.execute(select(Education).where(Education.profile_id == profile.profile_id))
+        setattr(profile, "_education_rows", list(edu_res.scalars().all()))
+
+    job_title: Optional[str] = None
+    job_description = ""
+    job_location: Optional[str] = None
+    job_is_remote = False
+    job_min_yoe = 0
+    if cust.job_id:
+        j_res = await db.execute(select(Job).where(Job.job_id == cust.job_id))
+        job_obj = j_res.scalar_one_or_none()
+        if job_obj:
+            job_title = job_obj.title
+            job_description = strip_html(job_obj.description or "")
+            job_location = job_obj.location
+            job_is_remote = bool(job_obj.is_remote)
+            job_min_yoe = job_obj.min_yoe or 0
+    return profile, resume, job_title, job_description, job_location, job_is_remote, job_min_yoe
+
+
 @router.post("/customize")
 async def customize_resume(
     payload: CustomizeRequest,
@@ -888,15 +1017,6 @@ async def customize_resume(
         raw_bullets = list(extracted["experience_bullets"])
     sections_set = {s.lower() for s in (payload.sections or ["summary", "skills", "experience", "projects"])}
 
-    # Compute before score
-    if job_title:
-        before_metrics = compute_job_scores(
-            job_title, job_description, job_location, job_is_remote, job_min_yoe, profile, resume, use_neural=False
-        )
-        before_pct = before_metrics["best_match_score"]
-    else:
-        before_pct = float(parsed.get("ats", {}).get("ats_score", 65.0))
-
     # Preserve the candidate's original resume content intact; add ONLY confirmed missing skills
     rewritten = [b.strip() for b in raw_bullets]
     tailored_summary = extracted["summary"]
@@ -924,30 +1044,36 @@ async def customize_resume(
         else []
     )
 
-    # Compute truthful after score: only increases when actual missing skills were added
+    # Compute truthful before/after scores without synthetic skill-count floors
     if not added_skills_clean:
-        after_pct = before_pct
-    elif job_title:
-        virtual_resume = Resume(
-            profile_id=resume.profile_id,
-            title=resume.title,
-            file_url=resume.file_url,
-            raw_text=tailored_raw_text,
-            parsed_json={
-                **parsed,
-                "skills": tailored_skills,
-                "bullets": rewritten,
-            },
+        before_score, _ = _compute_truthful_custom_scores(
+            profile=profile,
+            resume=resume,
+            tailored_raw_text=original_raw_text,
+            tailored_skills=list(verified_skills),
+            tailored_bullets=rewritten,
+            job_title=job_title,
+            job_description=job_description,
+            job_location=job_location,
+            job_is_remote=job_is_remote,
+            job_min_yoe=job_min_yoe,
+            original_raw_text=original_raw_text,
         )
-        after_metrics = compute_job_scores(
-            job_title, job_description, job_location, job_is_remote, job_min_yoe, profile, virtual_resume, use_neural=False
-        )
-        after_pct = max(before_pct, min(97.0, max(after_metrics["best_match_score"], before_pct + len(added_skills_clean) * 4.5)))
+        after_score = before_score
     else:
-        after_pct = min(95.0, before_pct + len(added_skills_clean) * 4.5)
-
-    before_score = _to_ten_scale(before_pct)
-    after_score = before_score if not added_skills_clean else max(before_score, _to_ten_scale(after_pct))
+        before_score, after_score = _compute_truthful_custom_scores(
+            profile=profile,
+            resume=resume,
+            tailored_raw_text=tailored_raw_text,
+            tailored_skills=tailored_skills,
+            tailored_bullets=rewritten,
+            job_title=job_title,
+            job_description=job_description,
+            job_location=job_location,
+            job_is_remote=job_is_remote,
+            job_min_yoe=job_min_yoe,
+            original_raw_text=original_raw_text,
+        )
 
     changes_summary: List[str] = [
         "Preserved 100% of your original resume wording, experience, and sections intact",
@@ -2450,6 +2576,32 @@ async def tweak_customized_resume(
     cust.added_skills = updated["added_skills"]
     await db.commit()
 
+    score_payload: Dict[str, float] = {}
+    (
+        s_profile,
+        s_resume,
+        s_job_title,
+        s_job_desc,
+        s_job_loc,
+        s_job_remote,
+        s_job_yoe,
+    ) = await _load_cust_scoring_context(db, current_user, cust)
+    if s_resume is not None:
+        b_score, a_score = _compute_truthful_custom_scores(
+            profile=s_profile,
+            resume=s_resume,
+            tailored_raw_text=updated["tailored_raw_text"],
+            tailored_skills=updated["tailored_skills"],
+            tailored_bullets=updated["customized_bullets"],
+            job_title=s_job_title or payload.job_title,
+            job_description=s_job_desc,
+            job_location=s_job_loc,
+            job_is_remote=s_job_remote,
+            job_min_yoe=s_job_yoe,
+            original_raw_text=payload.original_raw_text or None,
+        )
+        score_payload = {"before_score": b_score, "after_score": a_score}
+
     return standard_success_response(
         {
             "cust_id": str(cust.cust_id),
@@ -2461,8 +2613,54 @@ async def tweak_customized_resume(
             "layout_rows": updated["layout_rows"],
             "headline": updated["headline"],
             "assistant_note": updated["assistant_note"],
+            **score_payload,
         }
     )
+
+
+@router.post("/customized/{cust_id}/rescore")
+async def rescore_customized_resume(
+    cust_id: str,
+    payload: RescoreRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Compute real before/after match scores for live edits inside the customizer."""
+    try:
+        cust_uuid = uuid.UUID(cust_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid customization ID.")
+
+    res = await db.execute(select(CustomizedResume).where(CustomizedResume.cust_id == cust_uuid))
+    cust = res.scalar_one_or_none()
+    if not cust:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
+
+    (
+        s_profile,
+        s_resume,
+        s_job_title,
+        s_job_desc,
+        s_job_loc,
+        s_job_remote,
+        s_job_yoe,
+    ) = await _load_cust_scoring_context(db, current_user, cust)
+    if s_resume is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Base resume not found.")
+
+    before_score, after_score = _compute_truthful_custom_scores(
+        profile=s_profile,
+        resume=s_resume,
+        tailored_raw_text=payload.raw_text,
+        tailored_skills=list(payload.skills),
+        tailored_bullets=list(payload.bullets),
+        job_title=s_job_title or payload.job_title,
+        job_description=s_job_desc,
+        job_location=s_job_loc,
+        job_is_remote=s_job_remote,
+        job_min_yoe=s_job_yoe,
+    )
+    return standard_success_response({"before_score": before_score, "after_score": after_score})
 
 
 def _render_docx_response(

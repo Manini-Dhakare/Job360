@@ -695,3 +695,217 @@ def test_multi_industry_and_table_docx_support():
     assert "InDesign" in scores["matched_skills"]
     assert "Typography" in scores["matched_skills"]
     assert "After Effects" in scores["missing_skills"]
+
+
+def test_truthful_customizer_scores_no_synthetic_skill_boost():
+    from app.modules.customizer.router import _compute_truthful_custom_scores
+    from app.modules.profiles.models import Profile
+    from app.modules.resumes.models import Resume
+
+    profile = Profile(
+        target_role="Backend Engineer",
+        location="Bengaluru, India",
+        yoe=3,
+        skills=["Python", "FastAPI"],
+    )
+    base_raw = (
+        "SUMMARY\nBackend engineer building Python REST services.\n"
+        "SKILLS\nPython, FastAPI, PostgreSQL\n"
+        "EXPERIENCE\n- Built Python microservices (2021 - Present)\n"
+    )
+    resume = Resume(
+        title="Backend Resume",
+        file_url="/tmp/base.pdf",
+        raw_text=base_raw,
+        parsed_json={
+            "skills": ["Python", "FastAPI", "PostgreSQL"],
+            "bullets": ["Built Python microservices"],
+            "ats": {"ats_score": 68.0},
+        },
+    )
+    jd = "Need Python, FastAPI, PostgreSQL, Kubernetes, Terraform, and Kafka in Bengaluru."
+
+    # 1. Unchanged resume yields exact same before and after score
+    b_same, a_same = _compute_truthful_custom_scores(
+        profile=profile,
+        resume=resume,
+        tailored_raw_text=base_raw,
+        tailored_skills=["Python", "FastAPI", "PostgreSQL"],
+        tailored_bullets=["Built Python microservices"],
+        job_title="Backend Engineer",
+        job_description=jd,
+        job_location="Bengaluru, India",
+        job_is_remote=False,
+        job_min_yoe=2,
+    )
+    assert b_same == a_same
+
+    # 2. Adding unrelated/non-JD skills must NOT inflate score via synthetic +4.5*N
+    unrelated_raw = f"{base_raw}\nTarget Role Skills: Photoshop, Figma, Canva, Tally ERP, SEO"
+    b_unrel, a_unrel = _compute_truthful_custom_scores(
+        profile=profile,
+        resume=resume,
+        tailored_raw_text=unrelated_raw,
+        tailored_skills=["Python", "FastAPI", "PostgreSQL", "Photoshop", "Figma", "Canva", "Tally ERP", "SEO"],
+        tailored_bullets=["Built Python microservices"],
+        job_title="Backend Engineer",
+        job_description=jd,
+        job_location="Bengaluru, India",
+        job_is_remote=False,
+        job_min_yoe=2,
+    )
+    assert a_unrel <= b_unrel
+
+    # 3. Adding real missing JD skills increases score genuinely based on compute_job_scores
+    relevant_raw = f"{base_raw}\nTarget Role Skills: Kubernetes, Terraform, Kafka"
+    b_rel, a_rel = _compute_truthful_custom_scores(
+        profile=profile,
+        resume=resume,
+        tailored_raw_text=relevant_raw,
+        tailored_skills=["Python", "FastAPI", "PostgreSQL", "Kubernetes", "Terraform", "Kafka"],
+        tailored_bullets=["Built Python microservices"],
+        job_title="Backend Engineer",
+        job_description=jd,
+        job_location="Bengaluru, India",
+        job_is_remote=False,
+        job_min_yoe=2,
+    )
+    assert a_rel > b_rel
+
+    # 4. General mode (no target job): uses real ATS score change, not +4.5*len
+    g_b0, g_a0 = _compute_truthful_custom_scores(
+        profile=profile,
+        resume=resume,
+        tailored_raw_text=base_raw,
+        tailored_skills=["Python", "FastAPI", "PostgreSQL"],
+        tailored_bullets=["Built Python microservices"],
+        job_title=None,
+        job_description="",
+        job_location=None,
+        job_is_remote=False,
+        job_min_yoe=0,
+    )
+    assert g_b0 == g_a0 == 6.8
+
+    # Adding 1 skill shifts skill_score by +6.5*0.20 = +1.3% (still ~6.9), NOT +4.5% (7.3)
+    g_b1, g_a1 = _compute_truthful_custom_scores(
+        profile=profile,
+        resume=resume,
+        tailored_raw_text=f"{base_raw}\nTarget Role Skills: Kubernetes",
+        tailored_skills=["Python", "FastAPI", "PostgreSQL", "Kubernetes"],
+        tailored_bullets=["Built Python microservices"],
+        job_title=None,
+        job_description="",
+        job_location=None,
+        job_is_remote=False,
+        job_min_yoe=0,
+    )
+    assert g_b1 <= g_a1 < 7.2
+
+
+def test_customizer_endpoints_rescore_and_tweak_truthfully():
+    import asyncio
+    from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+    from app.core.database import Base
+    from app.modules.auth.models import User
+    from app.modules.customizer.router import (
+        CustomizeRequest,
+        RescoreRequest,
+        TweakRequest,
+        customize_resume,
+        rescore_customized_resume,
+        tweak_customized_resume,
+    )
+    from app.modules.jobs.models import Job
+    from app.modules.profiles.models import Profile
+    from app.modules.resumes.models import Resume
+
+    async def _run():
+        engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+        sm = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+        async with sm() as db:
+            user = User(email="custtruth@example.in", password_hash="h")
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+
+            profile = Profile(user_id=user.user_id, target_role="Backend Engineer", location="Bengaluru, India", yoe=3)
+            db.add(profile)
+            await db.commit()
+            await db.refresh(profile)
+
+            resume = Resume(
+                profile_id=profile.profile_id,
+                title="CV.pdf",
+                file_url="/tmp/cv.pdf",
+                raw_text="SUMMARY\nBackend developer.\nSKILLS\nPython, FastAPI\nEXPERIENCE\n- Built APIs",
+                parsed_json={"skills": ["Python", "FastAPI"], "bullets": ["Built APIs"], "ats": {"ats_score": 70.0}},
+                is_primary=True,
+            )
+            db.add(resume)
+            job = Job(
+                title="Senior Backend Engineer",
+                company_name="PayCo",
+                description="Looking for Python, FastAPI, Kubernetes, Terraform, Kafka.",
+                location="Bengaluru, India",
+                min_yoe=2,
+                source_url="https://example.in/payco",
+                source_platform="Naukri",
+                deduplication_hash="a" * 32,
+                status="ACTIVE",
+            )
+            db.add(job)
+            await db.commit()
+            await db.refresh(resume)
+            await db.refresh(job)
+
+            # Adding unrelated skills does NOT inflate after_score
+            cust_resp = await customize_resume(
+                CustomizeRequest(
+                    job_id=str(job.job_id),
+                    resume_id=str(resume.resume_id),
+                    confirmed_skills=["Figma", "Photoshop", "Canva"],
+                ),
+                current_user=user,
+                db=db,
+            )
+            c_data = cust_resp["data"]
+            assert c_data["after_score"] <= c_data["before_score"]
+
+            # Live /rescore with real required missing JD skills reflects real jump
+            rescore_resp = await rescore_customized_resume(
+                c_data["cust_id"],
+                RescoreRequest(
+                    skills=["Python", "FastAPI", "Kubernetes", "Terraform", "Kafka"],
+                    bullets=["Built APIs"],
+                    raw_text=resume.raw_text + "\nTarget Role Skills: Kubernetes, Terraform, Kafka",
+                    job_title=job.title,
+                ),
+                current_user=user,
+                db=db,
+            )
+            assert rescore_resp["data"]["after_score"] > c_data["before_score"]
+
+            # Live /tweak adding Kubernetes returns updated before_score & after_score
+            tweak_resp = await tweak_customized_resume(
+                c_data["cust_id"],
+                TweakRequest(
+                    prompt="add Kubernetes, Terraform to my skills",
+                    skills=["Python", "FastAPI"],
+                    bullets=["Built APIs"],
+                    raw_text=resume.raw_text,
+                    original_raw_text=resume.raw_text,
+                    job_title=job.title,
+                    job_skills=["Python", "FastAPI", "Kubernetes", "Terraform", "Kafka"],
+                ),
+                current_user=user,
+                db=db,
+            )
+            assert tweak_resp["data"]["after_score"] > tweak_resp["data"]["before_score"]
+
+        await engine.dispose()
+
+    asyncio.run(_run())

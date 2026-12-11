@@ -1188,12 +1188,26 @@ class JobService:
                 continue
             scored.append(_build_base_job_item(job, company_name, source_name, scores))
 
-        if sort_by == "ats_score":
-            scored.sort(key=lambda x: x["ats_score"], reverse=True)
+        if sort_by in ("ats_score", "resume_match", "cv_alignment"):
+            scored.sort(
+                key=lambda x: (
+                    x["resume_match_score"],
+                    x["best_match_score"],
+                    x["posted_at"] or "",
+                ),
+                reverse=True,
+            )
         elif sort_by == "recent":
             scored.sort(key=lambda x: x["posted_at"] or "", reverse=True)
         else:
-            scored.sort(key=lambda x: x["best_match_score"], reverse=True)
+            scored.sort(
+                key=lambda x: (
+                    x["best_match_score"],
+                    x["resume_match_score"],
+                    x["posted_at"] or "",
+                ),
+                reverse=True,
+            )
 
         if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
             _SEARCH_RESULTS_CACHE.popitem(last=False)

@@ -4,6 +4,7 @@ import hashlib
 import re
 from collections import Counter, OrderedDict
 from dataclasses import dataclass, field
+from datetime import datetime
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -11,6 +12,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.embeddings import embedding_engine
 from app.modules.auth.models import User
+from app.modules.jobs.aggregators import is_india_job
 from app.modules.jobs.models import Company, Job
 from app.modules.matching.models import JobMatch
 from app.modules.profiles.models import Education, Profile
@@ -532,7 +534,17 @@ def compute_job_scores(
     )
     best_match_score = round(0.55 * job_match_score + 0.45 * resume_match_score, 1)
 
-    ats_score = round(min(99.0, ctx.base_ats), 1)
+    if resume is None:
+        ats_score = 0.0
+    else:
+        raw_ats = (
+            0.35 * ctx.base_ats
+            + 0.40 * s_skills
+            + 0.15 * cos_sim_pct
+            + 0.05 * s_yoe
+            + 0.05 * s_edu
+        )
+        ats_score = round(min(99.0, max(0.0, raw_ats)), 1)
 
     return {
         "best_match_score": best_match_score,
@@ -547,6 +559,62 @@ def compute_job_scores(
             "education_score": round(s_edu, 1),
             "location_score": round(s_loc, 1),
         },
+    }
+
+
+def _is_job_match_fresh(
+    match_row: Optional[JobMatch],
+    profile: Optional[Profile],
+    resume: Optional[Resume],
+    job: Job,
+) -> bool:
+    """Return True only if a saved JobMatch row is newer than profile, resume, and job updates."""
+    if not match_row or not match_row.calculated_at:
+        return False
+    calc_at = match_row.calculated_at
+    if profile and profile.updated_at and profile.updated_at > calc_at:
+        return False
+    if resume and resume.created_at and resume.created_at > calc_at:
+        return False
+    job_ts = job.synced_at or job.posted_at
+    if job_ts and job_ts > calc_at:
+        return False
+    if resume is None and float(match_row.ats_score or 0.0) > 0.0:
+        return False
+    return True
+
+
+def _scores_from_saved_match(
+    match_row: JobMatch,
+    job: Job,
+    profile: Optional[Profile],
+    resume: Optional[Resume],
+    candidate_ctx: Optional[CandidateMatchContext] = None,
+) -> Dict[str, Any]:
+    """Build response score dict from a cached JobMatch row without re-running neural inference."""
+    j_score = round(float(match_row.job_match_score), 1)
+    r_score = round(float(match_row.resume_match_score), 1)
+    a_score = round(float(match_row.ats_score), 1)
+    best = round(0.55 * j_score + 0.45 * r_score, 1)
+    fast = compute_job_scores(
+        job_title=job.title,
+        job_description=job.description,
+        job_location=job.location,
+        job_is_remote=bool(job.is_remote),
+        job_min_yoe=job.min_yoe or 0,
+        profile=profile,
+        resume=resume,
+        use_neural=False,
+        candidate_context=candidate_ctx,
+    )
+    return {
+        "best_match_score": best,
+        "job_match_score": j_score,
+        "resume_match_score": r_score,
+        "ats_score": a_score,
+        "matched_skills": fast["matched_skills"],
+        "missing_skills": list(match_row.missing_skills or []),
+        "breakdown": fast["breakdown"],
     }
 
 
@@ -572,13 +640,32 @@ class MatchingService:
         return profile, resume
 
     @staticmethod
-    async def calculate_for_job(db: AsyncSession, user: User, job_id: str) -> dict:
+    async def calculate_for_job(
+        db: AsyncSession,
+        user: User,
+        job_id: str,
+        force_recalculate: bool = True,
+    ) -> dict:
         job_res = await db.execute(select(Job).where(Job.job_id == job_id))
         job = job_res.scalar_one_or_none()
         if not job:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
 
         profile, resume = await MatchingService.get_candidate_context(db, user)
+        existing_res = await db.execute(
+            select(JobMatch).where(JobMatch.user_id == user.user_id, JobMatch.job_id == job.job_id)
+        )
+        match_row = existing_res.scalar_one_or_none()
+
+        if not force_recalculate and _is_job_match_fresh(match_row, profile, resume, job):
+            saved_scores = _scores_from_saved_match(match_row, job, profile, resume)
+            return {
+                "job_id": str(job.job_id),
+                "has_resume": resume is not None,
+                "from_cache": True,
+                **saved_scores,
+            }
+
         scores = await asyncio.to_thread(
             compute_job_scores,
             job_title=job.title,
@@ -592,10 +679,7 @@ class MatchingService:
         )
 
         # Persist/update JobMatch record
-        existing_res = await db.execute(
-            select(JobMatch).where(JobMatch.user_id == user.user_id, JobMatch.job_id == job.job_id)
-        )
-        match_row = existing_res.scalar_one_or_none()
+        now = datetime.utcnow()
         if not match_row:
             match_row = JobMatch(
                 user_id=user.user_id,
@@ -604,6 +688,7 @@ class MatchingService:
                 resume_match_score=scores["resume_match_score"],
                 ats_score=scores["ats_score"],
                 missing_skills=scores["missing_skills"],
+                calculated_at=now,
             )
             db.add(match_row)
         else:
@@ -611,48 +696,70 @@ class MatchingService:
             match_row.resume_match_score = scores["resume_match_score"]
             match_row.ats_score = scores["ats_score"]
             match_row.missing_skills = scores["missing_skills"]
+            match_row.calculated_at = now
         await db.commit()
 
         return {
             "job_id": str(job.job_id),
             "has_resume": resume is not None,
+            "from_cache": False,
             **scores,
         }
 
     @staticmethod
     async def get_recommended_jobs(db: AsyncSession, user: User, limit: int = 10) -> List[dict]:
+        safe_limit = max(1, min(50, limit))
         profile, resume = await MatchingService.get_candidate_context(db, user)
         res = await db.execute(
             select(Job, Company)
             .outerjoin(Company, Job.company_id == Company.company_id)
             .where(Job.status == "ACTIVE")
-            .limit(100)
+            .order_by(Job.posted_at.desc())
+            .limit(500)
         )
         rows = res.all()
+
+        saved_matches_res = await db.execute(
+            select(JobMatch).where(JobMatch.user_id == user.user_id)
+        )
+        saved_by_job = {m.job_id: m for m in saved_matches_res.scalars().all()}
+
         candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
         scored = []
         for job, company in rows:
-            s = compute_job_scores(
-                job.title,
-                job.description,
-                job.location,
-                bool(job.is_remote),
-                job.min_yoe or 0,
-                profile,
-                resume,
-                use_neural=False,
-                candidate_context=candidate_ctx,
-            )
+            if not is_india_job(job.location or "", job.title, job.description):
+                continue
+            saved_match = saved_by_job.get(job.job_id)
+            if _is_job_match_fresh(saved_match, profile, resume, job):
+                s = _scores_from_saved_match(
+                    saved_match, job, profile, resume, candidate_ctx=candidate_ctx
+                )
+            else:
+                s = compute_job_scores(
+                    job.title,
+                    job.description,
+                    job.location,
+                    bool(job.is_remote),
+                    job.min_yoe or 0,
+                    profile,
+                    resume,
+                    use_neural=False,
+                    candidate_context=candidate_ctx,
+                )
             scored.append(
                 {
                     "job_id": str(job.job_id),
                     "title": job.title,
-                    "company_name": company.name if company else "Company",
+                    "company_name": (company.name if company else None) or job.company_name or "Company",
                     "location": job.location,
                     "is_remote": bool(job.is_remote),
                     "source_url": job.source_url,
+                    "posted_at": job.posted_at.isoformat() if job.posted_at else None,
                     **s,
                 }
             )
-        scored.sort(key=lambda x: x["best_match_score"], reverse=True)
-        return scored[:limit]
+        scored.sort(
+            key=lambda x: (x["best_match_score"], x["resume_match_score"], x["posted_at"] or ""),
+            reverse=True,
+        )
+        return scored[:safe_limit]

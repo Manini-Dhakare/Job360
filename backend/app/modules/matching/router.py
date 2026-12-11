@@ -23,7 +23,7 @@ async def calculate_match_scores(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Compute Tri-Score: Best Match %, Job Match %, Resume Match %, and ATS Score %."""
-    data = await MatchingService.calculate_for_job(db, current_user, payload.job_id)
+    data = await MatchingService.calculate_for_job(db, current_user, payload.job_id, force_recalculate=True)
     return standard_success_response(data)
 
 
@@ -33,8 +33,8 @@ async def get_job_match_breakdown(
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Fetch granular score breakdown and missing skills for target job."""
-    data = await MatchingService.calculate_for_job(db, current_user, job_id)
+    """Fetch granular score breakdown and missing skills (reads saved JobMatch when fresh)."""
+    data = await MatchingService.calculate_for_job(db, current_user, job_id, force_recalculate=False)
     return standard_success_response(data)
 
 

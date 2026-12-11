@@ -12,6 +12,7 @@ import {
   ExternalLink,
   FileText,
   GraduationCap,
+  Lightbulb,
   Linkedin,
   Loader2,
   Mail,
@@ -58,6 +59,35 @@ interface ExperienceItem {
   bullets: string[];
 }
 
+interface ResumeHealthCriterion {
+  key: string;
+  label: string;
+  weight: number;
+  score: number;
+  status: "complete" | "incomplete" | "missing";
+  summary: string;
+  recommendation: string;
+  improvement_tip: string;
+}
+
+interface ResumeHealthRecommendation {
+  key: string;
+  label: string;
+  severity: "missing" | "incomplete" | "tip";
+  weight: number;
+  score: number;
+  message: string;
+}
+
+interface ResumeHealthData {
+  overall_score: number;
+  is_complete: boolean;
+  status_message: string;
+  has_active_resume: boolean;
+  criteria: ResumeHealthCriterion[];
+  recommendations: ResumeHealthRecommendation[];
+}
+
 interface ProfileData {
   profile_id: string;
   email: string;
@@ -73,6 +103,7 @@ interface ProfileData {
   skills: string[];
   equal_employment: Record<string, string>;
   completeness: number;
+  resume_health?: ResumeHealthData;
   education: EducationItem[];
   experience: ExperienceItem[];
 }
@@ -179,6 +210,7 @@ export default function ProfilePage() {
     created_at?: string;
   } | null>(null);
   const [uploadingResume, setUploadingResume] = useState(false);
+  const [deletingResume, setDeletingResume] = useState(false);
   const [autofilling, setAutofilling] = useState(false);
   const [showAutofillConfirm, setShowAutofillConfirm] = useState(false);
   const [replaceOnAutofill, setReplaceOnAutofill] = useState(false);
@@ -253,7 +285,9 @@ export default function ProfilePage() {
           created_at: uploaded.created_at || new Date().toISOString(),
         });
       }
-      showSuccess("Resume updated and parsed! Explore & Referral Studio will use it automatically.");
+      const profRes = await apiClient.get("/profiles/me");
+      hydrateState(profRes.data.data);
+      showSuccess("Resume updated and parsed! Explore & Resume Health updated automatically.");
     } catch {
       setBanner({
         text: "Could not upload resume. Please upload a PDF or DOCX file.",
@@ -261,6 +295,26 @@ export default function ProfilePage() {
       });
     } finally {
       setUploadingResume(false);
+    }
+  };
+
+  const handleDeleteResume = async (resumeId: string) => {
+    setDeletingResume(true);
+    try {
+      await apiClient.delete(`/resumes/${resumeId}`);
+      const [profRes, resList] = await Promise.all([
+        apiClient.get("/profiles/me"),
+        apiClient.get("/resumes").catch(() => ({ data: { data: [] } })),
+      ]);
+      hydrateState(profRes.data.data);
+      const resumes = Array.isArray(resList.data?.data) ? resList.data.data : [];
+      const primary = resumes.find((r: any) => r.is_primary) || resumes[0] || null;
+      setActiveResume(primary);
+      showSuccess("Resume removed and health score reset.");
+    } catch {
+      setBanner({ text: "Failed to remove resume.", isError: true });
+    } finally {
+      setDeletingResume(false);
     }
   };
 
@@ -979,55 +1033,288 @@ export default function ProfilePage() {
                 )}
               </Card>
 
-              {/* Resume Upload Card */}
-              <Card className="p-6 space-y-4">
-                <div>
-                  <h3 className="text-lg font-bold text-brand-slate">Resume</h3>
-                  <p className="text-xs text-brand-muted mt-0.5">
-                    Your resume is the first impression you make on potential employers. Craft it carefully to secure your desired job or internship.
-                  </p>
-                </div>
+              {/* Resume Upload & Health Score Card */}
+              <Card className="p-6 space-y-5">
+                {(() => {
+                  const health = profile?.resume_health;
+                  const pct = Math.max(0, Math.min(100, health?.overall_score ?? 0));
+                  const isComplete = pct >= 100;
+                  const size = 46;
+                  const strokeWidth = 4.5;
+                  const r = (size - strokeWidth) / 2;
+                  const c = 2 * Math.PI * r;
+                  const offset = c - (pct / 100) * c;
+                  const ringColor = isComplete
+                    ? "text-emerald-500"
+                    : pct >= 65
+                      ? "text-brand-indigo"
+                      : "text-amber-500";
+                  const barColor = isComplete
+                    ? "bg-emerald-500"
+                    : pct >= 65
+                      ? "bg-brand-indigo"
+                      : "bg-amber-500";
+                  const missingOrIncomplete = (health?.recommendations || []).filter(
+                    (rec) => rec.severity !== "tip"
+                  );
+                  const polishTips = (health?.recommendations || []).filter(
+                    (rec) => rec.severity === "tip"
+                  );
 
-                {activeResume && (
-                  <div className="flex items-center justify-between gap-3 py-1">
-                    <div>
-                      <p className="text-sm font-bold text-brand-slate">
-                        {activeResume.title}
-                      </p>
-                      {activeResume.created_at && (
-                        <p className="text-xs text-brand-muted mt-0.5">
-                          Uploaded on{" "}
-                          {new Date(activeResume.created_at).toLocaleDateString("en-US", {
-                            month: "short",
-                            day: "numeric",
-                            year: "numeric",
-                          })}
-                        </p>
+                  return (
+                    <>
+                      <div className="flex flex-wrap items-start justify-between gap-3">
+                        <div className="flex-1 min-w-[200px]">
+                          <div className="flex flex-wrap items-center gap-3">
+                            <h3 className="text-lg font-bold text-brand-slate">
+                              Resume
+                            </h3>
+                            <div
+                              className={`inline-flex items-center gap-2 px-3 py-1 rounded-full border text-xs font-bold tabular-nums ${
+                                isComplete
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-700"
+                                  : pct >= 65
+                                    ? "bg-indigo-50 border-indigo-200 text-brand-indigo"
+                                    : "bg-amber-50 border-amber-200 text-amber-700"
+                              }`}
+                            >
+                              <span
+                                className="relative inline-flex items-center justify-center shrink-0"
+                                style={{ width: size, height: size }}
+                              >
+                                <svg
+                                  width={size}
+                                  height={size}
+                                  viewBox={`0 0 ${size} ${size}`}
+                                  className="-rotate-90"
+                                >
+                                  <circle
+                                    cx={size / 2}
+                                    cy={size / 2}
+                                    r={r}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth={strokeWidth}
+                                    className="text-slate-200/80"
+                                  />
+                                  <circle
+                                    cx={size / 2}
+                                    cy={size / 2}
+                                    r={r}
+                                    fill="none"
+                                    stroke="currentColor"
+                                    strokeWidth={strokeWidth}
+                                    strokeDasharray={c}
+                                    strokeDashoffset={offset}
+                                    strokeLinecap="round"
+                                    className={`${ringColor} transition-all duration-500 ease-out`}
+                                  />
+                                </svg>
+                                <span className="absolute inset-0 flex items-center justify-center text-[11px] font-extrabold leading-none">
+                                  {pct}%
+                                </span>
+                              </span>
+                              <span>Resume Health Score</span>
+                            </div>
+                          </div>
+                          <p className="text-xs text-brand-muted mt-1.5">
+                            Your resume is the first impression you make on potential employers. Craft it carefully to secure your desired job or internship.
+                          </p>
+                        </div>
+                      </div>
+
+                      {health && (
+                        <div className="space-y-4">
+                          {/* Overall Progress Bar + Status Message */}
+                          <div className="space-y-2">
+                            <div className="w-full h-2 rounded-full bg-slate-100 overflow-hidden">
+                              <div
+                                className={`h-full rounded-full ${barColor} transition-all duration-500 ease-out`}
+                                style={{ width: `${pct}%` }}
+                              />
+                            </div>
+                            <div
+                              className={`px-3.5 py-2.5 rounded-xl border text-xs font-medium flex items-center gap-2 ${
+                                isComplete
+                                  ? "bg-emerald-50 border-emerald-200 text-emerald-800"
+                                  : "bg-slate-50 border-slate-200 text-slate-700"
+                              }`}
+                            >
+                              {isComplete ? (
+                                <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+                              ) : (
+                                <AlertCircle className="w-4 h-4 text-amber-600 shrink-0" />
+                              )}
+                              <span>{health.status_message}</span>
+                            </div>
+                          </div>
+
+                          {/* 6 Weighted Criteria Breakdown */}
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                            {health.criteria.map((cItem) => {
+                              const ok = cItem.status === "complete";
+                              const partial = cItem.status === "incomplete";
+                              return (
+                                <div
+                                  key={cItem.key}
+                                  className={`p-3 rounded-xl border text-xs space-y-1 ${
+                                    ok
+                                      ? "bg-emerald-50/40 border-emerald-200/80"
+                                      : partial
+                                        ? "bg-amber-50/40 border-amber-200/80"
+                                        : "bg-slate-50 border-slate-200"
+                                  }`}
+                                >
+                                  <div className="flex items-center justify-between gap-2">
+                                    <span className="font-bold text-brand-slate flex items-center gap-1.5">
+                                      {ok ? (
+                                        <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+                                      ) : (
+                                        <AlertCircle
+                                          className={`w-3.5 h-3.5 shrink-0 ${
+                                            partial ? "text-amber-500" : "text-rose-500"
+                                          }`}
+                                        />
+                                      )}
+                                      {cItem.label}
+                                    </span>
+                                    <span
+                                      className={`font-bold tabular-nums shrink-0 ${
+                                        ok
+                                          ? "text-emerald-700"
+                                          : partial
+                                            ? "text-amber-700"
+                                            : "text-slate-500"
+                                      }`}
+                                    >
+                                      {cItem.score}% / {cItem.weight}%
+                                    </span>
+                                  </div>
+                                  <p className="text-[11px] text-slate-600 leading-snug">
+                                    {cItem.summary}
+                                  </p>
+                                </div>
+                              );
+                            })}
+                          </div>
+
+                          {/* Dynamic Read-Only Recommendations */}
+                          {missingOrIncomplete.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              <p className="text-xs font-bold text-brand-slate">
+                                What to Add to Your Resume
+                              </p>
+                              <div className="space-y-2">
+                                {missingOrIncomplete.map((rec) => (
+                                  <div
+                                    key={rec.key}
+                                    className="p-3 rounded-xl border border-indigo-100 bg-indigo-50/40 text-xs space-y-0.5"
+                                  >
+                                    <p className="font-bold text-brand-slate">
+                                      {rec.label}{" "}
+                                      <span className="text-amber-700 font-semibold">
+                                        ({rec.score}% / {rec.weight}%)
+                                      </span>
+                                    </p>
+                                    <p className="text-slate-600 leading-snug">
+                                      {rec.message}
+                                    </p>
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+
+                          {/* Continuing Individual Quality Tips (even at 100%) */}
+                          {polishTips.length > 0 && (
+                            <div className="space-y-2 pt-1">
+                              <p className="text-xs font-bold text-brand-slate flex items-center gap-1.5">
+                                <Lightbulb className="w-3.5 h-3.5 text-amber-500" />
+                                {isComplete
+                                  ? "Quality & Completeness Notes"
+                                  : "Optional Polish Tips"}
+                              </p>
+                              <div className="space-y-1.5">
+                                {polishTips.map((tip) => (
+                                  <div
+                                    key={tip.key}
+                                    className="p-2.5 rounded-xl border border-slate-200/80 bg-slate-50/70 text-xs text-slate-600"
+                                  >
+                                    <span className="font-semibold text-brand-slate">
+                                      {tip.label}:
+                                    </span>{" "}
+                                    {tip.message}
+                                  </div>
+                                ))}
+                              </div>
+                            </div>
+                          )}
+                        </div>
                       )}
-                    </div>
-                  </div>
-                )}
 
-                <label className="block border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center cursor-pointer hover:border-brand-indigo bg-slate-50/40 transition">
-                  <input
-                    type="file"
-                    accept=".pdf,.docx,.doc"
-                    className="hidden"
-                    disabled={uploadingResume}
-                    onChange={(e) => {
-                      const f = e.target.files?.[0];
-                      if (f) void handleResumeUpload(f);
-                      e.target.value = "";
-                    }}
-                  />
-                  <span className="inline-flex items-center gap-2 px-5 py-2 rounded-full border border-brand-indigo text-brand-indigo text-xs font-bold bg-white hover:bg-indigo-50 transition">
-                    {uploadingResume && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                    {uploadingResume ? "Uploading..." : "Update resume"}
-                  </span>
-                  <p className="text-xs text-brand-muted mt-2.5">
-                    Supported formats: pdf, docx, up to 10MB
-                  </p>
-                </label>
+                      {activeResume && (
+                        <div className="flex items-center justify-between gap-3 py-2 px-3.5 rounded-xl bg-slate-50 border border-slate-200/70">
+                          <div className="flex items-center gap-2.5 min-w-0">
+                            <FileText className="w-4 h-4 text-brand-indigo shrink-0" />
+                            <div className="min-w-0">
+                              <p className="text-sm font-bold text-brand-slate truncate">
+                                {activeResume.title}
+                              </p>
+                              {activeResume.created_at && (
+                                <p className="text-xs text-brand-muted mt-0.5">
+                                  Uploaded on{" "}
+                                  {new Date(activeResume.created_at).toLocaleDateString("en-US", {
+                                    month: "short",
+                                    day: "numeric",
+                                    year: "numeric",
+                                  })}
+                                </p>
+                              )}
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            disabled={deletingResume}
+                            onClick={() => void handleDeleteResume(activeResume.resume_id)}
+                            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-xs font-semibold text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition cursor-pointer shrink-0"
+                          >
+                            {deletingResume ? (
+                              <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                            ) : (
+                              <Trash2 className="w-3.5 h-3.5" />
+                            )}
+                            Remove
+                          </button>
+                        </div>
+                      )}
+
+                      <label className="block border-2 border-dashed border-slate-300 rounded-2xl p-6 text-center cursor-pointer hover:border-brand-indigo bg-slate-50/40 transition">
+                        <input
+                          type="file"
+                          accept=".pdf,.docx,.doc"
+                          className="hidden"
+                          disabled={uploadingResume}
+                          onChange={(e) => {
+                            const f = e.target.files?.[0];
+                            if (f) void handleResumeUpload(f);
+                            e.target.value = "";
+                          }}
+                        />
+                        <span className="inline-flex items-center gap-2 px-5 py-2 rounded-full border border-brand-indigo text-brand-indigo text-xs font-bold bg-white hover:bg-indigo-50 transition">
+                          {uploadingResume && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {uploadingResume
+                            ? "Uploading..."
+                            : activeResume
+                              ? "Update resume"
+                              : "Upload resume"}
+                        </span>
+                        <p className="text-xs text-brand-muted mt-2.5">
+                          Supported formats: pdf, docx, up to 10MB
+                        </p>
+                      </label>
+                    </>
+                  );
+                })()}
               </Card>
             </>
           )}
