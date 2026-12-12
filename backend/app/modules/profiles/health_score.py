@@ -49,7 +49,9 @@ _SECTION_STOP_RE = re.compile(
     r"hobbies|references|strengths|core\s+strengths|coursework|relevant\s+coursework|workshops|"
     r"volunteer(?:ing)?|volunteer\s+experience|co-?curricular(?:\s+activities)?|"
     r"extra-?curricular(?:\s+activities)?|extracurricular(?:\s+activities)?|"
-    r"personal\s+details|hackathons|declaration)$",
+    r"personal\s+details|open\s+source(?:\s+contributions)?|hackathons?(?:\s*(?:&|and)\s*competitions?)?|"
+    r"activities(?:\s*(?:&|and)\s*societies)?|organizations?|technical\s+proficiencies|"
+    r"summary\s+of\s+skills|declaration)$",
     re.IGNORECASE,
 )
 
@@ -64,6 +66,7 @@ _CERT_HEAD_RE = re.compile(
     r"^(?:(?:professional\s+|technical\s+)?certifications?|certificates?|credentials|"
     r"licenses?(?:\s*(?:&|and)\s*certifications?)?|"
     r"courses\s*(?:&|and)\s*certifications?|certifications?\s*(?:&|and)\s*courses?|"
+    r"(?:honors|awards)\s*(?:&|and)\s*certifications?|"
     r"certifications?\s*(?:&|and)\s*training|training\s*(?:&|and)\s*certifications?)$",
     re.IGNORECASE,
 )
@@ -107,14 +110,23 @@ _YEAR_OR_STATUS_RE = re.compile(
 
 _CERT_CREDENTIAL_RE = re.compile(
     r"\b(AWS\s+Certified|SAA-C\d{2}|CLF-C\d{2}|Microsoft\s+Certified|AZ-\d{3}|DP-\d{3}|AI-\d{3}|"
-    r"Google\s+Cloud|GCP\s+Certified|"
-    r"Google\s+(?:Data\s+Analytics|UX\s+Design|IT\s+Support|Project\s+Management|Cybersecurity|Analytics)\s*"
-    r"(?:Certificate|Certified|Professional)?|"
-    r"Azure\s+(?:Fundamentals|Developer|Administrator|Solutions|AI)|"
-    r"Certified\s+Kubernetes|CKA|CKAD|CKS|PMP|CSM|Scrum\s+Master|CISSP|CEH|"
-    r"CompTIA|Cisco\s+CCNA|Oracle\s+Certified|Salesforce\s+Certified|RHCSA|ITIL|Six\s+Sigma|"
-    r"Databricks\s+Certified|Snowflake|Meta\s+(?:Front-End|Back-End)|IBM\s+Data\s+Science|"
-    r"DeepLearning\.AI|Coursera(?!\.)|Udemy(?!\.)|NPTEL|edX(?!\.))\b",
+    r"(?:Google\s+Cloud|GCP)\s+(?:Certified|Certificate|Digital\s+Leader|Associate|Professional)|"
+    r"Google\s+(?:Data\s+Analytics|UX\s+Design|IT\s+Support|Project\s+Management|Cybersecurity|Analytics)\s+"
+    r"(?:Certificate|Certified|Specialization)|"
+    r"Azure\s+(?:Fundamentals|Developer\s+Associate|Administrator\s+Associate|Solutions\s+Architect|AI\s+Fundamentals)|"
+    r"Certified\s+Kubernetes\s+(?:Administrator|Application\s+Developer|Security)|CKA|CKAD|CKS|"
+    r"PMP\s+Certified|Project\s+Management\s+Professional|Certified\s+Scrum\s*Master|"
+    r"CISSP|CompTIA\s+(?:Security\+|Network\+|A\+)|Cisco\s+(?:CCNA|CCNP)|"
+    r"Oracle\s+Certified|Salesforce\s+Certified|Databricks\s+Certified|SnowPro\s+(?:Core|Certified)|"
+    r"Meta\s+(?:Front-End|Back-End)\s+(?:Developer\s+)?Certificate|IBM\s+Data\s+Science\s+Professional\s+Certificate|"
+    r"(?:Coursera|Udemy|NPTEL|edX|DeepLearning\.AI|Simplilearn)\s+(?:Certificate|Certification|Certified|Specialization))\b",
+    re.IGNORECASE,
+)
+
+_SKILL_LINE_PREFIX_RE = re.compile(
+    r"^(?:programming|languages|frameworks|libraries|developer\s+tools|tools(?:\s*&\s*technologies)?|"
+    r"technologies|tech\s+stack|databases|database\s+systems|cloud(?:\s*&\s*devops)?|"
+    r"operating\s+systems|skills|technical\s+skills|soft\s+skills|core\s+skills|platforms)\s*:",
     re.IGNORECASE,
 )
 
@@ -217,15 +229,39 @@ def _classify_url(url: str) -> str:
     return "website"
 
 
+_PLACEHOLDER_SLUGS = {
+    "your-name",
+    "yourname",
+    "username",
+    "user",
+    "example",
+    "placeholder",
+    "profile",
+    "handle",
+}
+
+
 def _has_profile_path(kind: str, candidate: str) -> bool:
-    """Ensure LinkedIn/GitHub links point to an actual user profile rather than root domain."""
+    """Ensure LinkedIn/GitHub links point to an actual non-placeholder user profile."""
     parsed = urlparse(candidate)
     path = (parsed.path or "").strip("/")
     if kind == "linkedin":
         low_path = path.lower()
-        return low_path.startswith(("in/", "pub/")) and len(low_path.split("/", 1)[-1].strip()) >= 2
+        if not low_path.startswith(("in/", "pub/")):
+            return False
+        slug = low_path.split("/", 1)[-1].strip().strip("/")
+        return (
+            len(slug) >= 2
+            and any(ch.isalnum() for ch in slug)
+            and slug not in _PLACEHOLDER_SLUGS
+        )
     if kind == "github":
-        return bool(path) and len(path) >= 2
+        slug = path.lower().split("/", 1)[0].strip()
+        return (
+            len(slug) >= 2
+            and any(ch.isalnum() for ch in slug)
+            and slug not in _PLACEHOLDER_SLUGS
+        )
     return True
 
 
@@ -455,7 +491,7 @@ def _parse_resume_certifications(
             certs.append(
                 {
                     "name": clean[:160],
-                    "has_details": bool(has_year or (has_sep and len(clean) >= 18) or len(clean) >= 18),
+                    "has_details": bool(has_year or (has_sep and len(clean) >= 14)),
                 }
             )
 
@@ -466,13 +502,17 @@ def _parse_resume_certifications(
             line_end = raw_text.find("\n", m.end())
             stop_idx = len(raw_text) if line_end == -1 else line_end
             line_txt = raw_text[line_start:stop_idx].strip()
+            if _SKILL_LINE_PREFIX_RE.match(line_txt):
+                continue
             key = line_txt[:100].lower() if len(line_txt) <= 120 else phrase.lower()
             if key not in seen:
                 seen.add(key)
+                has_year = bool(re.search(r"\b(?:19|20)\d{2}\b", line_txt))
+                has_sep = any(sep in line_txt for sep in (" - ", "|", "—", "–", "by ", "from ", ",", "("))
                 certs.append(
                     {
                         "name": line_txt[:160] if len(line_txt) <= 120 else phrase,
-                        "has_details": bool(re.search(r"\b(?:19|20)\d{2}\b", line_txt) or len(line_txt) >= 18),
+                        "has_details": bool(has_year or (has_sep and len(line_txt) >= 14)),
                     }
                 )
     return certs
@@ -762,9 +802,13 @@ def compute_resume_health_score(*, resume: Optional[Any] = None) -> Dict[str, An
     # 3. Experience / Internships (20%) — strictly from resume with Fresher & Student project credit
     resume_exp_info = extract_experience_from_text(raw_text)
     resume_exp_block = _evaluate_resume_experience_block(sections["experience"])
+    has_dated_intern = resume_exp_info.get("level") == "intern" and (
+        "mos)" in str(resume_exp_info.get("label") or "") or resume_exp_block["has_entry"]
+    )
     resume_has_formal_exp = bool(
         float(resume_exp_info.get("yoe") or 0) > 0
-        or resume_exp_info.get("level") in {"experienced", "early_career", "intern"}
+        or resume_exp_info.get("level") in {"experienced", "early_career"}
+        or has_dated_intern
         or resume_exp_block["has_entry"]
     )
     raw_bullet_lines = sum(
@@ -880,13 +924,33 @@ def compute_resume_health_score(*, resume: Optional[Any] = None) -> Dict[str, An
         links_msg = "Include at least one full link (LinkedIn, GitHub, or personal website) in your resume header."
         links_tip = links_msg
 
-    # 6. Education (15%) — strictly from resume Education section / degree details
-    edu_blob = " ".join(sections["education"]) if sections["education"] else raw_text
-    resume_has_degree = has_degree_mention(edu_blob)
-    resume_has_inst = bool(_INSTITUTION_RE.search(edu_blob))
-    resume_has_dates = bool(_YEAR_OR_STATUS_RE.search(edu_blob))
+    # 6. Education (15%) — strictly from resume Education section or co-located degree lines
+    if sections["education"]:
+        edu_blob = " ".join(sections["education"])
+        resume_has_degree = has_degree_mention(edu_blob)
+        resume_has_inst = bool(_INSTITUTION_RE.search(edu_blob))
+        resume_has_dates = bool(_YEAR_OR_STATUS_RE.search(edu_blob))
+        edu_complete = resume_has_degree and resume_has_dates
+        edu_partial = resume_has_degree or resume_has_inst
+    else:
+        raw_lines = [ln.strip() for ln in raw_text.splitlines() if ln.strip()]
+        edu_blob = ""
+        edu_complete = False
+        edu_partial = False
+        for i in range(len(raw_lines)):
+            window = " ".join(raw_lines[i:i + 2])
+            if has_degree_mention(window):
+                has_i = bool(_INSTITUTION_RE.search(window))
+                has_d = bool(_YEAR_OR_STATUS_RE.search(window))
+                if has_i and has_d:
+                    edu_blob = window
+                    edu_complete = True
+                    break
+                if has_i or has_d:
+                    edu_blob = window
+                    edu_partial = True
 
-    if resume_has_degree and (resume_has_inst or bool(sections["education"])) and resume_has_dates:
+    if edu_complete:
         edu_score = 15
         edu_status = "complete"
         edu_summary = "Degree, institution & dates verified in resume"
@@ -896,7 +960,7 @@ def compute_resume_health_score(*, resume: Optional[Any] = None) -> Dict[str, An
             if not re.search(r"\b(in|major|engineering|science|arts|commerce|management|computer|it|data)\b", edu_blob, re.I)
             else ""
         )
-    elif bool(sections["education"]) and (resume_has_degree or resume_has_inst):
+    elif edu_partial:
         edu_score = 9
         edu_status = "incomplete"
         edu_summary = "Education entry missing degree, institution, or dates"

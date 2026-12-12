@@ -330,3 +330,75 @@ def test_google_docs_zero_width_spaces_and_leadership_stop_and_dynamic_tips():
     links_tip = by_key["links"]["improvement_tip"].lower()
     assert "linkedin" in links_tip
     assert "adding your github" not in links_tip
+
+
+def test_universal_false_positive_guards_jake_ryan_and_edge_cases():
+    # 1. Jake Ryan resume: Google Cloud Platform under Developer Tools must NOT count as a certification
+    jake_resume = SimpleNamespace(
+        raw_text=(
+            "Jake Ryan\n"
+            "123-456-7890 | jake@su.edu | linkedin.com/in/jake | github.com/jake\n"
+            "Education\n"
+            "Southwestern University Georgetown, TX\n"
+            "Bachelor of Arts in Computer Science, Minor in Business Aug. 2018 - May 2021\n"
+            "Experience\n"
+            "Undergraduate Research Assistant June 2020 - Present\n"
+            "Texas A&M University College Station, TX\n"
+            "- Developed a REST API using FastAPI and PostgreSQL to store data.\n"
+            "- Developed a full-stack web application using Flask, React, PostgreSQL and Docker.\n"
+            "Projects\n"
+            "Gitlytics | Python, Flask, React, PostgreSQL, Docker June 2020 - Present\n"
+            "- Developed a full-stack web application with Flask and React.\n"
+            "Simple Paintball | Spigot API, Java, Maven, TravisCI, Git May 2018 - May 2020\n"
+            "- Built continuous delivery using TravisCI and Java plugins.\n"
+            "Technical Skills\n"
+            "Languages: Java, Python, C/C++, SQL (Postgres), JavaScript, HTML/CSS, R\n"
+            "Developer Tools: Git, Docker, TravisCI, Google Cloud Platform, VS Code\n"
+        ),
+        parsed_json={
+            "skills": ["Java", "Python", "SQL", "React", "FastAPI", "Flask", "Docker", "Git"],
+            "bullets": ["Developed a REST API using FastAPI and PostgreSQL."],
+            "links": ["https://linkedin.com/in/...", "https://github.com/..."],
+        },
+    )
+    jake_health = compute_resume_health_score(resume=jake_resume)
+    by_key = {c["key"]: c for c in jake_health["criteria"]}
+    assert by_key["certifications"]["score"] == 0
+    assert by_key["certifications"]["status"] == "missing"
+    assert by_key["links"]["score"] == 15
+    assert by_key["experience"]["score"] == 20
+    assert by_key["projects"]["score"] == 15
+    assert by_key["education"]["score"] == 15
+    assert by_key["skills"]["score"] == 20
+    assert jake_health["overall_score"] == 85
+    assert jake_health["is_complete"] is False
+
+    # 2. Databases/skills listing Snowflake, Coursera, Udemy without real credentials must NOT give certifications
+    tools_only_resume = SimpleNamespace(
+        raw_text=(
+            "Rohan Mehta\n"
+            "https://linkedin.com/in/...\n"
+            "https://github.com/...\n"
+            "Objective\n"
+            "Final year student seeking an AI Intern or Software Intern role.\n"
+            "Summary\n"
+            "Passionate Master's level problem solver interested in distributed systems.\n"
+            "Technical Skills\n"
+            "Databases: Snowflake, Databricks, PostgreSQL, Oracle, Salesforce\n"
+            "Tools: Google Cloud Platform, Microsoft Azure, Git\n"
+            "Projects\n"
+            "Open Source Contributions\n"
+            "Built demos inspired by MIT architecture papers in 2024.\n"
+        ),
+        parsed_json={"skills": ["Snowflake", "PostgreSQL", "Git"], "bullets": [], "links": []},
+    )
+    tools_health = compute_resume_health_score(resume=tools_only_resume)
+    t_key = {c["key"]: c for c in tools_health["criteria"]}
+    assert t_key["certifications"]["score"] == 0
+    # Unedited "..." links must NOT pass as valid 15/15 profile links
+    assert t_key["links"]["score"] == 5
+    assert t_key["links"]["status"] == "incomplete"
+    # "Seeking an AI Intern role" in Objective must NOT pass as 20/20 Experience
+    assert t_key["experience"]["score"] == 0
+    # Unrelated words across Summary ("Master's") + Projects ("MIT" + "2024") must NOT pass as Education
+    assert t_key["education"]["score"] == 0
