@@ -55,6 +55,8 @@ pnpm-debug.log*
 # Database & Storage
 data/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 pgdata/
 uploads/

@@ -84,7 +84,9 @@ export function TwoPanelEditor() {
       try {
         const [resRes, jobsRes, customJobsRes, histRes] = await Promise.all([
           apiClient.get("/resumes"),
-          apiClient.get("/jobs/search?page_size=40&india_only=false&match_roles=false"),
+          apiClient
+            .get("/jobs/search?page_size=40&india_only=false&match_roles=false")
+            .catch(() => ({ data: { data: { jobs: [] } } })),
           apiClient.get("/resumes/customizer/jobs").catch(() => ({ data: { data: [] } })),
           apiClient.get("/resumes/customized").catch(() => ({ data: { data: [] } })),
         ]);
