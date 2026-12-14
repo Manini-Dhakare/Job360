@@ -55,11 +55,16 @@ class AuthService:
         db.add(user)
         await db.flush()
 
+        full_name = (payload.full_name or "").strip() or None
+        phone = (payload.phone or "").strip() or None
         profile = Profile(
             user_id=user.user_id,
-            full_name=payload.full_name.strip() if payload.full_name else None,
-            phone=payload.phone.strip() if payload.phone and payload.phone.strip() else None,
-            headline=payload.full_name or payload.email.split("@")[0],
+            full_name=full_name,
+            phone=phone,
+            headline=full_name or payload.email.split("@")[0],
+            privacy_policy_accepted=bool(payload.privacy_policy_accepted),
+            privacy_policy_accepted_at=datetime.utcnow() if payload.privacy_policy_accepted else None,
+            employer_discoverable=bool(payload.employer_discoverable),
         )
         credit = Credit(
             user_id=user.user_id,
@@ -85,8 +90,12 @@ class AuthService:
             "user": {
                 "user_id": str(user.user_id),
                 "email": user.email,
+                "full_name": profile.full_name,
+                "phone": profile.phone,
                 "role": user.role,
                 "headline": profile.headline,
+                "privacy_policy_accepted": bool(profile.privacy_policy_accepted),
+                "employer_discoverable": bool(profile.employer_discoverable),
                 "onboarding_completed": False,
                 "credits": 5,
                 "credits_balance": 5,

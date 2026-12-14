@@ -110,6 +110,8 @@ class ProfileService:
             "remote_pref": profile.remote_pref or "REMOTE",
             "skills": skills_list,
             "equal_employment": eeo,
+            "privacy_policy_accepted": bool(profile.privacy_policy_accepted),
+            "employer_discoverable": bool(profile.employer_discoverable),
             "completeness": completeness,
             "education": [
                 {
@@ -177,6 +179,9 @@ class ProfileService:
 
         if "equal_employment" in data and data["equal_employment"] is not None:
             profile.equal_employment = data["equal_employment"]
+
+        if "employer_discoverable" in data and data["employer_discoverable"] is not None:
+            profile.employer_discoverable = bool(data["employer_discoverable"])
 
         profile.updated_at = datetime.utcnow()
         await db.commit()
