@@ -38,7 +38,6 @@ const NAV_GROUPS = [
       { href: "/customizer", label: "2-Panel Customizer", icon: SlidersHorizontal },
       { href: "/coaching", label: "AI Career Copilot", icon: MessageSquare },
       { href: "/mock-interview", label: "Mock Interview Studio", icon: BrainCircuit },
-      { href: "/interview", label: "Interview Prep Studio", icon: Building2 },
       { href: "/assessments", label: "Skill Assessments", icon: Award },
     ],
   },
