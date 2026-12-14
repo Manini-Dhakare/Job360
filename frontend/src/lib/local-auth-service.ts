@@ -9,6 +9,9 @@ interface StoredUser {
   user_id: string;
   full_name: string;
   email: string;
+  phone?: string;
+  privacy_policy_accepted?: boolean;
+  employer_discoverable?: boolean;
   password_hash: string;
   salt: string;
   role: string;
@@ -54,6 +57,9 @@ export const LocalAuthService = {
   register(payload: {
     full_name: string;
     email: string;
+    phone?: string;
+    privacy_policy_accepted?: boolean;
+    employer_discoverable?: boolean;
     password: string;
     confirm_password?: string;
     role?: string;
@@ -80,6 +86,9 @@ export const LocalAuthService = {
       user_id: userId,
       full_name: payload.full_name.trim(),
       email: normalizedEmail,
+      phone: payload.phone?.trim() || undefined,
+      privacy_policy_accepted: Boolean(payload.privacy_policy_accepted),
+      employer_discoverable: Boolean(payload.employer_discoverable),
       password_hash,
       salt,
       role: payload.role || "CANDIDATE",

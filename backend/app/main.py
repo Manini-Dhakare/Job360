@@ -67,6 +67,9 @@ async def lifespan(app: FastAPI):
                         ("linkedin_url", "VARCHAR(500)"),
                         ("skills", "JSON"),
                         ("equal_employment", "JSON"),
+                        ("privacy_policy_accepted", "BOOLEAN NOT NULL DEFAULT 0"),
+                        ("privacy_policy_accepted_at", "DATETIME"),
+                        ("employer_discoverable", "BOOLEAN NOT NULL DEFAULT 0"),
                     ):
                         if col_name not in prof_cols:
                             await conn.execute(
