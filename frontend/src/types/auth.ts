@@ -6,6 +6,9 @@ export interface User {
   role: UserRole;
   status: "ACTIVE" | "INACTIVE" | "BANNED";
   created_at: string;
+  headline?: string | null;
+  target_role?: string | null;
+  yoe?: number | null;
 }
 
 export interface CandidateProfile {

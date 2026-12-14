@@ -68,7 +68,8 @@ apiClient.interceptors.response.use(
     const isAuthEndpoint =
       reqUrl.includes("/auth/login") ||
       reqUrl.includes("/auth/register") ||
-      reqUrl.includes("/auth/refresh");
+      reqUrl.includes("/auth/refresh") ||
+      reqUrl.includes("/auth/forgot-password");
 
     if (
       error.response?.status === 401 &&

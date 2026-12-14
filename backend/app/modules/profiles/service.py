@@ -1,18 +1,23 @@
 """Profile Domain Service Layer"""
+import uuid
 from datetime import datetime
+from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import HTTPException, status
-from sqlalchemy import select
+from fastapi import HTTPException, UploadFile, status
+from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.auth.models import User
 from app.modules.profiles.models import Education, Experience, Profile
+from app.modules.profiles.resume_autofill import extract_profile_from_resume_text
 from app.modules.profiles.schemas import (
     EducationPayload,
     ExperiencePayload,
     ProfileUpdateRequest,
 )
+from app.modules.resumes.models import Resume
+from app.modules.resumes.service import MAX_RESUME_BYTES, parse_resume_bytes
 
 
 def _parse_optional_date(raw: Optional[str]) -> Optional[datetime]:
@@ -310,3 +315,177 @@ class ProfileService:
         profile.skills = current
         await db.commit()
         return await ProfileService.get_full_profile(db, user)
+
+    @staticmethod
+    async def autofill_from_resume(
+        db: AsyncSession, user: User, file: UploadFile, replace: bool = False
+    ) -> Dict[str, Any]:
+        """Parse an uploaded PDF/DOCX resume and autofill profile, education, experience, and skills."""
+        content = await file.read()
+        if len(content) > MAX_RESUME_BYTES:
+            raise HTTPException(
+                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                detail="Resume file must be under 10 MB.",
+            )
+
+        filename = file.filename or "resume.pdf"
+        parsed = parse_resume_bytes(filename, content)
+        extracted = await extract_profile_from_resume_text(
+            parsed["raw_text"],
+            parsed.get("parsed_json", {}).get("skills", []),
+        )
+        if extracted.get("is_resume") is False:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="This file does not look like a resume. Please upload a valid CV or resume (PDF or DOCX).",
+            )
+
+        profile = await ProfileService.get_or_create_profile(db, user)
+
+        scalar_limits = {
+            "full_name": 255,
+            "phone": 50,
+            "linkedin_url": 500,
+            "headline": 255,
+            "bio": 4000,
+            "location": 500,
+            "target_role": 500,
+        }
+        for field, max_len in scalar_limits.items():
+            val = (extracted.get(field) or "").strip()
+            if replace:
+                setattr(profile, field, val[:max_len] if val else None)
+            elif val:
+                setattr(profile, field, val[:max_len])
+
+        if extracted.get("yoe") is not None:
+            try:
+                yoe_val = float(extracted["yoe"])
+                if 0.0 <= yoe_val <= 60.0:
+                    profile.yoe = yoe_val
+            except (TypeError, ValueError):
+                if replace:
+                    profile.yoe = 0.0
+        elif replace:
+            profile.yoe = 0.0
+
+        # Replace or merge skills case-insensitively
+        extracted_skills: List[str] = []
+        seen_extracted = set()
+        for s in extracted.get("skills") or []:
+            val = str(s).strip()
+            if val and val.lower() not in seen_extracted:
+                seen_extracted.add(val.lower())
+                extracted_skills.append(val)
+
+        if replace:
+            profile.skills = extracted_skills
+            await db.execute(delete(Education).where(Education.profile_id == profile.profile_id))
+            await db.execute(delete(Experience).where(Experience.profile_id == profile.profile_id))
+            existing_edu_keys = set()
+            existing_exp_keys = set()
+        else:
+            merged_skills = list(profile.skills or [])
+            seen_skills = {s.lower() for s in merged_skills}
+            for val in extracted_skills:
+                if val.lower() not in seen_skills:
+                    seen_skills.add(val.lower())
+                    merged_skills.append(val)
+            profile.skills = merged_skills
+
+            existing_edu_res = await db.execute(
+                select(Education).where(Education.profile_id == profile.profile_id)
+            )
+            existing_edu_keys = {
+                (e.institution.strip().lower(), (e.degree or "").strip().lower())
+                for e in existing_edu_res.scalars().all()
+            }
+            existing_exp_res = await db.execute(
+                select(Experience).where(Experience.profile_id == profile.profile_id)
+            )
+            existing_exp_keys = {
+                (ex.company.strip().lower(), ex.title.strip().lower())
+                for ex in existing_exp_res.scalars().all()
+            }
+        # Insert Education entries
+        for item in extracted.get("education") or []:
+            inst = (item.get("institution") or "").strip()[:255]
+            deg = (item.get("degree") or "").strip()[:255]
+            if not inst or (inst.lower(), deg.lower()) in existing_edu_keys:
+                continue
+            gpa_val: Optional[float] = None
+            if item.get("gpa") is not None:
+                try:
+                    raw_gpa = float(item["gpa"])
+                    if 0.0 <= raw_gpa < 10.0:
+                        gpa_val = round(raw_gpa, 2)
+                except (TypeError, ValueError):
+                    pass
+            db.add(
+                Education(
+                    profile_id=profile.profile_id,
+                    institution=inst,
+                    degree=deg or None,
+                    field_of_study=(item.get("field_of_study") or "").strip()[:255] or None,
+                    start_date=_parse_optional_date(item.get("start_date")),
+                    end_date=_parse_optional_date(item.get("end_date")),
+                    gpa=gpa_val,
+                )
+            )
+            existing_edu_keys.add((inst.lower(), deg.lower()))
+
+        # Insert Experience entries
+        for item in extracted.get("experience") or []:
+            company = (item.get("company") or "").strip()[:255]
+            title = (item.get("title") or "").strip()[:255]
+            if not company or not title or (company.lower(), title.lower()) in existing_exp_keys:
+                continue
+            is_cur = bool(item.get("is_current"))
+            bullets = [str(b).strip() for b in (item.get("bullets") or []) if str(b).strip()]
+            db.add(
+                Experience(
+                    profile_id=profile.profile_id,
+                    company=company,
+                    title=title,
+                    location=(item.get("location") or "").strip()[:255] or None,
+                    start_date=_parse_optional_date(item.get("start_date")),
+                    end_date=None if is_cur else _parse_optional_date(item.get("end_date")),
+                    is_current=is_cur,
+                    bullets=bullets,
+                )
+            )
+            existing_exp_keys.add((company.lower(), title.lower()))
+
+        profile.updated_at = datetime.utcnow()
+
+        # Also save this uploaded resume and set it as primary so it appears in the Resume card
+        await db.execute(
+            update(Resume)
+            .where(Resume.profile_id == profile.profile_id)
+            .values(is_primary=False)
+        )
+        upload_dir = Path("uploads") / str(user.user_id)
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        stored_name = f"{uuid.uuid4().hex}_{Path(filename).name}"
+        file_path = upload_dir / stored_name
+        file_path.write_bytes(content)
+
+        resume_record = Resume(
+            profile_id=profile.profile_id,
+            title=Path(filename).stem,
+            file_url=str(file_path),
+            raw_text=parsed["raw_text"],
+            parsed_json=parsed.get("parsed_json", {}),
+            is_primary=True,
+        )
+        db.add(resume_record)
+        await db.commit()
+        await db.refresh(resume_record)
+
+        full_profile = await ProfileService.get_full_profile(db, user)
+        full_profile["active_resume"] = {
+            "resume_id": str(resume_record.resume_id),
+            "title": resume_record.title,
+            "created_at": resume_record.created_at.isoformat(),
+        }
+        return full_profile

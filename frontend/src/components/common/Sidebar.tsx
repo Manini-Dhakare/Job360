@@ -5,10 +5,11 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Compass,
+  Building2,
   FileText,
   SlidersHorizontal,
   Kanban,
-  Bot,
+  TrendingUp,
   BrainCircuit,
   MessageSquare,
   Award,
@@ -27,7 +28,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/explore", label: "Explore Jobs", icon: Compass },
       { href: "/tracker", label: "Application Tracker", icon: Kanban },
-      { href: "/agent", label: "Job-Hunter Agent", icon: Bot },
+      { href: "/agent", label: "Referral & Outreach", icon: TrendingUp },
     ],
   },
   {
@@ -35,8 +36,9 @@ const NAV_GROUPS = [
     items: [
       { href: "/resumes", label: "Resume Studio", icon: FileText },
       { href: "/customizer", label: "2-Panel Customizer", icon: SlidersHorizontal },
-      { href: "/coaching", label: "Career Coaching", icon: MessageSquare },
-      { href: "/interview", label: "Mock Interview Studio", icon: BrainCircuit },
+      { href: "/coaching", label: "AI Career Copilot", icon: MessageSquare },
+      { href: "/mock-interview", label: "Mock Interview Studio", icon: BrainCircuit },
+      { href: "/interview", label: "Interview Prep Studio", icon: Building2 },
       { href: "/assessments", label: "Skill Assessments", icon: Award },
     ],
   },

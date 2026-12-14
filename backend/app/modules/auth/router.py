@@ -8,9 +8,16 @@ from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.auth.schemas import OnboardingCompleteRequest, UserLoginRequest, UserRegisterRequest
+from app.modules.auth.schemas import (
+    OnboardingCompleteRequest,
+    OtpSendRequest,
+    OtpVerifyLoginRequest,
+    ResetPasswordRequest,
+    UserLoginRequest,
+    UserRegisterRequest,
+)
 from app.modules.auth.service import AuthService
-from app.modules.billing.models import Credit
+from app.modules.billing.service import BillingService
 from app.modules.profiles.models import Profile
 
 router = APIRouter()
@@ -61,14 +68,54 @@ async def login(
     return standard_success_response(data)
 
 
+@router.post("/forgot-password/send-otp")
+async def send_forgot_password_otp(
+    payload: OtpSendRequest,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Send a 6-digit one-time sign-in OTP via email or contact number."""
+    data = await AuthService.send_login_otp(db, payload)
+    return standard_success_response(data)
+
+
+@router.post("/forgot-password/verify-otp")
+async def verify_forgot_password_otp(
+    payload: OtpVerifyLoginRequest,
+    response: Response,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Verify OTP and sign the user in directly with JWT token pair."""
+    data = await AuthService.verify_otp_and_login(db, payload)
+    _set_auth_cookies(response, data["access_token"], data["refresh_token"])
+    return standard_success_response(data)
+
+
+@router.post("/reset-password")
+async def reset_password(
+    payload: ResetPasswordRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Update password for the authenticated user after OTP verification."""
+    data = await AuthService.reset_password(db, current_user, payload)
+    return standard_success_response(data)
+
+
 @router.post("/refresh")
 async def refresh_token(
     request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Refresh JWT access token using HttpOnly cookie."""
+    """Refresh JWT access token using HttpOnly cookie or optional request body fallback."""
     token = request.cookies.get("refresh_token")
+    if not token:
+        try:
+            body = await request.json()
+            if isinstance(body, dict):
+                token = body.get("refresh_token")
+        except Exception:
+            token = None
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token.")
     data = await AuthService.refresh_access_token(db, token)
@@ -93,8 +140,7 @@ async def get_me(
     """Return authenticated user profile and onboarding status."""
     prof_res = await db.execute(select(Profile).where(Profile.user_id == current_user.user_id))
     profile = prof_res.scalar_one_or_none()
-    cred_res = await db.execute(select(Credit).where(Credit.user_id == current_user.user_id))
-    credit = cred_res.scalar_one_or_none()
+    credit = await BillingService.ensure_daily_free_credits(db, current_user.user_id)
 
     return standard_success_response(
         {
@@ -107,7 +153,9 @@ async def get_me(
             "yoe": float(profile.yoe) if profile and profile.yoe is not None else None,
             "remote_pref": profile.remote_pref if profile else "REMOTE",
             "onboarding_completed": bool(profile and profile.target_role),
-            "credits": credit.balance if credit else 5,
+            "credits": credit.balance,
+            "lifetime_granted": credit.lifetime_granted,
+            "lifetime_consumed": credit.lifetime_consumed,
         }
     )
 
