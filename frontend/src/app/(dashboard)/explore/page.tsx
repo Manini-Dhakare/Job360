@@ -223,11 +223,19 @@ export default function ExplorePage() {
       }
       setJobs(list);
       setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
-    } catch {
+    } catch (err: unknown) {
       setJobs([]);
       setSelected(null);
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
+      const detail = axiosErr?.response?.data?.detail || axiosErr?.response?.data?.message;
+      const status = axiosErr?.response?.status;
+      const message = axiosErr?.response
+        ? detail
+          ? `Backend error (${status}): ${detail}`
+          : `Backend error (${status ?? "unknown"}): ${axiosErr?.message || "Request failed"}`
+        : "Unable to reach the backend server. Make sure uvicorn is running on port 8000.";
       setTrackMessage({
-        text: "Unable to reach the backend server. Make sure uvicorn is running on port 8000.",
+        text: message,
         isError: true,
       });
     } finally {

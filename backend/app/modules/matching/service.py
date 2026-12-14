@@ -1,6 +1,9 @@
 """AI Job Matching & Tri-Score Engine (Module 4 - PDF Section 10.3)"""
 import asyncio
-from typing import Any, Dict, List, Optional
+from collections import Counter
+import re
+from dataclasses import dataclass
+from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
@@ -8,6 +11,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.ai.embeddings import embedding_engine
 from app.modules.auth.models import User
 from app.modules.jobs.models import Company, Job
+from app.modules.profiles.models import Education
 from app.modules.matching.models import JobMatch
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
@@ -20,8 +24,6 @@ from app.modules.resumes.service import (
 )
 
 
-<<<<<<< HEAD
-=======
 _GENERIC_LOCATION_TOKENS = {"india", "pan india"}
 
 _NO_DEGREE_REQ_RE = re.compile(
@@ -332,7 +334,7 @@ def build_candidate_match_context(
 
     lexical_tokens: Optional[Counter] = None
     lexical_norm = 0.0
-    if precompute_lexical and comparison_text.strip():
+    if precompute_lexical and comparison_text.strip() and hasattr(embedding_engine, "tokenize_lexical"):
         lexical_tokens, lexical_norm = embedding_engine.tokenize_lexical(comparison_text)
 
     return CandidateMatchContext(
@@ -375,7 +377,6 @@ def _skill_weight(skill: str, is_explicit: bool) -> float:
     return base if is_explicit else base * 0.5
 
 
->>>>>>> 3829d31 (Improve skill extraction accuracy, prose tool detection, and skill weighting)
 def compute_job_scores(
     job_title: str,
     job_description: str,
@@ -385,26 +386,9 @@ def compute_job_scores(
     profile: Optional[Profile],
     resume: Optional[Resume],
     use_neural: bool = True,
+    candidate_context: Optional[CandidateMatchContext] = None,
 ) -> Dict[str, Any]:
     """Compute Job Match, Resume Match, Best Match, and ATS Compatibility scores."""
-<<<<<<< HEAD
-    jd_skills = extract_job_skills(job_title, job_description)
-    resume_json = (resume.parsed_json or {}) if resume else {}
-    stored_skills: List[str] = list(resume_json.get("skills", []))
-    raw_text = (resume.raw_text or "") if resume else ""
-    raw_extracted = extract_skills_from_text(raw_text) if raw_text else []
-    candidate_skills: List[str] = list(raw_extracted)
-    seen_low = {s.lower() for s in candidate_skills}
-    for s in stored_skills:
-        if s and s.lower() not in seen_low:
-            candidate_skills.append(s)
-            seen_low.add(s.lower())
-    candidate_set = {s.lower() for s in candidate_skills}
-    for cs in list(candidate_set):
-        mapped = SKILL_ALIASES.get(cs)
-        if mapped:
-            candidate_set.add(mapped.lower())
-=======
     ctx = candidate_context or build_candidate_match_context(
         profile, resume, precompute_lexical=not use_neural
     )
@@ -412,7 +396,6 @@ def compute_job_scores(
     raw_text = ctx.raw_text
     candidate_skills = ctx.candidate_skills
     candidate_set = ctx.candidate_set
->>>>>>> 3829d31 (Improve skill extraction accuracy, prose tool detection, and skill weighting)
 
     if jd_skills:
         matched: List[str] = []
@@ -485,7 +468,7 @@ def compute_job_scores(
     )
     best_match_score = round(0.55 * job_match_score + 0.45 * resume_match_score, 1)
 
-    base_ats = float(resume_json.get("ats", {}).get("ats_score", 62.0)) if resume else 50.0
+    base_ats = ctx.base_ats
     ats_score = round(min(99.0, base_ats), 1)
 
     return {
