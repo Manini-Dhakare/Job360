@@ -496,7 +496,7 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 500
+_MAX_CANDIDATE_SCAN = 300
 
 
 class JobService:
@@ -774,7 +774,7 @@ class JobService:
                     "min_yoe": job.min_yoe,
                     "salary_min": float(job.salary_min) if job.salary_min else None,
                     "salary_max": float(job.salary_max) if job.salary_max else None,
-                    "description": strip_html(job.description),
+                    "description": job.description,
                     "posted_at": job.posted_at.isoformat() if job.posted_at else None,
                     "is_saved": str(job.job_id) in saved_ids,
                     **scores,
@@ -794,6 +794,8 @@ class JobService:
         safe_page = max(1, min(page, total_pages))
         start = (safe_page - 1) * safe_page_size
         page_items = scored[start : start + safe_page_size]
+        for item in page_items:
+            item["description"] = strip_html(item["description"])
 
         return {
             "jobs": page_items,

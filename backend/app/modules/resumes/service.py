@@ -4,7 +4,7 @@ import io
 import re
 import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional
+from typing import Any, Dict, List, Optional, Set, Tuple
 
 import fitz  # PyMuPDF
 from docx import Document
@@ -21,47 +21,60 @@ MAX_RESUME_BYTES = 10 * 1024 * 1024  # 10 MB
 # Canonical skill catalog used for deterministic skill extraction & matching across all domains
 CANONICAL_SKILLS: List[str] = [
     # Languages & Core CS
-    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Go", "Rust", "Kotlin", "Swift", "Dart", "SQL",
+    "Python", "JavaScript", "TypeScript", "Java", "C++", "C#", "Rust", "Kotlin", "Swift", "Dart", "SQL",
     "OOP", "Data Structures", "Algorithms", "System Design", "Microservices",
     # Web / Full-Stack / Mobile
-    "React", "Next.js", "Redux", "Angular", "Vue.js", "Svelte", "Node.js", "Express", "NestJS",
-    "FastAPI", "Django", "Flask", "Spring Boot", "PHP", "Laravel", "Ruby on Rails", ".NET", "ASP.NET",
-    "GraphQL", "REST API", "gRPC", "WebSockets", "Tailwind CSS", "HTML", "CSS", "Streamlit",
-    "Flutter", "Android", "iOS", "Supabase", "Firebase", "Prisma",
+    "React", "Next.js", "Redux", "Zustand", "TanStack Query", "Angular", "Vue.js", "Svelte", "SvelteKit",
+    "Node.js", "Express", "NestJS", "Fastify", "FastAPI", "Django", "Flask", "SQLAlchemy", "Pydantic",
+    "Spring Boot", "PHP", "Laravel", "Ruby on Rails", ".NET", "ASP.NET",
+    "GraphQL", "REST API", "gRPC", "WebSockets", "Tailwind CSS", "HTML", "CSS", "Streamlit", "Zod",
+    "React Native", "Flutter", "Android", "iOS", "Supabase", "Firebase", "Prisma", "Vercel", "Cloudflare",
     # Databases & Messaging
-    "PostgreSQL", "MySQL", "MongoDB", "Redis", "pgvector", "Elasticsearch", "Snowflake", "BigQuery",
-    "dbt", "Looker", "Kafka", "RabbitMQ", "Celery",
+    "PostgreSQL", "MySQL", "MongoDB", "Redis", "pgvector", "Elasticsearch", "ClickHouse", "DuckDB",
+    "DynamoDB", "Cassandra", "Neo4j", "Snowflake", "BigQuery", "Redshift", "Qdrant", "Pinecone",
+    "dbt", "Looker", "Metabase", "Superset", "Kafka", "RabbitMQ", "Celery", "Temporal", "NATS",
     # Cloud, DevOps, Networking & Security
-    "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Terraform", "CI/CD", "GitHub Actions", "Jenkins",
-    "Ansible", "Prometheus", "Grafana", "Datadog", "Splunk", "Monitoring", "Git", "GitHub", "Linux", "Bash",
+    "Docker", "Kubernetes", "AWS", "GCP", "Azure", "Terraform", "Helm", "ArgoCD", "CI/CD",
+    "GitHub Actions", "Jenkins", "Ansible", "Prometheus", "Grafana", "Datadog", "Splunk",
+    "OpenTelemetry", "Monitoring", "Nginx", "Vault", "Istio", "Git", "GitHub", "Linux", "Bash",
     "DevSecOps", "OWASP", "SIEM", "Cloud Security", "Cyber Security", "Networking", "CCNA",
-    "System Administration", "Troubleshooting", "Postman",
+    "System Administration", "Troubleshooting", "Postman", "SonarQube",
     # Hardware / Embedded / Core Engineering
     "AutoCAD", "SolidWorks", "MATLAB", "Embedded C", "RTOS", "Verilog", "VHDL", "FPGA", "PLC", "SCADA",
     # AI / ML / Data Science / Analytics
-    "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "NumPy", "Pandas", "Matplotlib", "Seaborn",
+    "PyTorch", "TensorFlow", "Keras", "Scikit-learn", "NumPy", "Pandas", "Polars", "Matplotlib", "Seaborn",
     "OpenCV", "OCR", "EasyOCR", "Computer Vision", "Deep Learning", "Machine Learning",
     "Time-Series", "LSTM", "GRU", "Feature Engineering", "Predictive Modeling",
-    "NLP", "LLM", "RAG", "LangChain", "OpenAI", "Transformers", "Hugging Face", "Prompt Engineering",
-    "Embeddings", "AI Agents", "Data Analytics", "Statistical Modeling", "Experimentation",
-    "Power BI", "Tableau", "Excel", "Spark", "Airflow", "ETL", "Financial Modeling",
+    "NLP", "LLM", "RAG", "LangChain", "LangGraph", "LlamaIndex", "OpenAI", "Transformers",
+    "Hugging Face", "Prompt Engineering", "Embeddings", "AI Agents", "MLflow", "vLLM", "Ollama",
+    "Data Analytics", "Statistical Modeling", "Experimentation", "Power BI", "Tableau", "Excel",
+    "Spark", "Airflow", "Prefect", "Dagster", "Airbyte", "Fivetran", "Trino", "Flink", "Databricks",
+    "ETL", "Financial Modeling",
     # Product, UI/UX, Marketing, Sales, Finance, Operations & Recruiting
     "Figma", "UI/UX", "User Research", "Prototyping", "Design Systems",
     "Adobe Illustrator", "InDesign", "After Effects", "Canva", "Brand Identity", "Typography",
-    "Product Management", "Project Management", "Jira", "Confluence", "Notion",
-    "Salesforce", "HubSpot", "SAP", "ERP", "Tally", "QuickBooks",
+    "Product Management", "Project Management", "Jira", "Confluence", "Notion", "Linear",
+    "Salesforce", "HubSpot", "SAP", "ERP", "Tally", "QuickBooks", "Stripe", "ServiceNow", "Workday",
     "Accounting", "Audit", "Budgeting", "Forecasting", "Risk Management",
     "Supply Chain", "Procurement", "Operations", "Six Sigma",
     "Business Development", "B2B Sales", "Lead Generation", "Account Management", "Negotiation",
-    "Human Resources", "SEO", "Google Ads", "Meta Ads", "CRM", "Copywriting", "Content Marketing",
-    "Technical Recruiting", "Agile", "Scrum", "Documentation", "Communication", "Leadership",
+    "Human Resources", "SEO", "Google Ads", "Meta Ads", "Google Analytics", "Mixpanel", "PostHog",
+    "CRM", "Copywriting", "Content Marketing", "Technical Recruiting", "Agile", "Scrum",
+    "Documentation", "Communication", "Leadership",
     # QA & Security Auth
-    "Unit Testing", "Pytest", "Playwright", "Selenium", "Cypress", "Jest", "JUnit", "OAuth", "JWT",
+    "Unit Testing", "Pytest", "Playwright", "Selenium", "Cypress", "Jest", "Vitest", "JUnit", "k6",
+    "OAuth", "JWT",
     # Desktop / Legacy IT Tools
     "Windows", "Mac OS", "Photoshop",
 ]
 
 CASE_SENSITIVE_SKILLS: List[str] = ["C", "R"]
+
+_GO_LANG_RE = re.compile(
+    r"(?<![A-Za-z0-9+#.])Go(?![A-Za-z0-9+#.])"
+    r"(?!\s+(?:to|live|through|ahead|beyond|into|back|forward|on|out|up|down|with|for|over|further)\b)",
+)
+_GOLANG_ALIAS_RE = re.compile(r"(?<![a-z0-9])golang(?![a-z0-9])", re.IGNORECASE)
 
 SKILL_ALIASES: Dict[str, str] = {
     "reactjs": "React",
@@ -190,6 +203,8 @@ def skill_in_text(skill: str, text: str) -> bool:
     sk = (skill or "").strip().lower()
     if not sk or not low:
         return False
+    if sk == "go":
+        return bool(_GO_LANG_RE.search(text or "") or _GOLANG_ALIAS_RE.search(low))
     if sk in {"c", "r"}:
         return bool(re.search(rf"(?<![A-Za-z0-9+#.]){re.escape(skill.strip())}(?![A-Za-z0-9+#.])", text or ""))
     # Direct canonical or alias check
@@ -281,40 +296,139 @@ def _extract_labeled_skills(text: str) -> List[str]:
     return extracted
 
 
+_ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (canonical, re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"))
+    for alias, canonical in SKILL_ALIASES.items()
+)
+
+_CANONICAL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (
+        skill,
+        re.compile(
+            rf"(?<![a-z0-9]){re.escape(skill.lower())}"
+            f"{'s?' if len(skill) >= 4 and not skill.lower().endswith(('s', 'x', 'z', '#', '+')) else ''}"
+            rf"(?![a-z0-9])"
+        ),
+    )
+    for skill in CANONICAL_SKILLS
+)
+
+_CASE_SENSITIVE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (cs_skill, re.compile(rf"(?<![A-Za-z0-9+#.]){re.escape(cs_skill)}(?![A-Za-z0-9+#.])"))
+    for cs_skill in CASE_SENSITIVE_SKILLS
+)
+
+_PROSE_TOOL_CONTEXT_RE = re.compile(
+    r"(?:hands[\s-]*on\s+(?:experience\s+)?(?:with|in)|experience\s+(?:with|in)|"
+    r"proficient\s+(?:with|in)|familiar\s+with|knowledge\s+of|expertise\s+in|"
+    r"built\s+with|using)\s+([^\n;()]+?)(?=(?:\.\s|\.$|\n|;|\(|$))",
+    re.IGNORECASE,
+)
+_PROSE_LEADING_NOISE_RE = re.compile(
+    r"^(?:the|a|an|our|modern|strong|solid|such\s+as|including|like|e\.g\.?)\s+",
+    re.IGNORECASE,
+)
+_PROSE_TECH_TOKEN_RE = re.compile(
+    r"^(?:[A-Z][A-Za-z0-9+#.\-]+|[a-z]+[A-Z][A-Za-z0-9+#.\-]*|[a-z0-9]+\.(?:js|ts|py|io|rs|go))$",
+)
+_PROSE_NON_TOOL_WORDS: Set[str] = {
+    "and", "or", "etc", "with", "both", "all", "any", "other", "various", "multiple",
+    "experience", "experiences", "skills", "knowledge", "team", "teams", "client", "clients",
+    "customer", "customers", "user", "users", "system", "systems", "service", "services",
+    "product", "products", "project", "projects", "application", "applications", "workflow",
+    "workflows", "pipeline", "pipelines", "model", "models", "code", "data", "api", "apis",
+    "tool", "tools", "technology", "technologies", "framework", "frameworks", "library",
+    "libraries", "database", "databases", "platform", "platforms", "cloud", "cloud-native",
+    "software", "engineering", "development", "design", "testing", "management", "analytics",
+    "solutions", "production", "scale", "scalable", "distributed", "enterprise", "backend",
+    "frontend", "fullstack", "full-stack", "india", "bengaluru", "bangalore", "hyderabad",
+    "pune", "mumbai", "delhi", "noida", "gurugram", "chennai", "kolkata", "remote",
+    "english", "hindi", "marathi", "fast", "best", "practices", "high", "large", "real-time",
+    "go", "ci", "cd", "ui", "ux", "ai", "ml", "dl", "bi", "qa", "hr",
+}
+
+
+def _extract_prose_tools(text: str) -> List[str]:
+    """Capture unlisted proper-noun / CamelCase / dotted tools mentioned in prose clauses."""
+    if not text:
+        return []
+    found: List[str] = []
+    seen_low: Set[str] = set()
+    for match in _PROSE_TOOL_CONTEXT_RE.finditer(text):
+        clause = match.group(1).strip()
+        for raw_part in re.split(r"[,|]+|\s+/\s+|\s+(?:and|or)\s+", clause):
+            item = re.sub(r"\s+", " ", raw_part.strip(" •-*▪●–◦‣\t:.")).strip()
+            item = _PROSE_LEADING_NOISE_RE.sub("", item).strip()
+            if not item or len(item) < 2 or len(item) > 30:
+                continue
+            words = item.split()
+            if len(words) > 2:
+                continue
+            if any(w.lower() in _PROSE_NON_TOOL_WORDS for w in words):
+                continue
+            if not all(_PROSE_TECH_TOKEN_RE.match(w) for w in words):
+                continue
+            canon = SKILL_ALIASES.get(item.lower(), item)
+            low = canon.lower()
+            if low not in seen_low and low not in _PROSE_NON_TOOL_WORDS:
+                seen_low.add(low)
+                found.append(canon)
+    return found
+
+
 def extract_skills_from_text(text: str) -> List[str]:
     """Deterministically extract canonical & domain-specific skills from resume or job text."""
-    lower = (text or "").lower()
+    raw = text or ""
+    lower = raw.lower()
     found: List[str] = []
+    seen_low: Set[str] = set()
 
-    for alias, canonical in SKILL_ALIASES.items():
-        if re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", lower):
-            if canonical not in found:
+    for canonical, pat in _ALIAS_PATTERNS:
+        if pat.search(lower):
+            c_low = canonical.lower()
+            if c_low not in seen_low:
                 found.append(canonical)
+                seen_low.add(c_low)
 
-    for skill in CANONICAL_SKILLS:
-        plural_opt = "s?" if len(skill) >= 4 and not skill.lower().endswith(("s", "x", "z", "#", "+")) else ""
-        pattern = rf"(?<![a-z0-9]){re.escape(skill.lower())}{plural_opt}(?![a-z0-9])"
-        if re.search(pattern, lower) and skill not in found:
-            found.append(skill)
+    for skill, pat in _CANONICAL_PATTERNS:
+        if pat.search(lower):
+            s_low = skill.lower()
+            if s_low not in seen_low:
+                found.append(skill)
+                seen_low.add(s_low)
 
-    for cs_skill in CASE_SENSITIVE_SKILLS:
-        if re.search(rf"(?<![A-Za-z0-9+#.]){re.escape(cs_skill)}(?![A-Za-z0-9+#.])", text or "") and cs_skill not in found:
-            found.append(cs_skill)
+    if _GO_LANG_RE.search(raw) and "go" not in seen_low:
+        found.append("Go")
+        seen_low.add("go")
 
-    seen_low = {s.lower() for s in found}
-    for dyn_skill in _extract_labeled_skills(text or ""):
-        if dyn_skill.lower() not in seen_low:
+    for cs_skill, pat in _CASE_SENSITIVE_PATTERNS:
+        if pat.search(raw):
+            cs_low = cs_skill.lower()
+            if cs_low not in seen_low:
+                found.append(cs_skill)
+                seen_low.add(cs_low)
+
+    for dyn_skill in _extract_labeled_skills(raw):
+        d_low = dyn_skill.lower()
+        if d_low not in seen_low and (d_low != "go" or _GO_LANG_RE.search(raw)):
             found.append(dyn_skill)
-            seen_low.add(dyn_skill.lower())
+            seen_low.add(d_low)
+
+    for prose_skill in _extract_prose_tools(raw):
+        p_low = prose_skill.lower()
+        if p_low not in seen_low:
+            found.append(prose_skill)
+            seen_low.add(p_low)
 
     return found
 
 
-def extract_job_skills(job_title: str, job_description: str) -> List[str]:
-    """Extract job skills from title + description, supplementing sparse/custom JDs with role core skills."""
+def extract_job_skills_detailed(job_title: str, job_description: str) -> Tuple[List[str], Set[str]]:
+    """Extract job skills and identify which were explicitly present vs role-default inferred."""
     jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
-    if len(jd_skills) < 4:
-        seen = {s.lower() for s in jd_skills}
+    explicit_low: Set[str] = {s.lower() for s in jd_skills}
+    if len(jd_skills) < 2:
+        seen = set(explicit_low)
         # Match against job_title first, then fall back to description if title didn't match
         matched_defaults: Optional[List[str]] = None
         for pat, defaults in ROLE_DEFAULT_SKILLS:
@@ -331,8 +445,14 @@ def extract_job_skills(job_title: str, job_description: str) -> List[str]:
                 if sk.lower() not in seen:
                     jd_skills.append(sk)
                     seen.add(sk.lower())
-                    if len(jd_skills) >= 10:
+                    if len(jd_skills) >= 8:
                         break
+    return jd_skills, explicit_low
+
+
+def extract_job_skills(job_title: str, job_description: str) -> List[str]:
+    """Extract job skills from title + description, supplementing sparse custom JDs (<2 skills) with role defaults."""
+    jd_skills, _ = extract_job_skills_detailed(job_title, job_description)
     return jd_skills
 
 

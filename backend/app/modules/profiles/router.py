@@ -1,5 +1,5 @@
 """Profiles Domain Router (Module 2)"""
-from fastapi import APIRouter, Depends
+from fastapi import APIRouter, Depends, File, Query, UploadFile
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
@@ -108,4 +108,16 @@ async def add_candidate_skills(
 ):
     """Add skills to candidate profile."""
     data = await ProfileService.add_skills(db, current_user, payload.skill_names)
+    return standard_success_response(data)
+
+
+@router.post("/autofill-resume")
+async def autofill_profile_from_resume(
+    file: UploadFile = File(...),
+    replace: bool = Query(False, description="If true, replace existing profile, education, experience, and skills from scratch."),
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Parse an uploaded resume (PDF/DOCX) and autofill the candidate's profile."""
+    data = await ProfileService.autofill_from_resume(db, current_user, file, replace=replace)
     return standard_success_response(data)

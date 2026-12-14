@@ -716,3 +716,25 @@ async def test_coaching_stream_endpoint_streams_and_persists(monkeypatch):
         else:
             fastapi_app.dependency_overrides[get_current_user] = prev_user
         await engine.dispose()
+
+
+def test_core_and_non_it_assessment_revision_prompts_supported():
+    from app.modules.coaching.service import _build_groq_messages, _is_general_offtopic_question
+
+    mech_prompt = (
+        "I scored 0% on my Mechanical Engineering job skill assessment. "
+        "Please give me a focused career-prep revision plan with practical examples "
+        "and interview practice questions, focusing first on these weak topics: Thermodynamics (0/1)."
+    )
+    hr_followup = "Explain behavioral rubric calibration for my HR assessment revision"
+
+    assert _is_general_offtopic_question(mech_prompt) is False
+    assert _is_general_offtopic_question(hr_followup) is False
+    assert _is_general_offtopic_question("what is chatgpt?") is True
+    assert is_resume_edit_or_rewrite_request(mech_prompt) is False
+
+    msgs = _build_groq_messages(None, None, [], mech_prompt)
+    sys_content = msgs[0]["content"]
+    assert "Core Engineering (Mechanical, ECE, Civil, Electrical)" in sys_content
+    assert "Business & Non-IT (HR, Finance, Marketing, Sales, Operations, Healthcare, Aptitude" in sys_content
+    assert "skill-assessment revision plans" in sys_content
