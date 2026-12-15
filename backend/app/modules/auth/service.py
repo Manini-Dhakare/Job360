@@ -19,7 +19,14 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.models import OtpCode, User
-from app.modules.auth.notifications import send_otp_email, send_otp_sms
+from app.modules.auth.notifications import (
+    _is_excluded_company,
+    job_to_alert_payload,
+    record_job_alert_deliveries,
+    send_best_match_email,
+    send_otp_email,
+    send_otp_sms,
+)
 from app.modules.auth.schemas import (
     OnboardingCompleteRequest,
     OtpSendRequest,
@@ -76,6 +83,41 @@ class AuthService:
         db.add_all([profile, credit, tx])
         await db.commit()
         await db.refresh(user)
+
+        try:
+            from app.modules.jobs.models import Company, Job
+
+            job_res = await db.execute(
+                select(Job, Company)
+                .outerjoin(Company, Company.company_id == Job.company_id)
+                .where(Job.status == "ACTIVE")
+                .order_by(Job.posted_at.desc())
+                .limit(20)
+            )
+            top_jobs = []
+            for job, company in job_res.all():
+                comp_name = (company.name if company else None) or job.company_name or "Hiring Company"
+                if _is_excluded_company(comp_name):
+                    continue
+                payload_item = job_to_alert_payload(job, comp_name, company.domain if company else None)
+                top_jobs.append(payload_item)
+            # Prefer jobs with direct apply URLs (e.g. Greenhouse/Lever ATS) over generic /careers/ pages
+            from app.modules.auth.notifications import _is_specific_job_posting
+
+            direct_jobs = [j for j in top_jobs if _is_specific_job_posting(j.get("source_url") or "")]
+            top_jobs = (direct_jobs or top_jobs)[:3]
+            ok = await send_best_match_email(
+                to_email=user.email,
+                candidate_name=payload.full_name or user.email.split("@")[0],
+                top_jobs=top_jobs,
+                welcome=True,
+                include_walkin_ics=False,
+                alert_kind="match",
+            )
+            if ok and top_jobs:
+                await record_job_alert_deliveries(db, user.user_id, top_jobs, "match")
+        except Exception:
+            pass
 
         access_token = create_access_token(str(user.user_id))
         refresh_token = create_refresh_token(str(user.user_id))

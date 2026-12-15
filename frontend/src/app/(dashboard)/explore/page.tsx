@@ -5,6 +5,7 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import {
   AlertCircle,
+  ArrowRight,
   BadgeCheck,
   Bookmark,
   BrainCircuit,
@@ -22,6 +23,7 @@ import {
   Rows3,
   Search,
   SlidersHorizontal,
+  Sparkles,
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
@@ -64,6 +66,7 @@ interface ExploreJob {
   ats_score: number;
   matched_skills: string[];
   missing_skills: string[];
+  is_walkin?: boolean;
 }
 
 function formatInrSalary(min?: number | null, max?: number | null): string | null {
@@ -83,6 +86,11 @@ export default function ExplorePage() {
   const resumeAtsScore = useUserStore((s) => s.resumeAtsScore);
   const [jobs, setJobs] = useState<ExploreJob[]>([]);
   const [selected, setSelected] = useState<ExploreJob | null>(null);
+  const [safetyReminderJob, setSafetyReminderJob] = useState<ExploreJob | null>(null);
+  const [easyApplyJob, setEasyApplyJob] = useState<ExploreJob | null>(null);
+  const [applyEmail, setApplyEmail] = useState<string>("");
+  const [applyCountryCode, setApplyCountryCode] = useState<string>("India (+91)");
+  const [applyPhone, setApplyPhone] = useState<string>("");
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
 
@@ -103,6 +111,8 @@ export default function ExplorePage() {
     showTrackerLink?: boolean;
   } | null>(null);
   const [initialized, setInitialized] = useState(false);
+  const [initialJobId, setInitialJobId] = useState<string | null>(null);
+  const [detailTab, setDetailTab] = useState<"details" | "company">("details");
   const [appliedJobIds, setAppliedJobIds] = useState<Set<string>>(new Set());
   const [viewedJobIds, setViewedJobIds] = useState<Set<string>>(new Set());
   const [trackedOtherIds, setTrackedOtherIds] = useState<Set<string>>(new Set());
@@ -219,8 +229,41 @@ export default function ExplorePage() {
       if (payload.page && payload.page !== page) {
         setPage(payload.page);
       }
+      const urlJobId =
+        typeof window !== "undefined"
+          ? new URLSearchParams(window.location.search).get("job_id") ||
+            new URLSearchParams(window.location.search).get("jobId")
+          : initialJobId;
+
+      let directJob: ExploreJob | null = null;
+      if (urlJobId) {
+        directJob = list.find((j) => j.job_id === urlJobId) || null;
+        if (!directJob) {
+          try {
+            const jobRes = await apiClient.get(`/jobs/${encodeURIComponent(urlJobId)}`);
+            const fetched = jobRes?.data?.data ?? jobRes?.data;
+            if (fetched?.job_id) {
+              directJob = fetched as ExploreJob;
+            }
+          } catch {
+            // ignore if job_id not found
+          }
+        }
+      }
+
       setJobs(list);
-      setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
+      setSelected((prev) => {
+        if (prev) {
+          return list.find((j) => j.job_id === prev.job_id) || prev;
+        }
+        if (urlJobId) {
+          return directJob || list[0] || null;
+        }
+        if (q.trim() && list.length > 0) {
+          return list[0];
+        }
+        return null;
+      });
     } catch {
       setJobs([]);
       setSelected(null);
@@ -238,8 +281,10 @@ export default function ExplorePage() {
       const sp = new URLSearchParams(window.location.search);
       const q = sp.get("query") || "";
       const loc = sp.get("location") || "";
+      const jid = sp.get("job_id") || sp.get("jobId");
       if (q) setQuery(q);
       if (loc) setLocation(loc);
+      if (jid) setInitialJobId(jid);
       setInitialized(true);
       fetchJobs(q, loc, 1);
       return;
@@ -924,6 +969,11 @@ export default function ExplorePage() {
                             {job.company_name}
                             <BadgeCheck className={`w-3.5 h-3.5 ${isSelected ? "text-emerald-300" : "text-emerald-500"}`} />
                           </span>
+                          {job.is_walkin && (
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-100 text-amber-800 border border-amber-200">
+                              Walk-in
+                            </span>
+                          )}
                           <span
                             className={`inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
                               isSelected
@@ -1030,6 +1080,11 @@ export default function ExplorePage() {
                           <h3 className="text-sm font-bold text-slate-900 truncate">
                             {job.title}
                           </h3>
+                          {job.is_walkin && (
+                            <span className="shrink-0 inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-bold bg-amber-100 text-amber-800">
+                              Walk-in
+                            </span>
+                          )}
                           <span className="text-xs font-medium text-slate-500 truncate hidden md:inline">
                             &bull; {job.company_name}
                           </span>
@@ -1119,13 +1174,16 @@ export default function ExplorePage() {
           onClick={(e) => {
             if (e.target === e.currentTarget) setSelected(null);
           }}
-          className="fixed inset-0 z-40 flex items-center justify-center bg-slate-950/55 backdrop-blur-xs p-4"
+          className={`fixed inset-0 z-50 flex items-center justify-center p-4 ${
+            initialJobId ? "bg-slate-50" : "bg-slate-950/55 backdrop-blur-xs"
+          }`}
         >
           <Card className="w-full max-w-3xl max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
               <div className="space-y-1.5 pr-2">
                 <div className="flex flex-wrap items-center gap-2">
                   <Badge variant="indigo">{selected.source_name}</Badge>
+                  {selected.is_walkin && <Badge variant="amber">Walk-in Drive</Badge>}
                   {appliedJobIds.has(selected.job_id) && (
                     <Badge variant="emerald">Applied in Tracker</Badge>
                   )}
@@ -1134,18 +1192,25 @@ export default function ExplorePage() {
                       <Badge variant="default">Viewed in Tracker</Badge>
                     )}
                 </div>
-                <h2 className="text-xl font-extrabold text-brand-slate tracking-tight">
-                  {selected.title}
-                </h2>
-                <p className="text-sm text-brand-muted">
-                  <span className="font-medium text-slate-700">{selected.company_name}</span>{" "}
-                  &bull; {selected.location}
-                  {selected.is_remote ? " • Remote" : ""}
-                </p>
-                <p className="text-xs text-brand-muted flex items-center gap-1.5 pt-0.5">
-                  <Clock className="w-3.5 h-3.5 text-slate-400" />
-                  <span>Posted {formatPostedTimestamp(selected.posted_at)}</span>
-                </p>
+                <div className="flex items-start gap-3">
+                  <div className="w-11 h-11 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-indigo flex items-center justify-center font-extrabold text-lg shrink-0">
+                    {(selected.company_name || "J").slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <h2 className="text-xl font-extrabold text-brand-slate tracking-tight">
+                      {selected.title}
+                    </h2>
+                    <p className="text-sm text-brand-muted">
+                      <span className="font-semibold text-slate-700">{selected.company_name}</span>{" "}
+                      &bull; {selected.location}
+                      {selected.is_remote ? " • Remote" : ""}
+                    </p>
+                    <p className="text-xs text-brand-muted flex items-center gap-1.5 pt-0.5">
+                      <Clock className="w-3.5 h-3.5 text-slate-400" />
+                      <span>Posted {formatPostedTimestamp(selected.posted_at)}</span>
+                    </p>
+                  </div>
+                </div>
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
@@ -1154,7 +1219,7 @@ export default function ExplorePage() {
                   onClick={() => handleApplyRedirect(selected)}
                 >
                   {appliedJobIds.has(selected.job_id)
-                    ? "Re-open Portal"
+                    ? "Applied ✓"
                     : "Apply on Portal"}
                   <ExternalLink className="w-4 h-4" />
                 </Button>
@@ -1182,6 +1247,61 @@ export default function ExplorePage() {
               </div>
             </div>
 
+            {/* Job Details / About Company Tabs (Naukri style) */}
+            <div className="flex items-center gap-6 border-b border-slate-200">
+              <button
+                type="button"
+                onClick={() => setDetailTab("details")}
+                className={`pb-2.5 text-sm font-bold border-b-2 transition cursor-pointer ${
+                  detailTab === "details"
+                    ? "border-brand-indigo text-brand-indigo"
+                    : "border-transparent text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                Job Details
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailTab("company")}
+                className={`pb-2.5 text-sm font-bold border-b-2 transition cursor-pointer ${
+                  detailTab === "company"
+                    ? "border-brand-indigo text-brand-indigo"
+                    : "border-transparent text-slate-500 hover:text-slate-700"
+                }`}
+              >
+                About Company
+              </button>
+            </div>
+
+            {detailTab === "company" ? (
+              <div className="p-5 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-4">
+                <div className="flex items-center gap-3">
+                  <div className="w-12 h-12 rounded-xl bg-indigo-50 border border-indigo-100 text-brand-indigo flex items-center justify-center font-extrabold text-xl">
+                    {(selected.company_name || "J").slice(0, 1).toUpperCase()}
+                  </div>
+                  <div>
+                    <h3 className="text-base font-extrabold text-brand-slate">
+                      {selected.company_name}
+                    </h3>
+                    <p className="text-xs text-brand-muted">
+                      Source: {selected.source_name} &bull; {selected.location}
+                    </p>
+                  </div>
+                </div>
+                <p className="text-sm text-slate-600 leading-relaxed">
+                  Apply directly on {selected.company_name}&apos;s official career portal for the{" "}
+                  <span className="font-semibold text-brand-slate">{selected.title}</span> position.
+                </p>
+                <Button
+                  variant="primary"
+                  onClick={() => handleApplyRedirect(selected)}
+                >
+                  Apply Now on {selected.company_name}
+                  <ExternalLink className="w-4 h-4" />
+                </Button>
+              </div>
+            ) : (
+              <>
             {/* Best Match & ATS Breakdown */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div className="p-3.5 rounded-2xl bg-emerald-50/80 border border-emerald-200/80">
@@ -1299,6 +1419,8 @@ export default function ExplorePage() {
                 Open {selected.company_name} Interview Prep
               </button>
             </div>
+              </>
+            )}
           </Card>
         </div>
       )}
@@ -1363,6 +1485,135 @@ export default function ExplorePage() {
                 className="sm:flex-1"
               >
                 No
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {safetyReminderJob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <Card className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-semibold text-slate-900">Job search safety reminder</h3>
+              <button
+                type="button"
+                onClick={() => setSafetyReminderJob(null)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mt-4 space-y-4 text-sm text-slate-600">
+              <div>
+                <p className="font-semibold text-slate-900">Research the company</p>
+                <p className="mt-1">
+                  Before you apply, review the employer&apos;s official website and social media accounts to make sure you feel confident about them.
+                </p>
+              </div>
+              <div>
+                <p className="font-semibold text-slate-900">Report suspicious jobs</p>
+                <p className="mt-1">
+                  If a job requests sensitive information like credit card numbers, bank details, or asks you to make a purchase during the application process, skip it.
+                </p>
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setSafetyReminderJob(null)}
+                className="rounded-full"
+              >
+                Review job post
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const job = safetyReminderJob;
+                  setSafetyReminderJob(null);
+                  setEasyApplyJob(job);
+                }}
+                className="rounded-full bg-[#0a66c2] text-white hover:bg-[#004182]"
+              >
+                Continue applying
+              </Button>
+            </div>
+          </Card>
+        </div>
+      )}
+
+      {easyApplyJob && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+          <Card className="w-full max-w-lg rounded-2xl bg-white p-6 shadow-2xl">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-lg font-semibold text-slate-900">
+                Apply to {easyApplyJob.company_name}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setEasyApplyJob(null)}
+                className="rounded-full p-1 text-slate-400 hover:bg-slate-100 hover:text-slate-600"
+                aria-label="Close"
+              >
+                ✕
+              </button>
+            </div>
+            <div className="mt-4 space-y-4">
+              <p className="text-sm font-semibold text-slate-800">Contact info</p>
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Email address*</label>
+                <input
+                  type="email"
+                  value={applyEmail}
+                  onChange={(e) => setApplyEmail(e.target.value)}
+                  placeholder="you@example.com"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0a66c2] focus:outline-none"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Phone country code*</label>
+                <select
+                  value={applyCountryCode}
+                  onChange={(e) => setApplyCountryCode(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:border-[#0a66c2] focus:outline-none"
+                >
+                  <option value="India (+91)">India (+91)</option>
+                  <option value="United States (+1)">United States (+1)</option>
+                  <option value="United Kingdom (+44)">United Kingdom (+44)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600">Mobile phone number*</label>
+                <input
+                  type="tel"
+                  value={applyPhone}
+                  onChange={(e) => setApplyPhone(e.target.value)}
+                  placeholder="9876543210"
+                  className="mt-1 w-full rounded-lg border border-slate-300 px-3 py-2 text-sm text-slate-900 focus:border-[#0a66c2] focus:outline-none"
+                />
+              </div>
+            </div>
+            <div className="mt-6 flex justify-end gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                onClick={() => setEasyApplyJob(null)}
+                className="rounded-full"
+              >
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                onClick={() => {
+                  const job = easyApplyJob;
+                  setEasyApplyJob(null);
+                  void trackJobStatus(job, "APPLIED");
+                }}
+                className="rounded-full bg-[#0a66c2] text-white hover:bg-[#004182]"
+              >
+                Submit application
               </Button>
             </div>
           </Card>
