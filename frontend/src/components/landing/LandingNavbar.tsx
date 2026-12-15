@@ -114,12 +114,24 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           })}
         </nav>
 
-        <div className="hidden md:flex items-center gap-3 shrink-0">
+        <div className="hidden md:flex items-center gap-2.5 shrink-0">
           <Link
-            href="/admin/login"
+            href="/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
+          >
+            Student Login
+          </Link>
+          <Link
+            href="/employer/login"
             className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
           >
             Employer Login
+          </Link>
+          <Link
+            href="/admin/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 text-sm font-semibold text-slate-200 hover:bg-slate-800 hover:border-slate-500 transition"
+          >
+            Master Login
           </Link>
           {hasSession ? (
             <button
@@ -135,6 +147,10 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
             >
               Sign In
+              href="/register"
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
+            >
+              Get Started
               <ArrowRight className="w-4 h-4" />
             </Link>
           )}
@@ -166,11 +182,25 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           </nav>
           <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
             <Link
-              href="/admin/login"
+              href="/login"
+              onClick={() => setMobileOpen(false)}
+              className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate"
+            >
+              Student Login
+            </Link>
+            <Link
+              href="/employer/login"
               onClick={() => setMobileOpen(false)}
               className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate"
             >
               Employer Login
+            </Link>
+            <Link
+              href="/admin/login"
+              onClick={() => setMobileOpen(false)}
+              className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-700 bg-slate-900 text-sm font-semibold text-slate-200"
+            >
+              Master Login
             </Link>
             {hasSession ? (
               <button
@@ -184,23 +214,14 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
                 <ArrowRight className="w-4 h-4" />
               </button>
             ) : (
-              <>
-                <Link
-                  href="/login"
-                  onClick={() => setMobileOpen(false)}
-                  className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-brand-slate"
-                >
-                  Log In
-                </Link>
-                <Link
-                  href="/register"
-                  onClick={() => setMobileOpen(false)}
-                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-indigo text-white text-sm font-semibold"
-                >
-                  Get Started Free
-                  <ArrowRight className="w-4 h-4" />
-                </Link>
-              </>
+              <Link
+                href="/register"
+                onClick={() => setMobileOpen(false)}
+                className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-indigo text-white text-sm font-semibold"
+              >
+                Get Started Free
+                <ArrowRight className="w-4 h-4" />
+              </Link>
             )}
           </div>
         </div>
