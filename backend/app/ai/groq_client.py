@@ -11,6 +11,8 @@ from app.core.logging import logger
 
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_AUDIO_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
+OPENAI_CHAT_COMPLETIONS_URL = "https://api.openai.com/v1/chat/completions"
+OPENAI_DEFAULT_MODEL = "gpt-4o-mini"
 GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"
 FALLBACK_GROQ_MODELS = (
     "qwen/qwen3.8-27b",
@@ -19,6 +21,24 @@ FALLBACK_GROQ_MODELS = (
     "llama-3.1-8b-instant",
 )
 FALLBACK_GROQ_MODEL = FALLBACK_GROQ_MODELS[0]
+
+
+def _is_usable_api_key(value: str) -> bool:
+    """Return True only when an API key is set to a non-placeholder credential."""
+    cleaned = (value or "").strip()
+    if not cleaned:
+        return False
+    lowered = cleaned.lower()
+    if lowered.startswith(("your_", "change_", "replace_", "example_")):
+        return False
+    if "placeholder" in lowered:
+        return False
+    return True
+
+
+def _resolve_openai_key() -> str:
+    raw = (getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
+    return raw if _is_usable_api_key(raw) else ""
 
 
 def _resolve_retry_delay(resp: httpx.Response, default: float = 1.0) -> float:
@@ -88,6 +108,93 @@ def _resolve_groq_credentials(
     return api_key, chat_messages, model
 
 
+async def _generate_openai_completion(
+    chat_messages: List[Dict[str, str]],
+    max_tokens: int,
+    temperature: float,
+    timeout: float,
+) -> Optional[str]:
+    """Fallback to OpenAI Chat Completions when OPENAI_API_KEY is configured."""
+    openai_key = _resolve_openai_key()
+    if not openai_key or not chat_messages:
+        return None
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            resp = await client.post(
+                OPENAI_CHAT_COMPLETIONS_URL,
+                headers={"Authorization": f"Bearer {openai_key}"},
+                json={
+                    "model": OPENAI_DEFAULT_MODEL,
+                    "messages": chat_messages,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                },
+            )
+        if resp.status_code != 200:
+            logger.warning("OpenAI fallback returned HTTP %s: %s", resp.status_code, resp.text[:300])
+            return None
+        choices = (resp.json() or {}).get("choices") or []
+        if not choices:
+            return None
+        return ((choices[0].get("message") or {}).get("content") or "").strip() or None
+    except Exception as exc:
+        logger.warning("OpenAI fallback request failed: %s", exc)
+        return None
+
+
+async def _stream_openai_completion(
+    chat_messages: List[Dict[str, str]],
+    max_tokens: int,
+    temperature: float,
+    timeout: float,
+) -> AsyncIterator[str]:
+    """Stream SSE chunks from OpenAI Chat Completions when OPENAI_API_KEY is configured."""
+    openai_key = _resolve_openai_key()
+    if not openai_key or not chat_messages:
+        return
+    try:
+        async with httpx.AsyncClient(timeout=timeout) as client:
+            async with client.stream(
+                "POST",
+                OPENAI_CHAT_COMPLETIONS_URL,
+                headers={"Authorization": f"Bearer {openai_key}"},
+                json={
+                    "model": OPENAI_DEFAULT_MODEL,
+                    "messages": chat_messages,
+                    "max_tokens": max_tokens,
+                    "temperature": temperature,
+                    "stream": True,
+                },
+            ) as resp:
+                if resp.status_code != 200:
+                    body = await resp.aread()
+                    logger.warning(
+                        "OpenAI streaming fallback returned HTTP %s: %s",
+                        resp.status_code,
+                        body.decode("utf-8", errors="replace")[:300],
+                    )
+                    return
+                async for line in resp.aiter_lines():
+                    raw = line.strip()
+                    if not raw or not raw.startswith("data:"):
+                        continue
+                    payload_str = raw[5:].strip()
+                    if payload_str == "[DONE]":
+                        break
+                    try:
+                        chunk_json = json.loads(payload_str)
+                    except json.JSONDecodeError:
+                        continue
+                    choices = chunk_json.get("choices") or []
+                    if not choices:
+                        continue
+                    content = (choices[0].get("delta") or {}).get("content")
+                    if content:
+                        yield content
+    except Exception as exc:
+        logger.warning("OpenAI streaming fallback failed: %s", exc)
+
+
 async def generate_groq_completion(
     prompt: Optional[str] = None,
     *,
@@ -96,10 +203,12 @@ async def generate_groq_completion(
     temperature: float = 0.4,
     timeout: float = 10.0,
 ) -> Optional[str]:
-    """Send a single-prompt or multi-turn chat completion request to Groq."""
+    """Send a single-prompt or multi-turn chat completion request to Groq (with OpenAI fallback)."""
     api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
-    if not api_key or not chat_messages:
+    if not chat_messages:
         return None
+    if not api_key:
+        return await _generate_openai_completion(chat_messages, max_tokens, temperature, timeout)
 
     for active_model in _build_model_candidates(primary_model):
         for attempt in range(2):
@@ -124,7 +233,7 @@ async def generate_groq_completion(
                         resp.status_code,
                     )
                     break
-                if resp.status_code in (404, 413):
+                if resp.status_code in (400, 404, 413):
                     logger.warning(
                         "Groq API (%s) returned HTTP %s; trying fallback if available.",
                         active_model,
@@ -133,7 +242,9 @@ async def generate_groq_completion(
                     break
                 if resp.status_code != 200:
                     logger.warning("Groq API returned HTTP %s: %s", resp.status_code, resp.text[:300])
-                    return None
+                    return await _generate_openai_completion(
+                        chat_messages, max_tokens, temperature, timeout
+                    )
 
                 data = resp.json()
                 choices = data.get("choices") or []
@@ -149,8 +260,10 @@ async def generate_groq_completion(
                     await asyncio.sleep(0.5)
                     continue
                 logger.warning("Groq API request failed: %s", exc)
-                return None
-    return None
+                return await _generate_openai_completion(
+                    chat_messages, max_tokens, temperature, timeout
+                )
+    return await _generate_openai_completion(chat_messages, max_tokens, temperature, timeout)
 
 
 async def stream_groq_completion(
@@ -161,9 +274,15 @@ async def stream_groq_completion(
     temperature: float = 0.4,
     timeout: float = 30.0,
 ) -> AsyncIterator[str]:
-    """Stream text delta chunks from Groq's chat completions SSE endpoint."""
+    """Stream text delta chunks from Groq's chat completions SSE endpoint (with OpenAI fallback)."""
     api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
-    if not api_key or not chat_messages:
+    if not chat_messages:
+        return
+    if not api_key:
+        async for chunk in _stream_openai_completion(
+            chat_messages, max_tokens, temperature, timeout
+        ):
+            yield chunk
         return
 
     for active_model in _build_model_candidates(primary_model):
@@ -194,7 +313,7 @@ async def stream_groq_completion(
                                 resp.status_code,
                             )
                             break
-                        if resp.status_code in (404, 413):
+                        if resp.status_code in (400, 404, 413):
                             logger.warning(
                                 "Groq streaming API (%s) returned HTTP %s; trying fallback if available.",
                                 active_model,
@@ -208,6 +327,10 @@ async def stream_groq_completion(
                                 resp.status_code,
                                 body.decode("utf-8", errors="replace")[:300],
                             )
+                            async for chunk in _stream_openai_completion(
+                                chat_messages, max_tokens, temperature, timeout
+                            ):
+                                yield chunk
                             return
 
                         async for line in resp.aiter_lines():
@@ -237,7 +360,14 @@ async def stream_groq_completion(
                     await asyncio.sleep(0.5)
                     continue
                 logger.warning("Groq streaming request failed: %s", exc)
+                if not yielded:
+                    async for chunk in _stream_openai_completion(
+                        chat_messages, max_tokens, temperature, timeout
+                    ):
+                        yield chunk
                 return
+    async for chunk in _stream_openai_completion(chat_messages, max_tokens, temperature, timeout):
+        yield chunk
 
 
 async def transcribe_groq_audio(

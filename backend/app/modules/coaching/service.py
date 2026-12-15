@@ -11,6 +11,11 @@ from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.ai.groq_client import generate_groq_completion, stream_groq_completion
 from app.modules.auth.models import User
+from app.modules.coaching.fallback_qa import (
+    GREETING_OR_COURTESY_RE,
+    build_intelligent_fallback_reply,
+    is_unclear_short_input,
+)
 from app.modules.coaching.models import CoachingSession
 from app.modules.matching.service import MatchingService
 from app.modules.profiles.models import Profile
@@ -313,13 +318,17 @@ def _build_groq_messages(
         f"If asked to EDIT/rewrite/tweak/audit/customize an existing resume or add bullets/projects, say edits happen in 2-Panel Customizer and end with: \"{_EDIT_RESUME_CLOSING}\" "
         "CRITICAL: NEVER append Resume Studio or 2-Panel Customizer closing sentences to preparation plans, study plans, roadmaps, interview prep, salary/CTC comparisons, thank-you messages, or off-topic refusals.\n"
         "5. Never invent fake numbers, percentages, or placeholder links in any answer; omit bracketed placeholders completely. "
+        "When the user asks for interview questions, Q&A, mock questions, technical concepts, or behavioral/HR answers, "
+        "generate ALL requested questions with accurate, well-structured, interview-ready answers (numbered `1.`, `2.`, ... with `Answer:` under each), "
+        "tailored to the requested topic/role and the candidate's verified skills/projects when relevant without fabricating metrics or experience. "
         "When the user attaches or pastes a Job Description (and/or Resume) and asks for an interview prep plan (e.g., 2-day prep plan), "
         "write a candidate-facing study and practice schedule (what the candidate should revise and practice on Day 1, Day 2, etc.—not an interviewer's meeting agenda), "
         "covering key topics to review, likely technical & behavioral questions tied to JD gaps, STAR talking points from their real projects (using plain qualitative outcomes if no metric exists in the resume), and questions to ask the interviewer. "
         "If the user compares their resume against a JD and asks what gaps exist and what to revise/study first, answer BOTH parts directly: (1) top gaps against the JD and (2) exact topics/skills to revise first in priority order.\n"
         "6. Default to concise, practical, high-value answers (~100-180 words: 4-5 crisp bullets or 1 focused recommendation). Skip generic intros and filler summaries. "
-        "For multi-day prep plans or roadmaps, keep the layout compact (~250-350 words, at most 1 clean table or short day/week sections). "
-        "Only give a lengthy deep-dive when the user explicitly asks to elaborate. Never put '|' characters inside table cell text, and always remember prior turns cleanly.\n\n"
+        "For multi-day prep plans, roadmaps, or multi-question Q&A lists, keep the layout clean and complete so every requested question has an accurate answer. "
+        "Only give a lengthy deep-dive when the user explicitly asks to elaborate. Never put '|' characters inside table cell text, and always remember prior turns cleanly. "
+        "If the user sends a greeting (including typos like 'hsi', 'hai', 'helo') or an unclear short message, reply warmly and ask how you can help—never invent an unsolicited Career Strategy Plan.\n\n"
         + (
             "Regeneration Note: Provide a fresh perspective, structure, or phrasing rather than repeating the exact previous response.\n\n"
             if regenerate
@@ -357,11 +366,11 @@ _CREATE_RESUME_ACTION_RE = re.compile(
 )
 _RESUME_WORD_RE = re.compile(r"\b(resum[eé]|cv)\b", re.IGNORECASE)
 _INTERVIEW_OR_ROADMAP_RE = re.compile(
-    r"\b(?:interview|roadmap|mock|questions?\b|salary|ctc|offer|transition|study(?:ing)?|revis(?:e|ing|ion)|(?:pr[ae]p[ae]?r[a-z]*|prep\w*|study\w*|revis\w*|learning)\s+(?:plan|schedule|roadmap|guide)s?|(?:pr[ae]p[ae]?r[a-z]*|prep\w*)\s+for\b|what\s+(?:should|to)\s+(?:learn|revise|study|prepare))\b",
+    r"\b(?:interview|roadmap|mock|questions?\b|q\s*&\s*a|answers?|behavioral|behavioural|salary|ctc|offer|transition|study(?:ing)?|revis(?:e|ing|ion)|(?:pr[ae]p[ae]?r[a-z]*|prep\w*|study\w*|revis\w*|learning)\s+(?:plan|schedule|roadmap|guide)s?|(?:pr[ae]p[ae]?r[a-z]*|prep\w*)\s+for\b|what\s+(?:should|to)\s+(?:learn|revise|study|prepare))\b",
     re.IGNORECASE,
 )
 _EXPLICIT_OTHER_TOPIC_RE = re.compile(
-    r"\b(?:interview|roadmap|mock|questions?\b|salary|ctc|offer|transition|career\s+switch|project\s+ideas?|portfolio|linkedin|cover\s+letter|referral|cold\s+outreach|email|tracker|who\s+is|weather|cricket|study(?:ing)?|revis(?:e|ing|ion)|(?:pr[ae]p[ae]?r[a-z]*|prep\w*|study\w*|revis\w*|learning)\s+(?:plan|schedule|roadmap|guide)s?|(?:pr[ae]p[ae]?r[a-z]*|prep\w*)\s+for\b|what\s+(?:should|to)\s+(?:learn|revise|study|prepare))\b",
+    r"\b(?:interview|roadmap|mock|questions?\b|q\s*&\s*a|answers?|behavioral|behavioural|hr\b|coding|dsa|system\s+design|star\s+method|salary|ctc|offer|transition|career\s+switch|project\s+ideas?|portfolio|linkedin|cover\s+letter|referral|cold\s+outreach|email|tracker|who\s+is|weather|cricket|devops|ci/?cd|docker|kubernetes|terraform|jenkins|aws|python|sql|react|java|study(?:ing)?|revis(?:e|ing|ion)|(?:pr[ae]p[ae]?r[a-z]*|prep\w*|study\w*|revis\w*|learning)\s+(?:plan|schedule|roadmap|guide)s?|(?:pr[ae]p[ae]?r[a-z]*|prep\w*)\s+for\b|what\s+(?:should|to)\s+(?:learn|revise|study|prepare))\b",
     re.IGNORECASE,
 )
 _GENERAL_DEFINITION_RE = re.compile(
@@ -369,13 +378,15 @@ _GENERAL_DEFINITION_RE = re.compile(
     re.IGNORECASE,
 )
 _CAREER_TOPIC_WORD_RE = re.compile(
-    r"\b(resum[eé]|cv|ats|job|career|interview|assessment|revis\w*|salary|ctc|offer|roadmap|skill|portfolio|linkedin|referral)\b",
+    r"\b(resum[eé]|cv|ats|job|career|interview|assessment|revis\w*|salary|ctc|offer|roadmap|skill|portfolio|linkedin|referral|"
+    r"questions?|q\s*&\s*a|answers?|behavioral|behavioural|hr|mock|coding|dsa|system\s+design|star\s+method|"
+    r"tell\s+me\s+about\s+yourself|prep(?:aration)?|study|project|package|bond|negotiat(?:e|ion)|"
+    r"cover\s+letter|outreach|ci/?cd|docker|kubernetes|k8s|terraform|jenkins|aws|azure|gcp|python|java|"
+    r"javascript|typescript|react|next\.?js|sql|postgres|fastapi|django|flask|rest\s+api|microservices?|"
+    r"devops|sre|backend|frontend|full[\s-]*stack|data\s+analyst|data\s+scien)\b",
     re.IGNORECASE,
 )
-_COURTESY_CLOSING_RE = re.compile(
-    r"^(?:(?:hi+|hello+|hey+|ok(?:ay)?|cool|great|nice|awesome|alright|got\s+it|understood|noted|appreciated|cheers|bye|goodbye)[,\s]*|(?:ok(?:ay)?[,\s]+)?(?:thank(?:s|\s*you|\s*u)(?:\s+(?:so\s+much|a\s+lot|very\s+much|for\s+(?:the\s+|your\s+)?(?:help|info|advice|reply|response)))?|ty|thx))[!.,?\s]*$",
-    re.IGNORECASE,
-)
+_COURTESY_CLOSING_RE = GREETING_OR_COURTESY_RE
 
 _CREATE_RESUME_CLOSING = "If you want to create a resume, you can visit [Resume Studio](/resumes)."
 _EDIT_RESUME_CLOSING = (
@@ -679,35 +690,20 @@ def _build_local_fallback_reply(
     profile: Optional[Profile],
     resume: Optional[Resume],
     clean_message: str = "",
+    is_offtopic_def: Optional[bool] = None,
+    attachment_context: str = "",
 ) -> str:
-    lowered = clean_message.strip().lower().rstrip(".!,")
-    if re.match(r"^(?:hi+|hello+|hey+|good\s+(?:morning|afternoon|evening))(?:\s+(?:i['’]?m|i\s+am)\s+[a-z\s]{1,30})?$", lowered):
-        return "Hi! I'm your Job360 AI Career Copilot. Ask me anything about your resume, interview prep, learning roadmaps, or job-search strategy."
-    if lowered in {"ok", "okay", "thanks", "thank you", "ok thank you", "ok, thank you", "cool", "great", "got it"}:
-        return "You're welcome! Whenever you're ready, feel free to ask about interview prep, skill roadmaps, career decisions, or resume improvement tips."
-    if _is_general_offtopic_question(clean_message):
-        return "I can only answer career, job-search, interview prep, and resume-related questions."
-    if re.search(r"\b(offer|bond|lpa|ctc|salary|negotiate|startup|vs)\b", lowered):
-        return (
-            "**How to compare offers objectively:**\n"
-            "• **Comp & Flexibility:** Compare fixed/in-hand pay and notice/bond restrictions—a 2-year bond limits your ability to switch if compensation or learning stalls.\n"
-            "• **Learning & Ownership:** Product startups usually offer faster hands-on engineering ownership and steeper growth, while larger service firms provide initial stability (verify actual project allocation vs. bench policy).\n"
-            "• **Risk Check:** Verify startup runway/team engineering quality, and confirm the exact buyout clause and variable pay rules on any bonded offer before signing.\n"
-            "• *Note: Live AI generation was temporarily rate-limited—click **Regenerate** or retry for a tailored breakdown.*"
-        )
-    skills = (resume.parsed_json or {}).get("skills", []) if resume else []
-    target_role = profile.target_role if profile and profile.target_role else "Software Engineer"
-    skills_note = (
-        f"Your verified skills ({', '.join(skills[:6])}) give you a solid foundation."
-        if skills
-        else "Upload your resume in [Resume Studio](/resumes) first so I can tailor advice to your exact skills."
+    offtopic_flag = (
+        _is_general_offtopic_question(clean_message)
+        if is_offtopic_def is None
+        else is_offtopic_def
     )
-    return (
-        f"**Career Strategy Plan for {target_role}:**\n"
-        f"• {skills_note}\n"
-        f"• Focus on jobs in [Explore Jobs](/explore) where your **Best Match >= 75%** and tailor your resume in [2-Panel Customizer](/customizer).\n"
-        f"• Log each application in [Application Tracker](/tracker) and practice role-specific questions in [Mock Interview Studio](/interview).\n"
-        f"• Note: The AI coach is temporarily using a local fallback; please try again shortly for custom guidance."
+    return build_intelligent_fallback_reply(
+        profile=profile,
+        resume=resume,
+        clean_message=clean_message,
+        is_offtopic_def=offtopic_flag,
+        attachment_context=attachment_context,
     )
 
 
@@ -844,9 +840,10 @@ class CoachingService:
         profile, resume = await MatchingService.get_candidate_context(db, user)
         is_courtesy = bool(_COURTESY_CLOSING_RE.match(clean_message))
         is_offtopic_def = _is_general_offtopic_question(clean_message)
+        is_unclear = (not att_meta) and is_unclear_short_input(clean_message)
         resume_mode = (
             None
-            if (is_courtesy or is_offtopic_def)
+            if (is_courtesy or is_offtopic_def or is_unclear)
             else classify_resume_diagnosis_mode(clean_message, prior_messages)
         )
         is_resume_diagnosis = resume_mode is not None
@@ -866,7 +863,13 @@ class CoachingService:
         fallback_reply = (
             _build_safe_resume_redirect(resume, mode=resume_mode)
             if resume_mode
-            else _build_local_fallback_reply(profile, resume, clean_message)
+            else _build_local_fallback_reply(
+                profile,
+                resume,
+                clean_message,
+                is_offtopic_def=is_offtopic_def,
+                attachment_context=att_context,
+            )
         )
 
         return {
@@ -884,6 +887,7 @@ class CoachingService:
             "groq_messages": groq_messages,
             "is_courtesy": is_courtesy,
             "is_offtopic_def": is_offtopic_def,
+            "is_unclear": is_unclear,
             "is_resume_diagnosis": is_resume_diagnosis,
             "resume_mode": resume_mode,
             "resume_text": resume_text,
@@ -1014,8 +1018,24 @@ class CoachingService:
         timeout: float = 15.0,
     ) -> Tuple[str, str]:
         """Generate a warm reply to thanks/greetings/off-topic without echoing resume-tool footers."""
+        messages = list(prepared["groq_messages"])
+        clean_msg = (prepared.get("clean_message") or "").strip().lower()
+        if prepared.get("is_unclear"):
+            return _strip_resume_closing_footer(prepared["fallback_reply"]), "grounded-local"
+        if prepared.get("is_courtesy") and clean_msg in {"hai", "hlo", "hlw", "helo", "hy"}:
+            messages = [
+                {
+                    **messages[0],
+                    "content": (
+                        messages[0]["content"]
+                        + f'\n\nNote: The user wrote "{prepared["clean_message"]}" as a brief greeting. '
+                        "Reply warmly in 1-2 sentences and invite their career, interview Q&A, prep plan, or resume question."
+                    ),
+                },
+                *messages[1:],
+            ]
         groq_reply = await generate_groq_completion(
-            messages=prepared["groq_messages"],
+            messages=messages,
             max_tokens=220,
             temperature=prepared["temperature"],
             timeout=timeout,
@@ -1046,7 +1066,7 @@ class CoachingService:
             attachments=attachments,
             regenerate=regenerate,
         )
-        if prepared.get("is_courtesy") or prepared.get("is_offtopic_def"):
+        if prepared.get("is_courtesy") or prepared.get("is_offtopic_def") or prepared.get("is_unclear"):
             reply, provider = await CoachingService._run_courtesy_reply(
                 prepared, timeout=15.0
             )
@@ -1058,9 +1078,9 @@ class CoachingService:
             return await CoachingService.finalize_turn(db, prepared, reply, provider)
         groq_reply = await generate_groq_completion(
             messages=prepared["groq_messages"],
-            max_tokens=1100,
+            max_tokens=1800,
             temperature=prepared["temperature"],
-            timeout=20.0,
+            timeout=25.0,
         )
         if groq_reply:
             reply = _RESUME_CLOSING_LINE_RE.sub("", groq_reply).strip() or groq_reply
@@ -1085,7 +1105,7 @@ class CoachingService:
         yield f"data: {json.dumps(meta_event)}\n\n"
 
         chunks: List[str] = []
-        if prepared.get("is_courtesy") or prepared.get("is_offtopic_def"):
+        if prepared.get("is_courtesy") or prepared.get("is_offtopic_def") or prepared.get("is_unclear"):
             reply, provider = await CoachingService._run_courtesy_reply(
                 prepared, timeout=15.0
             )
@@ -1098,7 +1118,7 @@ class CoachingService:
         else:
             async for chunk in stream_groq_completion(
                 messages=prepared["groq_messages"],
-                max_tokens=1100,
+                max_tokens=1800,
                 temperature=prepared["temperature"],
                 timeout=30.0,
             ):
@@ -1112,9 +1132,9 @@ class CoachingService:
             else:
                 recovered_reply = await generate_groq_completion(
                     messages=prepared["groq_messages"],
-                    max_tokens=1100,
+                    max_tokens=1800,
                     temperature=prepared["temperature"],
-                    timeout=20.0,
+                    timeout=25.0,
                 )
                 if recovered_reply:
                     reply = _RESUME_CLOSING_LINE_RE.sub("", recovered_reply).strip() or recovered_reply

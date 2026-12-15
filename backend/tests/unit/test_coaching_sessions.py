@@ -718,6 +718,113 @@ async def test_coaching_stream_endpoint_streams_and_persists(monkeypatch):
         await engine.dispose()
 
 
+@pytest.mark.asyncio
+async def test_copilot_handles_greetings_typos_and_qa_accurately_without_generic_plan(monkeypatch):
+    async def fake_groq_down(*args, **kwargs):
+        return None
+
+    async def fake_stream_down(*args, **kwargs):
+        if False:
+            yield ""
+
+    monkeypatch.setattr(coaching_service_mod, "generate_groq_completion", fake_groq_down)
+    monkeypatch.setattr(coaching_service_mod, "stream_groq_completion", fake_stream_down)
+
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    try:
+        async with engine.begin() as conn:
+            await conn.run_sync(Base.metadata.create_all)
+
+        session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+        async with session_maker() as db:
+            user = User(email="qa@example.in", password_hash="hashed")
+            db.add(user)
+            await db.commit()
+            await db.refresh(user)
+
+            profile = Profile(user_id=user.user_id, target_role="DevOps Engineer")
+            db.add(profile)
+            await db.flush()
+
+            resume = Resume(
+                profile_id=profile.profile_id,
+                title="devops_cv.pdf",
+                file_url="/uploads/devops_cv.pdf",
+                raw_text="Python, Docker, AWS, Terraform, Jenkins, CI/CD",
+                is_primary=True,
+                parsed_json={
+                    "skills": ["CI/CD", "Python", "Docker", "AWS", "Terraform", "Jenkins"],
+                    "bullets": ["Automated CI/CD pipelines with Jenkins and Terraform on AWS."],
+                },
+            )
+            db.add(resume)
+            await db.commit()
+
+            # 1. Greeting variants like "hai" / "helo" greet cleanly; unclear tokens like "hsi" ask for clarification
+            for greeting in ("hai", "helo"):
+                res = await CoachingService.send_message(db, user, message=greeting)
+                assert "Career Strategy Plan" not in res["reply"]
+                assert "local fallback" not in res["reply"]
+                assert "Job360 AI Career Copilot" in res["reply"]
+
+            for unclear in ("hsi", "xyzq"):
+                unclear_res = await CoachingService.send_message(db, user, message=unclear)
+                assert "Career Strategy Plan" not in unclear_res["reply"]
+                assert "Hi! I'm your" not in unclear_res["reply"]
+                assert "didn't quite understand" in unclear_res["reply"]
+
+            # 2. Greeting typo after a resume-create turn must exit resume guardrail cleanly
+            create_res = await CoachingService.send_message(
+                db, user, message="can you create my resume for AIML engineer"
+            )
+            sid = uuid.UUID(create_res["session_id"])
+            after_create_typo = await CoachingService.send_message(
+                db, user, message="hai", session_id=sid
+            )
+            assert "can't create or generate a resume" not in after_create_typo["reply"]
+            assert "Job360 AI Career Copilot" in after_create_typo["reply"]
+
+            # 3. Technical & interview Q&A prompts ("What are...", "Explain...") must NOT be refused as off-topic
+            qa_res = await CoachingService.send_message(
+                db, user, message="What are the top 5 Python and Docker interview questions and answers?"
+            )
+            assert "Interview Questions & Model Answers" in qa_res["reply"]
+            assert "**Answer:**" in qa_res["reply"]
+            assert "Career Strategy Plan" not in qa_res["reply"]
+            assert "1." in qa_res["reply"] and "5." in qa_res["reply"]
+
+            explain_res = await CoachingService.send_message(
+                db, user, message="Explain CI/CD pipeline and Terraform state"
+            )
+            assert "**Answer:**" in explain_res["reply"]
+            assert "I can only help with career" not in explain_res["reply"]
+
+            # 4. Prep plan prompt returns a focused prep plan, not the generic job-search strategy
+            prep_res = await CoachingService.send_message(
+                db, user, message="Give me a 2-day prep plan for DevOps"
+            )
+            assert "Focused Preparation Plan" in prep_res["reply"]
+            assert "Day 1" in prep_res["reply"] and "Day 2" in prep_res["reply"]
+
+            # 5. Attached JD drives Q&A topic selection in fallback mode
+            att_res = await CoachingService.send_message(
+                db,
+                user,
+                message="Give me 4 interview questions and answers for this JD",
+                attachments=[
+                    {
+                        "filename": "frontend_jd.txt",
+                        "file_type": "document",
+                        "extracted_text": "Looking for React, TypeScript, Next.js frontend engineer.",
+                    }
+                ],
+            )
+            assert "**Answer:**" in att_res["reply"]
+            assert "React" in att_res["reply"] or "event loop" in att_res["reply"]
+    finally:
+        await engine.dispose()
+
+
 def test_core_and_non_it_assessment_revision_prompts_supported():
     from app.modules.coaching.service import _build_groq_messages, _is_general_offtopic_question
 

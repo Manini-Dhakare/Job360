@@ -234,3 +234,26 @@ async def test_groq_stream_fails_over_on_429_tpd_and_413(monkeypatch):
         "qwen/qwen3.8-27b",
         "openai/gpt-oss-120b",
     ]
+
+
+@pytest.mark.asyncio
+async def test_groq_falls_back_to_real_openai_key_when_groq_missing(monkeypatch):
+    monkeypatch.setattr(groq_client.settings, "GROQ_API_KEY", "")
+    monkeypatch.delenv("GROQ_API_KEY", raising=False)
+    monkeypatch.setattr(groq_client.settings, "OPENAI_API_KEY", "sk-real-test-key-123456")
+
+    seen_urls = []
+
+    async def fake_post(self, url, headers=None, json=None):
+        seen_urls.append(url)
+        assert headers["Authorization"] == "Bearer sk-real-test-key-123456"
+        return _FakeResponse(
+            200,
+            {"choices": [{"message": {"content": "OpenAI fallback answer."}}]},
+        )
+
+    monkeypatch.setattr(httpx.AsyncClient, "post", fake_post)
+
+    result = await groq_client.generate_groq_completion("Give me Python interview Q&A")
+    assert result == "OpenAI fallback answer."
+    assert seen_urls == [groq_client.OPENAI_CHAT_COMPLETIONS_URL]
