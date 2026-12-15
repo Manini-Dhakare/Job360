@@ -45,11 +45,10 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
-        role = payload.role.upper() if payload.role.upper() in ("CANDIDATE", "ADMIN") else "CANDIDATE"
         user = User(
             email=payload.email.lower(),
             password_hash=get_password_hash(payload.password),
-            role=role,
+            role="CANDIDATE",
             status="ACTIVE",
         )
         db.add(user)
@@ -83,8 +82,9 @@ class AuthService:
         await db.commit()
         await db.refresh(user)
 
-        access_token = create_access_token(str(user.user_id))
-        refresh_token = create_refresh_token(str(user.user_id))
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "user": {
@@ -112,8 +112,9 @@ class AuthService:
 
         credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
 
-        access_token = create_access_token(str(user.user_id))
-        refresh_token = create_refresh_token(str(user.user_id))
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "user": {
@@ -314,6 +315,7 @@ class AuthService:
                 detail="Passwords do not match.",
             )
         user.password_hash = get_password_hash(payload.new_password)
+        user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
         await db.commit()
         logger.info(f"Password updated via reset-password for user={user.user_id}")
         return {"password_updated": True}
@@ -326,10 +328,25 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user or user.status != "ACTIVE":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user session.")
+        ver = int(getattr(user, "token_version", 1) or 1)
+        if int(payload.get("ver", 1)) != ver:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token has been revoked. Please sign in again.",
+            )
         return {
-            "access_token": create_access_token(str(user.user_id)),
+            "access_token": create_access_token(str(user.user_id), token_version=ver),
+            "refresh_token": create_refresh_token(str(user.user_id), token_version=ver),
             "token_type": "bearer",
         }
+
+    @staticmethod
+    async def revoke_user_tokens(db: AsyncSession, user_id: str) -> None:
+        result = await db.execute(select(User).where(User.user_id == user_id))
+        user = result.scalar_one_or_none()
+        if user:
+            user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
+            await db.commit()
 
     @staticmethod
     async def complete_onboarding(db: AsyncSession, user: User, payload: OnboardingCompleteRequest) -> dict:

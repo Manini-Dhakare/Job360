@@ -19,6 +19,7 @@ import {
   Users,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { safeExternalUrl } from "@/lib/utils";
 import { PageHeader, Skeleton } from "@/components/ui/Feedback";
 import { Badge, Card } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
@@ -1279,9 +1280,9 @@ export default function ReferralOutreachStudioPage() {
                           {c.outreach_count} message(s)
                         </span>
                         <div className="flex items-center gap-2">
-                          {c.linkedin_url && (
+                          {safeExternalUrl(c.linkedin_url) && (
                             <a
-                              href={c.linkedin_url}
+                              href={safeExternalUrl(c.linkedin_url)}
                               target="_blank"
                               rel="noreferrer"
                               className="p-1 rounded text-slate-500 hover:text-brand-indigo"

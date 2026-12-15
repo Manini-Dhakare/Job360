@@ -12,6 +12,11 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.validators import (
+    read_upload_bounded,
+    sanitize_upload_filename,
+    validate_document_magic_bytes,
+)
 from app.modules.auth.models import User
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
@@ -903,25 +908,41 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
     extracted_links: List[str] = []
 
     if ext == ".pdf":
-        doc = fitz.open(stream=content, filetype="pdf")
+        validate_document_magic_bytes(ext, content)
         pages: List[str] = []
         seen_links: set[str] = set()
-        for page in doc:
-            pages.append(page.get_text("text", sort=True))
-            try:
-                for lnk in page.get_links() or []:
-                    uri = str(lnk.get("uri") or "").strip()
-                    if uri.lower().startswith(("http://", "https://", "www.")):
-                        norm = uri.lower().rstrip("/")
-                        if norm not in seen_links:
-                            seen_links.add(norm)
-                            extracted_links.append(uri)
-            except Exception:
-                pass
+        try:
+            with fitz.open(stream=content, filetype="pdf") as doc:
+                for page in doc:
+                    pages.append(page.get_text("text", sort=True))
+                    try:
+                        for lnk in page.get_links() or []:
+                            uri = str(lnk.get("uri") or "").strip()
+                            if uri.lower().startswith(("http://", "https://", "www.")):
+                                norm = uri.lower().rstrip("/")
+                                if norm not in seen_links:
+                                    seen_links.add(norm)
+                                    extracted_links.append(uri)
+                    except Exception:
+                        pass
+        except HTTPException:
+            raise
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Failed to read PDF file. Ensure it is a valid, unencrypted PDF.",
+            ) from exc
         raw_text = "\n".join(pages).strip()
         raw_text = re.sub(r"[\uf020-\uf0ff]", "▪", raw_text)
     elif ext == ".docx":
-        doc = Document(io.BytesIO(content))
+        validate_document_magic_bytes(ext, content)
+        try:
+            doc = Document(io.BytesIO(content))
+        except Exception as exc:
+            raise HTTPException(
+                status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+                detail="Failed to read DOCX file. Ensure it is a valid DOCX archive.",
+            ) from exc
         parts: List[str] = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
         seen_table_cells: set[str] = set()
         for table in doc.tables:
@@ -992,14 +1013,9 @@ class ResumeService:
 
     @staticmethod
     async def upload_and_parse(db: AsyncSession, user: User, file: UploadFile) -> dict:
-        content = await file.read()
-        if len(content) > MAX_RESUME_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="Resume file must be under 10 MB.",
-            )
+        content = await read_upload_bounded(file, MAX_RESUME_BYTES, label="Resume file")
 
-        filename = file.filename or "resume.pdf"
+        filename = sanitize_upload_filename(file.filename, default="resume.pdf")
         parsed = parse_resume_bytes(filename, content)
 
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
@@ -1026,8 +1042,10 @@ class ResumeService:
 
         upload_dir = Path("uploads") / str(user.user_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
-        stored_name = f"{uuid.uuid4().hex}_{Path(filename).name}"
+        stored_name = f"{uuid.uuid4().hex}_{filename}"
         file_path = upload_dir / stored_name
+        if not file_path.resolve().is_relative_to(upload_dir.resolve()):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
         file_path.write_bytes(content)
 
         resume = Resume(

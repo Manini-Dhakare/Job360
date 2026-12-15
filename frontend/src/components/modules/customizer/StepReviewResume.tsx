@@ -27,6 +27,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { safeExternalUrl } from "@/lib/utils";
 import { MatchScoreGauge } from "./MatchScoreGauge";
 import {
   CustomizedResult,
@@ -771,8 +772,9 @@ export function StepReviewResume({
           })
           .catch(() => null);
       }
-      if (activeJob?.source_url) {
-        window.open(activeJob.source_url, "_blank", "noopener,noreferrer");
+      const safeUrl = safeExternalUrl(activeJob?.source_url);
+      if (safeUrl) {
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
         setApplyFeedback("Opened application portal & saved to Job Tracker.");
       } else {
         setApplyFeedback("Marked as Applied in your Job Tracker.");

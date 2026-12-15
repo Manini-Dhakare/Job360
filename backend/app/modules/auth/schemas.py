@@ -13,7 +13,6 @@ class UserRegisterRequest(BaseModel):
     phone: Optional[str] = None
     privacy_policy_accepted: bool = False
     employer_discoverable: bool = False
-    role: str = "CANDIDATE"
 
     @field_validator("phone")
     @classmethod

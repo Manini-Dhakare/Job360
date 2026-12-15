@@ -940,6 +940,7 @@ class JobService:
         remote: Optional[bool],
         query: Optional[str] = None,
         source_filter: Optional[str] = None,
+        user_id: Optional[Any] = None,
     ):
         stmt = (
             select(Job, Company, JobSource)
@@ -947,6 +948,10 @@ class JobService:
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
             .where(Job.status == "ACTIVE")
         )
+        if user_id is not None:
+            stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
+        else:
+            stmt = stmt.where(Job.created_by_user_id.is_(None))
         if remote is True:
             stmt = stmt.where(Job.is_remote.is_(True))
         if location and location.strip():
@@ -1101,7 +1106,7 @@ class JobService:
             return matched
 
         rows = await JobService._fetch_candidate_rows(
-            db, location, remote, query=query, source_filter=source_filter
+            db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
         )
         filtered = _filter_rows(rows)
 
@@ -1124,7 +1129,7 @@ class JobService:
                     bool(match_roles),
                 )
                 rows = await JobService._fetch_candidate_rows(
-                    db, location, remote, query=query, source_filter=source_filter
+                    db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
                 )
                 filtered = _filter_rows(rows)
 

@@ -46,6 +46,7 @@ class Job(Base):
     embedding = Column(VectorType(1024), nullable=True)
     deduplication_hash = Column(String(32), unique=True, nullable=False, index=True)
     status = Column(Enum("ACTIVE", "CLOSED", name="job_status_enum"), default="ACTIVE", index=True)
+    created_by_user_id = Column(GUID(), ForeignKey("users.user_id"), nullable=True, index=True)
     posted_at = Column(DateTime, default=datetime.utcnow, index=True)
     synced_at = Column(DateTime, default=datetime.utcnow, nullable=True)
 

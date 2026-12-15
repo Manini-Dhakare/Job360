@@ -1,8 +1,10 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Activity, ArrowLeft, Database, Shield, Users } from "lucide-react";
+import { apiClient, getStoredToken } from "@/lib/api";
 import { PageHeader } from "@/components/ui/Feedback";
 import { Badge, Card } from "@/components/ui/Card";
 
@@ -28,6 +30,39 @@ const GOVERNANCE_MODULES = [
 ];
 
 export default function AdminPage() {
+  const router = useRouter();
+  const [authorized, setAuthorized] = useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const verifyAdmin = async () => {
+      if (typeof window !== "undefined" && !getStoredToken()) {
+        router.replace("/login?next=%2Fadmin");
+        return;
+      }
+      try {
+        const res = await apiClient.get("/auth/me");
+        if (!active) return;
+        const role = res.data?.data?.role;
+        if (role !== "ADMIN") {
+          router.replace("/explore");
+          return;
+        }
+        setAuthorized(true);
+      } catch {
+        if (active) router.replace("/login?next=%2Fadmin");
+      }
+    };
+    verifyAdmin();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (!authorized) {
+    return null;
+  }
+
   return (
     <div className="min-h-screen bg-slate-50/70 p-6 sm:p-8">
       <div className="max-w-6xl mx-auto space-y-6">

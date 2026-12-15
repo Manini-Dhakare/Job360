@@ -26,6 +26,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { safeExternalUrl } from "@/lib/utils";
 import {
   COUNTRY_CODES,
   DEFAULT_COUNTRY_ISO,
@@ -872,10 +873,10 @@ export default function ProfilePage() {
                       )}
                     </div>
 
-                    {profile?.linkedin_url && (
+                    {profile?.linkedin_url && safeExternalUrl(profile.linkedin_url) && (
                       <div>
                         <a
-                          href={profile.linkedin_url}
+                          href={safeExternalUrl(profile.linkedin_url)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/70 text-xs font-medium text-brand-slate transition"

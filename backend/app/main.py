@@ -101,9 +101,31 @@ async def lifespan(app: FastAPI):
                             await conn.execute(
                                 text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
+                    user_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()
+                    }
+                    if "token_version" not in user_cols:
+                        await conn.execute(
+                            text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+                        )
+                    job_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(jobs)"))).fetchall()
+                    }
+                    if "created_by_user_id" not in job_cols:
+                        await conn.execute(
+                            text("ALTER TABLE jobs ADD COLUMN created_by_user_id VARCHAR(36)")
+                        )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS created_by_user_id UUID")
                     )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
@@ -112,14 +134,18 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Job360 backend application services...")
 
 
+_expose_api_docs = not (
+    settings.ENVIRONMENT.strip().lower() == "production" and not settings.DEBUG
+)
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     description="Enterprise AI-Powered Job Search and Career Assistance Platform",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/docs" if _expose_api_docs else None,
+    redoc_url="/redoc" if _expose_api_docs else None,
+    openapi_url="/api/openapi.json" if _expose_api_docs else None,
 )
 
 # CORS Middleware Configuration (credentials allowed per specification)

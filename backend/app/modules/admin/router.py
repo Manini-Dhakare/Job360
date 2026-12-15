@@ -1,7 +1,9 @@
 """Admin Governance & Telemetry Router (Module 9)"""
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
-router = APIRouter()
+from app.core.security import require_admin
+
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 @router.get("/stats")
 async def get_platform_stats():
