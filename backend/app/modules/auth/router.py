@@ -145,6 +145,7 @@ async def get_me(
     return standard_success_response(
         {
             "user_id": str(current_user.user_id),
+            "student_reg_id": current_user.student_reg_id,
             "email": current_user.email,
             "role": current_user.role,
             "headline": profile.headline if profile else None,

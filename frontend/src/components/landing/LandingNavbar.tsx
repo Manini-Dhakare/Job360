@@ -52,6 +52,12 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
         </nav>
 
         <div className="hidden md:flex items-center gap-3 shrink-0">
+          <Link
+            href="/admin/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
+          >
+            Employer Login
+          </Link>
           {hasSession ? (
             <button
               onClick={() => router.push("/explore")}
@@ -104,6 +110,13 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
             ))}
           </nav>
           <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
+            <Link
+              href="/admin/login"
+              onClick={() => setMobileOpen(false)}
+              className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate"
+            >
+              Employer Login
+            </Link>
             {hasSession ? (
               <button
                 onClick={() => {
