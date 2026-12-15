@@ -31,7 +31,7 @@ apiClient.interceptors.request.use((config) => {
 
 let refreshPromise: Promise<string | null> | null = null;
 
-async function refreshAccessToken(): Promise<string | null> {
+export async function refreshAccessToken(): Promise<string | null> {
   if (typeof window === "undefined") return null;
   if (!refreshPromise) {
     refreshPromise = axios
@@ -47,7 +47,12 @@ async function refreshAccessToken(): Promise<string | null> {
         }
         return nextToken;
       })
-      .catch(() => null)
+      .catch(() => {
+        localStorage.removeItem("job360_access_token");
+        localStorage.removeItem("job360_refresh_token");
+        localStorage.removeItem("job360_user");
+        return null;
+      })
       .finally(() => {
         refreshPromise = null;
       });

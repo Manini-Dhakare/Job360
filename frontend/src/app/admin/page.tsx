@@ -1,68 +1,52 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Download, RefreshCw } from "lucide-react";
-import { AdminShell } from "@/components/admin/AdminShell";
-import { apiClient } from "@/lib/api-client";
+import Link from "next/link";
+import { useRouter } from "next/navigation";
+import { Activity, ArrowLeft, Database, Shield, Users } from "lucide-react";
+import { apiClient, getStoredToken } from "@/lib/api";
+import { PageHeader } from "@/components/ui/Feedback";
+import { Badge, Card } from "@/components/ui/Card";
 
 interface MonthlyPoint {
   month: string;
   amount_inr: number;
 }
 
-interface OverviewData {
-  range: string;
-  students: {
-    total: number;
-    active: number;
-    inactive: number;
-    new_registrations: number;
-    free_users: number;
-    paid_users: number;
-  };
-  subscriptions: {
-    total_sold: number;
-    active: number;
-    expired: number;
-    cancelled: number;
-    upcoming_renewals: number;
-    conversion_rate: number;
-  };
-  revenue: {
-    total_inr: number;
-    today_inr: number;
-    month_inr: number;
-    year_inr: number;
-    pending_inr: number;
-    failed_count: number;
-    refunds_inr: number;
-    net_inr: number;
-    job360_net_inr?: number;
-    lwd_net_inr?: number;
-    mrr_inr: number;
-    arr_inr: number;
-  };
-  platform: {
-    total_jobs: number;
-    active_jobs: number;
-    total_applications: number;
-    total_resumes: number;
-    ats_checks: number;
-    credits_consumed: number;
-  };
-  lwd?: {
-    verified_companies: number;
-    pending_companies: number;
-    total_companies: number;
-    consented_candidates: number;
-    awaiting_consent: number;
-    opted_out_candidates: number;
-    last_sync: { status: string; fetched_count: number; created_at: string } | null;
-  };
-  monthly_revenue?: MonthlyPoint[];
-}
+export default function AdminPage() {
+  const router = useRouter();
+  const [authorized, setAuthorized] = useState(false);
 
-function Sparkline({ color, points }: { color: string; points: string }) {
+  useEffect(() => {
+    let active = true;
+    const verifyAdmin = async () => {
+      if (typeof window !== "undefined" && !getStoredToken()) {
+        router.replace("/login?next=%2Fadmin");
+        return;
+      }
+      try {
+        const res = await apiClient.get("/auth/me");
+        if (!active) return;
+        const role = res.data?.data?.role;
+        if (role !== "ADMIN") {
+          router.replace("/explore");
+          return;
+        }
+        setAuthorized(true);
+      } catch {
+        if (active) router.replace("/login?next=%2Fadmin");
+      }
+    };
+    verifyAdmin();
+    return () => {
+      active = false;
+    };
+  }, [router]);
+
+  if (!authorized) {
+    return null;
+  }
+
   return (
     <svg width="64" height="24" viewBox="0 0 64 24" className="shrink-0">
       <polyline

@@ -1,57 +1,9 @@
-"""Admin Governance, RBAC, Login & Business Overview Router (Phase 1)"""
-import hashlib
-import time
-import uuid
-from collections import defaultdict, deque
-from datetime import datetime, timedelta
-from typing import Optional
+"""Admin Governance & Telemetry Router (Module 9)"""
+from fastapi import APIRouter, Depends
 
-from pathlib import Path
-from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from fastapi.responses import FileResponse
-from sqlalchemy import func, or_, select, text
-from sqlalchemy.ext.asyncio import AsyncSession
+from app.core.security import require_admin
 
-from app.common.responses import standard_success_response
-from app.core.config import settings
-from app.core.database import get_db_session
-from app.core.security import get_current_user
-from app.modules.admin.models import AuditLog, CandidatePrivacy, LwdCompany, LwdSyncLog
-from app.modules.admin.schemas import (
-    AdminCreditGrantRequest,
-    AdminJobCreateRequest,
-    AdminJobStatusRequest,
-    AdminLoginRequest,
-    CandidatePrivacyUpdateRequest,
-    CouponCreateRequest,
-    LwdCompanyCreateRequest,
-    LwdCompanyStatusRequest,
-    PaymentRecordRequest,
-    StudentProfileUpdateRequest,
-    StudentStatusUpdateRequest,
-    SubscriptionChangePlanRequest,
-    SubscriptionExtendRequest,
-    SubscriptionPlanCreateRequest,
-    SubscriptionPlanUpdateRequest,
-)
-from app.modules.auth.models import User
-from app.modules.auth.router import _set_auth_cookies
-from app.modules.auth.schemas import UserLoginRequest
-from app.modules.auth.service import AuthService
-from app.modules.billing.models import (
-    Coupon,
-    Credit,
-    CreditTransaction,
-    PaymentTransaction,
-    Subscription,
-    SubscriptionPlan,
-)
-from app.modules.jobs.models import Job
-from app.modules.profiles.models import Profile
-from app.modules.resumes.models import Resume, ResumeAnalysis
-from app.modules.tracker.models import Application
-
-router = APIRouter()
+router = APIRouter(dependencies=[Depends(require_admin)])
 
 _ADMIN_LOGIN_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
 _LOGIN_WINDOW_SECONDS = 15 * 60

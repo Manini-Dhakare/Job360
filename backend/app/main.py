@@ -114,6 +114,22 @@ async def lifespan(app: FastAPI):
                             await conn.execute(
                                 text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
+                    user_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()
+                    }
+                    if "token_version" not in user_cols:
+                        await conn.execute(
+                            text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+                        )
+                    job_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(jobs)"))).fetchall()
+                    }
+                    if "created_by_user_id" not in job_cols:
+                        await conn.execute(
+                            text("ALTER TABLE jobs ADD COLUMN created_by_user_id VARCHAR(36)")
+                        )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
                         text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_reg_id VARCHAR(30)")
@@ -124,109 +140,12 @@ async def lifespan(app: FastAPI):
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
                     )
-            # Seed default subscription plans if empty
-            try:
-                from app.core.database import AsyncSessionLocal
-                from app.modules.billing.models import SubscriptionPlan
-                from sqlalchemy import select, func
-
-                async with AsyncSessionLocal() as seed_db:
-                    existing_count = (
-                        await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
-                    ).scalar() or 0
-                    if existing_count == 0:
-                        seed_db.add_all(
-                            [
-                                SubscriptionPlan(
-                                    name="Free",
-                                    slug="free",
-                                    price_inr=0,
-                                    duration_label="forever",
-                                    duration_days=0,
-                                    discount_pct=0,
-                                    credits_quota=5,
-                                    ats_limit=3,
-                                    resume_limit=1,
-                                    job_alerts="Off",
-                                    features=[
-                                        "5 Free AI Credits",
-                                        "3 ATS Score Checks",
-                                        "1 Resume Upload Slot",
-                                        "Basic Job Explore & Tracker",
-                                    ],
-                                    is_popular=False,
-                                    is_active=True,
-                                ),
-                                SubscriptionPlan(
-                                    name="Basic",
-                                    slug="basic",
-                                    price_inr=299,
-                                    duration_label="month",
-                                    duration_days=30,
-                                    discount_pct=0,
-                                    credits_quota=40,
-                                    ats_limit=25,
-                                    resume_limit=5,
-                                    job_alerts="Daily",
-                                    features=[
-                                        "40 AI Credits / month",
-                                        "25 ATS Score Checks",
-                                        "5 Resume Upload Slots",
-                                        "Daily Job Alerts",
-                                        "AI Cover Letter Generator",
-                                    ],
-                                    is_popular=False,
-                                    is_active=True,
-                                ),
-                                SubscriptionPlan(
-                                    name="Premium",
-                                    slug="premium",
-                                    price_inr=799,
-                                    duration_label="quarter",
-                                    duration_days=90,
-                                    discount_pct=20,
-                                    credits_quota=150,
-                                    ats_limit=100,
-                                    resume_limit=15,
-                                    job_alerts="Instant",
-                                    features=[
-                                        "150 AI Credits / quarter",
-                                        "100 ATS Score Checks",
-                                        "15 Resume Upload Slots",
-                                        "Instant Job Alerts",
-                                        "2-Panel AI Resume Customizer",
-                                        "Priority Support",
-                                    ],
-                                    is_popular=True,
-                                    is_active=True,
-                                ),
-                                SubscriptionPlan(
-                                    name="Pro",
-                                    slug="pro",
-                                    price_inr=2499,
-                                    duration_label="year",
-                                    duration_days=365,
-                                    discount_pct=25,
-                                    credits_quota=600,
-                                    ats_limit=-1,
-                                    resume_limit=-1,
-                                    job_alerts="Instant",
-                                    features=[
-                                        "600 AI Credits / year",
-                                        "Unlimited ATS Score Checks",
-                                        "Unlimited Resume Slots",
-                                        "Instant Job Alerts",
-                                        "AI Mock Interview Studio",
-                                        "Autonomous Job Scout Agent",
-                                    ],
-                                    is_popular=False,
-                                    is_active=True,
-                                ),
-                            ]
-                        )
-                        await seed_db.commit()
-            except Exception as seed_exc:
-                logger.warning(f"Subscription plan seeding skipped: {seed_exc}")
+                    await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS created_by_user_id UUID")
+                    )
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")
@@ -234,14 +153,18 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Job360 backend application services...")
 
 
+_expose_api_docs = not (
+    settings.ENVIRONMENT.strip().lower() == "production" and not settings.DEBUG
+)
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     description="Enterprise AI-Powered Job Search and Career Assistance Platform",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/docs" if _expose_api_docs else None,
+    redoc_url="/redoc" if _expose_api_docs else None,
+    openapi_url="/api/openapi.json" if _expose_api_docs else None,
 )
 
 # CORS Middleware Configuration (credentials allowed per specification)

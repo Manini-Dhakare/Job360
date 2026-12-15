@@ -55,8 +55,6 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    env_file:
-      - .env.example
     depends_on:
       postgres:
         condition: service_healthy
@@ -81,8 +79,6 @@ services:
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
       - CELERY_RESULT_BACKEND=redis://redis:6379/0
-    env_file:
-      - .env.example
     depends_on:
       postgres:
         condition: service_healthy
@@ -105,8 +101,6 @@ services:
       - ENVIRONMENT=development
       - REDIS_URL=redis://redis:6379/0
       - CELERY_BROKER_URL=redis://redis:6379/0
-    env_file:
-      - .env.example
     depends_on:
       redis:
         condition: service_healthy

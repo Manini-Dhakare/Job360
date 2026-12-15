@@ -3,6 +3,8 @@ import re
 from typing import Dict, List, Optional
 from pydantic import BaseModel, field_validator
 
+from app.common.validators import validate_http_url
+
 
 def normalize_and_validate_phone(value: Optional[str]) -> Optional[str]:
     """Validate phone number as 10 digits with optional +<country_code> prefix."""
@@ -38,6 +40,11 @@ class ProfileUpdateRequest(BaseModel):
     @classmethod
     def validate_phone(cls, v: Optional[str]) -> Optional[str]:
         return normalize_and_validate_phone(v)
+
+    @field_validator("linkedin_url")
+    @classmethod
+    def validate_linkedin_url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_http_url(v)
 
 
 class EducationPayload(BaseModel):
