@@ -333,12 +333,23 @@ async def extract_profile_from_resume_text(
                 merged_skills.append(val)
         llm_data["skills"] = merged_skills
 
+        clean_edu = []
         for edu in llm_data.get("education") or []:
+            if not isinstance(edu, dict):
+                continue
             edu["start_date"] = _normalize_date_str(edu.get("start_date"))
             edu["end_date"] = _normalize_date_str(edu.get("end_date"))
+            clean_edu.append(edu)
+        llm_data["education"] = clean_edu
+
+        clean_exp = []
         for exp in llm_data.get("experience") or []:
+            if not isinstance(exp, dict):
+                continue
             exp["start_date"] = _normalize_date_str(exp.get("start_date"))
             exp["end_date"] = None if exp.get("is_current") else _normalize_date_str(exp.get("end_date"))
+            clean_exp.append(exp)
+        llm_data["experience"] = clean_exp
         llm_data["is_resume"] = True
         return llm_data
 

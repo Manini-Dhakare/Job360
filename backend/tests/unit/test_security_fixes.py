@@ -387,7 +387,7 @@ async def test_data_exposure_prod_secret_guard_and_sms_otp_logging(monkeypatch, 
         )
     with pytest.raises(ValidationError):
         Settings(_env_file=None, ENVIRONMENT="production", JWT_SECRET_KEY="too_short")
-    prod_ok = Settings(_env_file=None, ENVIRONMENT="production", JWT_SECRET_KEY="X" * 40)
+    prod_ok = Settings(_env_file=None, ENVIRONMENT="production", DEBUG=False, JWT_SECRET_KEY="X" * 40)
     assert prod_ok.ENVIRONMENT == "production"
 
     # Unconfigured SMS OTP fails closed (503) and never logs plaintext OTP

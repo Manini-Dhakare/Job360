@@ -1,5 +1,6 @@
 """Application Configuration Management with Pydantic v2 Settings"""
 from pathlib import Path
+from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
@@ -35,8 +36,20 @@ class Settings(BaseSettings):
             url = "postgresql+asyncpg://" + url[len("postgres://") :]
         elif url.startswith("postgresql://"):
             url = "postgresql+asyncpg://" + url[len("postgresql://") :]
-        if url.startswith("postgresql+asyncpg://") and "sslmode=" in url:
-            url = url.replace("sslmode=", "ssl=")
+        if url.startswith("postgresql+asyncpg://"):
+            parsed = urlparse(url)
+            if parsed.query:
+                filtered_params = []
+                for k, v in parse_qsl(parsed.query, keep_blank_values=True):
+                    kl = k.lower()
+                    if kl == "sslmode":
+                        # asyncpg expects ssl=require/prefer/disable/verify-full etc.
+                        filtered_params.append(("ssl", "require" if v == "verify-full" else v))
+                    elif kl == "channel_binding":
+                        continue
+                    else:
+                        filtered_params.append((k, v))
+                url = urlunparse(parsed._replace(query=urlencode(filtered_params)))
         return url
 
     # Redis & Celery
@@ -91,8 +104,10 @@ class Settings(BaseSettings):
 
     @model_validator(mode="after")
     def validate_production_security(self) -> "Settings":
-        """Reject insecure default JWT secrets when running in production."""
+        """Reject insecure default JWT secrets and DEBUG=True when running in production."""
         if (self.ENVIRONMENT or "").strip().lower() == "production":
+            if self.DEBUG:
+                raise ValueError("DEBUG must be False when ENVIRONMENT=production.")
             key = (self.JWT_SECRET_KEY or "").strip()
             if (
                 not key

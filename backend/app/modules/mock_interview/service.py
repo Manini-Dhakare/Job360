@@ -1,9 +1,12 @@
 """Student Mock Interview Studio Service Layer (AI Questioning, Evaluation, Coding & Scorecard)."""
 from datetime import datetime, timezone
 import ast
+import asyncio
 import json
 import random
 import re
+import subprocess
+import sys
 import uuid
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -480,8 +483,66 @@ def _build_coding_challenge(
     return pool[0]
 
 
+_FORBIDDEN_PYTHON_NAMES = {
+    "open", "eval", "exec", "compile", "getattr", "setattr", "delattr",
+    "globals", "locals", "vars", "dir", "input", "breakpoint", "__import__",
+}
+_FORBIDDEN_PYTHON_ATTRS = {
+    "gi_frame", "gi_code", "f_globals", "f_locals", "f_back", "func_globals", "func_code",
+}
+_ISOLATED_PY_RUNNER = (
+    "import json, sys\n"
+    "payload = json.loads(sys.stdin.read())\n"
+    "code = payload['code']\n"
+    "func_name = payload['func_name']\n"
+    "test_cases = payload['test_cases']\n"
+    "safe_builtins = {\n"
+    "    'len': len, 'range': range, 'enumerate': enumerate, 'sorted': sorted,\n"
+    "    'min': min, 'max': max, 'sum': sum, 'abs': abs, 'int': int, 'float': float,\n"
+    "    'str': str, 'bool': bool, 'list': list, 'dict': dict, 'set': set, 'tuple': tuple,\n"
+    "    'zip': zip, 'any': any, 'all': all, 'reversed': reversed,\n"
+    "}\n"
+    "ns = {'__builtins__': safe_builtins}\n"
+    "try:\n"
+    "    exec(compile(code, '<candidate_solution>', 'exec'), ns, ns)\n"
+    "except Exception as exc:\n"
+    "    print(json.dumps({'syntax_ok': True, 'passed': 0, 'total': len(test_cases), 'test_results': [{'label': 'Runtime Check', 'passed': False, 'detail': str(exc)}]}))\n"
+    "    sys.exit(0)\n"
+    "fn = ns.get(func_name)\n"
+    "if not callable(fn):\n"
+    "    callables = [v for k, v in ns.items() if callable(v) and not k.startswith('__') and k not in safe_builtins]\n"
+    "    fn = callables[-1] if callables else None\n"
+    "if not callable(fn):\n"
+    "    print(json.dumps({'syntax_ok': True, 'passed': 0, 'total': len(test_cases), 'test_results': [{'label': f'Function `{func_name}`', 'passed': False, 'detail': f'Define `{func_name}` to run sample cases.'}]}))\n"
+    "    sys.exit(0)\n"
+    "results = []\n"
+    "passed = 0\n"
+    "for tc in test_cases:\n"
+    "    args = tc.get('args', [])\n"
+    "    expected = tc.get('expected')\n"
+    "    label = tc.get('label', 'Sample test')\n"
+    "    try:\n"
+    "        actual = fn(*[json.loads(json.dumps(a)) for a in args])\n"
+    "        ok = actual == expected\n"
+    "        if ok:\n"
+    "            passed += 1\n"
+    "        results.append({'label': label, 'passed': ok, 'detail': 'Passed' if ok else f'Expected {expected}, got {actual}'})\n"
+    "    except Exception as exc:\n"
+    "        results.append({'label': label, 'passed': False, 'detail': f'Error: {exc}'})\n"
+    "print(json.dumps({'syntax_ok': True, 'passed': passed, 'total': len(test_cases), 'test_results': results}))\n"
+)
+
+
 def _evaluate_python_sample_cases(code: str, func_name: str, test_cases: List[Dict[str, Any]]) -> Dict[str, Any]:
-    """Safely check Python AST syntax and execute pure algorithmic solutions on sample inputs."""
+    """Safely check Python AST syntax and execute algorithmic solutions in an isolated subprocess."""
+    if len(code or "") > 20000:
+        return {
+            "syntax_ok": False,
+            "passed": 0,
+            "total": len(test_cases),
+            "test_results": [{"label": "Size Check", "passed": False, "detail": "Solution exceeds 20,000 character limit."}],
+        }
+
     try:
         tree = ast.parse(code)
     except SyntaxError as exc:
@@ -492,7 +553,7 @@ def _evaluate_python_sample_cases(code: str, func_name: str, test_cases: List[Di
             "test_results": [{"label": "Syntax Check", "passed": False, "detail": f"Line {exc.lineno}: {exc.msg}"}],
         }
 
-    # Block imports and filesystem/process calls cleanly
+    # Block imports, dunder attribute traversal, and reflection/I/O builtins before execution
     for node in ast.walk(tree):
         if isinstance(node, (ast.Import, ast.ImportFrom)):
             return {
@@ -501,58 +562,67 @@ def _evaluate_python_sample_cases(code: str, func_name: str, test_cases: List[Di
                 "total": len(test_cases),
                 "test_results": [{"label": "Sandbox Check", "passed": False, "detail": "External imports are disabled in sample runner; evaluated via logic analysis."}],
             }
+        if isinstance(node, ast.Attribute) and (
+            node.attr.startswith("__") or node.attr in _FORBIDDEN_PYTHON_ATTRS
+        ):
+            return {
+                "syntax_ok": True,
+                "passed": 0,
+                "total": len(test_cases),
+                "test_results": [{"label": "Sandbox Check", "passed": False, "detail": f"Restricted attribute access `{node.attr}` is disabled in sample runner."}],
+            }
+        if isinstance(node, ast.Name) and (
+            node.id.startswith("__") or node.id in _FORBIDDEN_PYTHON_NAMES
+        ):
+            return {
+                "syntax_ok": True,
+                "passed": 0,
+                "total": len(test_cases),
+                "test_results": [{"label": "Sandbox Check", "passed": False, "detail": f"Restricted identifier `{node.id}` is disabled in sample runner."}],
+            }
 
-    safe_builtins = {
-        "len": len, "range": range, "enumerate": enumerate, "sorted": sorted,
-        "min": min, "max": max, "sum": sum, "abs": abs, "int": int, "float": float,
-        "str": str, "bool": bool, "list": list, "dict": dict, "set": set, "tuple": tuple,
-        "zip": zip, "any": any, "all": all, "reversed": reversed,
-    }
-    ns: Dict[str, Any] = {"__builtins__": safe_builtins}
+    payload = json.dumps({"code": code, "func_name": func_name, "test_cases": test_cases})
     try:
-        compiled = compile(tree, "<candidate_solution>", "exec")
-        exec(compiled, ns, ns)  # noqa: S102
-    except Exception as exc:
+        proc = subprocess.run(
+            [sys.executable, "-I", "-c", _ISOLATED_PY_RUNNER],
+            input=payload,
+            capture_output=True,
+            text=True,
+            timeout=2.5,
+            env={},
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
         return {
             "syntax_ok": True,
             "passed": 0,
             "total": len(test_cases),
-            "test_results": [{"label": "Runtime Check", "passed": False, "detail": str(exc)}],
+            "test_results": [{"label": "Timeout Check", "passed": False, "detail": "Execution timed out (2.5s limit)."}],
         }
-
-    fn = ns.get(func_name)
-    if not callable(fn):
-        callables = [v for k, v in ns.items() if callable(v) and not k.startswith("__") and k not in safe_builtins]
-        fn = callables[-1] if callables else None
-
-    if not callable(fn):
+    except Exception:
         return {
             "syntax_ok": True,
             "passed": 0,
             "total": len(test_cases),
-            "test_results": [{"label": f"Function `{func_name}`", "passed": False, "detail": f"Define `{func_name}` to run sample cases."}],
+            "test_results": [{"label": "Sandbox Check", "passed": False, "detail": "Runner unavailable; evaluated via logic analysis."}],
         }
 
-    results: List[Dict[str, Any]] = []
-    passed = 0
-    for tc in test_cases:
-        args = tc.get("args", [])
-        expected = tc.get("expected")
-        label = tc.get("label", "Sample test")
-        try:
-            actual = fn(*[json.loads(json.dumps(a)) for a in args])
-            ok = actual == expected
-            if ok:
-                passed += 1
-            results.append({
-                "label": label,
-                "passed": ok,
-                "detail": "Passed" if ok else f"Expected {expected}, got {actual}",
-            })
-        except Exception as exc:
-            results.append({"label": label, "passed": False, "detail": f"Error: {exc}"})
-
-    return {"syntax_ok": True, "passed": passed, "total": len(test_cases), "test_results": results}
+    if proc.returncode != 0 or not proc.stdout.strip():
+        return {
+            "syntax_ok": True,
+            "passed": 0,
+            "total": len(test_cases),
+            "test_results": [{"label": "Runtime Check", "passed": False, "detail": "Execution failed inside isolated runner."}],
+        }
+    try:
+        return json.loads(proc.stdout.strip().splitlines()[-1])
+    except Exception:
+        return {
+            "syntax_ok": True,
+            "passed": 0,
+            "total": len(test_cases),
+            "test_results": [{"label": "Runtime Check", "passed": False, "detail": "Malformed runner output."}],
+        }
 
 
 def _build_verbal_fallback_pool(
@@ -1612,7 +1682,13 @@ class MockInterviewService:
         func_name = current_q.get("function_name") or "solution"
 
         if lang_clean == "python" and sample_cases:
-            sample_eval = _evaluate_python_sample_cases(code_clean, func_name, sample_cases)
+            try:
+                asyncio.get_running_loop()
+                sample_eval = await asyncio.to_thread(
+                    _evaluate_python_sample_cases, code_clean, func_name, sample_cases
+                )
+            except RuntimeError:
+                sample_eval = _evaluate_python_sample_cases(code_clean, func_name, sample_cases)
         else:
             has_logic = len(code_clean) > 25 and ("return" in code_clean or "SELECT" in code_clean.upper() or "=>" in code_clean)
             sample_eval = {

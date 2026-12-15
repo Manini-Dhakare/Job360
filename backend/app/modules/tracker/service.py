@@ -1,5 +1,5 @@
 """Kanban Job Application Tracker Service (Module 12)"""
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -145,10 +145,19 @@ class TrackerService:
             app.notes = notes
 
         if interview_date:
+            raw_dt = interview_date.strip()
+            if raw_dt.endswith("Z"):
+                raw_dt = raw_dt[:-1] + "+00:00"
             try:
-                app.interview_date = datetime.fromisoformat(interview_date)
-            except ValueError:
-                pass
+                parsed_dt = datetime.fromisoformat(raw_dt)
+            except ValueError as exc:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Invalid interview_date ISO format.",
+                ) from exc
+            if parsed_dt.tzinfo is not None:
+                parsed_dt = parsed_dt.astimezone(timezone.utc).replace(tzinfo=None)
+            app.interview_date = parsed_dt
 
         await db.commit()
         await db.refresh(app)

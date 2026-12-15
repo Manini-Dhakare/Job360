@@ -132,6 +132,21 @@ async def lifespan(app: FastAPI):
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")
     yield
     logger.info("Shutting down Job360 backend application services...")
+    try:
+        from app.ai.groq_client import close_http_client
+        await close_http_client()
+    except Exception:
+        pass
+    try:
+        from app.core.redis import redis_client
+        await redis_client.aclose()
+    except Exception:
+        pass
+    try:
+        from app.core.database import engine
+        await engine.dispose()
+    except Exception:
+        pass
 
 
 _expose_api_docs = not (
@@ -175,7 +190,19 @@ async def health_check():
 
 @app.get("/readyz", tags=["System Telemetry"])
 async def readiness_check():
-    """Readiness probe endpoint for container orchestrators."""
+    """Readiness probe verifying active database connectivity."""
+    from sqlalchemy import text
+    from app.core.database import engine
+
+    try:
+        async with engine.connect() as conn:
+            await conn.execute(text("SELECT 1"))
+    except Exception as exc:
+        logger.warning(f"Readiness check failed: {exc}")
+        return JSONResponse(
+            status_code=503,
+            content={"status": "not_ready", "service": settings.PROJECT_NAME},
+        )
     return {"status": "ready", "service": settings.PROJECT_NAME}
 
 

@@ -38,7 +38,7 @@ class Education(Base):
     field_of_study = Column(String(255), nullable=True)
     start_date = Column(DateTime, nullable=True)
     end_date = Column(DateTime, nullable=True)
-    gpa = Column(Numeric(3, 2), nullable=True)
+    gpa = Column(Numeric(5, 2), nullable=True)
 
 
 class Experience(Base):

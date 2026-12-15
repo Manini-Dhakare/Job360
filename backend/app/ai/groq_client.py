@@ -25,6 +25,14 @@ def _get_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
         )
     return _SHARED_HTTP_CLIENT
 
+
+async def close_http_client() -> None:
+    """Close shared Groq AsyncClient during application shutdown."""
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is not None and not _SHARED_HTTP_CLIENT.is_closed:
+        await _SHARED_HTTP_CLIENT.aclose()
+    _SHARED_HTTP_CLIENT = None
+
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_AUDIO_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
 GROQ_WHISPER_MODEL = "whisper-large-v3-turbo"

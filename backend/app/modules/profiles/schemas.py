@@ -1,7 +1,7 @@
 """Profiles Domain Schemas"""
 import re
 from typing import Dict, List, Optional
-from pydantic import BaseModel, field_validator
+from pydantic import BaseModel, Field, field_validator
 
 from app.common.validators import validate_http_url
 
@@ -53,7 +53,7 @@ class EducationPayload(BaseModel):
     field_of_study: Optional[str] = None
     start_date: Optional[str] = None
     end_date: Optional[str] = None
-    gpa: Optional[float] = None
+    gpa: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
 
 class ExperiencePayload(BaseModel):
