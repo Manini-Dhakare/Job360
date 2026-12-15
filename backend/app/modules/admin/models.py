@@ -40,6 +40,8 @@ class CandidatePrivacy(Base):
     notice_period_days = Column(Integer, default=0, nullable=False)  # 0 = Immediate Joiner
     discoverable_by_employers = Column(Boolean, default=False, nullable=False)
     visibility_consent_given = Column(Boolean, default=False, nullable=False)
+    allow_resume_view = Column(Boolean, default=True, nullable=False)
+    allow_contact_unlock = Column(Boolean, default=False, nullable=False)
     opted_out_at = Column(DateTime, nullable=True)
     authorized_company_ids = Column(JSONType(), default=list, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)
@@ -50,10 +52,12 @@ class LwdSyncLog(Base):
 
     sync_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
     mode = Column(String(20), default="LIVE", nullable=False)
+    direction = Column(String(30), default="CANDIDATE_PUSH", nullable=False)
     trigger_type = Column(String(30), default="MANUAL", nullable=False)
     status = Column(String(20), default="SUCCESS", nullable=False)
     fetched_count = Column(Integer, default=0, nullable=False)
     created_count = Column(Integer, default=0, nullable=False)
     updated_count = Column(Integer, default=0, nullable=False)
     duration_ms = Column(Integer, default=0, nullable=False)
+    error_summary = Column(String(500), nullable=True)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)

@@ -69,6 +69,11 @@ class Settings(BaseSettings):
     JSEARCH_RAPIDAPI_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 
+    # LWD (Last Working Day) Integration Bridge
+    LWD_API_BASE_URL: str = ""
+    LWD_API_KEY: str = ""
+    LWD_WEBHOOK_SECRET: str = ""
+
     # Email & SMS OTP Delivery
     SENDGRID_API_KEY: str = ""
     SENDER_EMAIL: str = "alerts@job360.ai"

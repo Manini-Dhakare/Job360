@@ -20,6 +20,7 @@ from app.modules.coaching.router import router as coaching_router
 from app.modules.interview.router import router as interview_router
 from app.modules.mock_interview.router import router as mock_interview_router
 from app.modules.admin.router import router as admin_router
+from app.modules.lwd.router import router as lwd_router
 
 api_v1_router = APIRouter()
 
@@ -47,3 +48,6 @@ api_v1_router.include_router(mock_interview_router, prefix="/mock-interview", ta
 
 # Platform Governance
 api_v1_router.include_router(admin_router, prefix="/admin", tags=["Module 9: Admin Governance"])
+
+# LWD (Last Working Day) Integration Bridge
+api_v1_router.include_router(lwd_router, prefix="/lwd", tags=["Module 13: LWD Integration Bridge"])
