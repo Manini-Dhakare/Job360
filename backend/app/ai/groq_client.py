@@ -1,13 +1,29 @@
 """Shared free-tier Groq LLM client helper with safe config loading, streaming, and logging."""
 import asyncio
+import hashlib
 import json
 import os
+import re
 from typing import AsyncIterator, Dict, List, Optional
 
 import httpx
 
 from app.core.config import settings
 from app.core.logging import logger
+from app.core.redis import cache_get_json, cache_set_json
+
+_SHARED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
+
+
+def _get_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
+    """Return a shared pooled AsyncClient for Groq API keep-alive reuse."""
+    global _SHARED_HTTP_CLIENT
+    if _SHARED_HTTP_CLIENT is None or _SHARED_HTTP_CLIENT.is_closed:
+        _SHARED_HTTP_CLIENT = httpx.AsyncClient(
+            timeout=timeout,
+            limits=httpx.Limits(max_connections=50, max_keepalive_connections=20),
+        )
+    return _SHARED_HTTP_CLIENT
 
 GROQ_CHAT_COMPLETIONS_URL = "https://api.groq.com/openai/v1/chat/completions"
 GROQ_AUDIO_TRANSCRIPTIONS_URL = "https://api.groq.com/openai/v1/audio/transcriptions"
@@ -78,12 +94,17 @@ def _resolve_groq_credentials(
     chat_messages: List[Dict[str, str]] = []
     if messages:
         chat_messages = [
-            {"role": m["role"], "content": m["content"]}
+            {
+                "role": m["role"],
+                "content": re.sub(r"\n{3,}", "\n\n", m["content"].strip()),
+            }
             for m in messages
             if m.get("role") in ("system", "user", "assistant") and m.get("content")
         ]
     elif prompt:
-        chat_messages = [{"role": "user", "content": prompt}]
+        chat_messages = [
+            {"role": "user", "content": re.sub(r"\n{3,}", "\n\n", prompt.strip())}
+        ]
     model = (settings.GROQ_MODEL or "openai/gpt-oss-20b").strip()
     return api_key, chat_messages, model
 
@@ -101,17 +122,34 @@ async def generate_groq_completion(
     if not api_key or not chat_messages:
         return None
 
+    cache_key: Optional[str] = None
+    if temperature <= 0.35:
+        raw_sig = json.dumps(
+            {
+                "m": primary_model,
+                "msgs": chat_messages,
+                "max": max_tokens,
+                "t": round(temperature, 2),
+            },
+            sort_keys=True,
+        )
+        cache_key = f"llm:{hashlib.sha256(raw_sig.encode('utf-8')).hexdigest()}"
+        cached = await cache_get_json(cache_key)
+        if isinstance(cached, str) and cached:
+            return cached
+
+    client = _get_http_client(timeout)
     for active_model in _build_model_candidates(primary_model):
         for attempt in range(2):
             try:
-                async with httpx.AsyncClient(timeout=timeout) as client:
-                    resp = await client.post(
-                        GROQ_CHAT_COMPLETIONS_URL,
-                        headers={"Authorization": f"Bearer {api_key}"},
-                        json=_build_chat_payload(
-                            active_model, chat_messages, max_tokens, temperature
-                        ),
-                    )
+                resp = await client.post(
+                    GROQ_CHAT_COMPLETIONS_URL,
+                    headers={"Authorization": f"Bearer {api_key}"},
+                    json=_build_chat_payload(
+                        active_model, chat_messages, max_tokens, temperature
+                    ),
+                    timeout=timeout,
+                )
                 if resp.status_code in (429, 500, 502, 503):
                     if attempt == 0 and not (
                         resp.status_code == 429 and _is_daily_limit_429(resp.text)
@@ -142,6 +180,8 @@ async def generate_groq_completion(
                     break
                 content = ((choices[0].get("message") or {}).get("content") or "").strip()
                 if content:
+                    if cache_key:
+                        await cache_set_json(cache_key, content, ttl_seconds=1800)
                     return content
                 break
             except Exception as exc:

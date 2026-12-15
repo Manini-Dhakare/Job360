@@ -391,7 +391,7 @@ def build_candidate_match_context(
 
     lexical_tokens: Optional[Counter] = None
     lexical_norm = 0.0
-    if precompute_lexical and comparison_text.strip():
+    if precompute_lexical and comparison_text.strip() and hasattr(embedding_engine, "tokenize_lexical"):
         lexical_tokens, lexical_norm = embedding_engine.tokenize_lexical(comparison_text)
 
     return CandidateMatchContext(

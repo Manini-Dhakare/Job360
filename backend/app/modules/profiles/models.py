@@ -22,6 +22,9 @@ class Profile(Base):
     remote_pref = Column(Enum("REMOTE", "HYBRID", "ONSITE", name="remote_pref_enum"), default="REMOTE")
     skills = Column(JSONType(), default=list)
     equal_employment = Column(JSONType(), default=dict)
+    privacy_policy_accepted = Column(Boolean, default=False, nullable=False)
+    privacy_policy_accepted_at = Column(DateTime, nullable=True)
+    employer_discoverable = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow)
 
 

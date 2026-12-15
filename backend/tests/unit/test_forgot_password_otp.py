@@ -126,3 +126,29 @@ async def test_forgot_password_otp_email_and_phone_login():
     finally:
         app.dependency_overrides.clear()
         await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_send_otp_email_requires_configured_provider_and_normalizes_gmail(monkeypatch):
+    from fastapi import HTTPException
+    from app.core.config import settings
+    from app.modules.auth.notifications import _normalized_smtp_config, send_otp_email
+
+    monkeypatch.setattr(settings, "SMTP_HOST", "")
+    monkeypatch.setattr(settings, "SMTP_USER", "")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "")
+    monkeypatch.setattr(settings, "SENDGRID_API_KEY", "")
+
+    with pytest.raises(HTTPException) as exc_info:
+        await send_otp_email("user@example.com", "123456")
+    assert exc_info.value.status_code == 503
+
+    monkeypatch.setattr(settings, "SMTP_HOST", " smtp.gmail.com ")
+    monkeypatch.setattr(settings, "SMTP_USER", " user@gmail.com ")
+    monkeypatch.setattr(settings, "SMTP_PASSWORD", "abcd efgh ijkl mnop")
+    host, port, user, password, use_tls = _normalized_smtp_config()
+    assert host == "smtp.gmail.com"
+    assert port == 587
+    assert user == "user@gmail.com"
+    assert password == "abcdefghijklmnop"
+    assert use_tls is True

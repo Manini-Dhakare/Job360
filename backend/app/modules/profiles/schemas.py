@@ -1,6 +1,23 @@
 """Profiles Domain Schemas"""
+import re
 from typing import Dict, List, Optional
-from pydantic import BaseModel
+from pydantic import BaseModel, field_validator
+
+
+def normalize_and_validate_phone(value: Optional[str]) -> Optional[str]:
+    """Validate phone number as 10 digits with optional +<country_code> prefix."""
+    if value is None:
+        return None
+    cleaned = " ".join(value.strip().split())
+    if not cleaned:
+        return ""
+    if re.fullmatch(r"[0-9]{10}", cleaned) or re.fullmatch(
+        r"\+[1-9][0-9]{0,3} [0-9]{10}", cleaned
+    ):
+        return cleaned
+    raise ValueError(
+        "Mobile number must be exactly 10 digits (numbers only) with an optional country code."
+    )
 
 
 class ProfileUpdateRequest(BaseModel):
@@ -15,6 +32,12 @@ class ProfileUpdateRequest(BaseModel):
     remote_pref: Optional[str] = None
     skills: Optional[List[str]] = None
     equal_employment: Optional[Dict[str, str]] = None
+    employer_discoverable: Optional[bool] = None
+
+    @field_validator("phone")
+    @classmethod
+    def validate_phone(cls, v: Optional[str]) -> Optional[str]:
+        return normalize_and_validate_phone(v)
 
 
 class EducationPayload(BaseModel):

@@ -5,6 +5,7 @@ FastAPI Application Entry Point & Core Middleware Configuration
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
@@ -31,9 +32,10 @@ async def lifespan(app: FastAPI):
             import app.modules.tracker.models  # noqa: F401
             import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
+            import app.modules.mock_interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
-
+            import app.modules.assessments.attempt_models  # noqa: F401
             if engine.dialect.name == "postgresql":
                 try:
                     async with engine.begin() as ext_conn:
@@ -66,6 +68,9 @@ async def lifespan(app: FastAPI):
                         ("linkedin_url", "VARCHAR(500)"),
                         ("skills", "JSON"),
                         ("equal_employment", "JSON"),
+                        ("privacy_policy_accepted", "BOOLEAN NOT NULL DEFAULT 0"),
+                        ("privacy_policy_accepted_at", "DATETIME"),
+                        ("employer_discoverable", "BOOLEAN NOT NULL DEFAULT 0"),
                     ):
                         if col_name not in prof_cols:
                             await conn.execute(
@@ -129,6 +134,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Mount API V1 Modular Routes
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)

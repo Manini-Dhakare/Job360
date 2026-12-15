@@ -30,6 +30,67 @@ import {
 
 type BuilderStage = "landing" | "templates" | "form" | "preview";
 
+interface EarnedBadge {
+  quiz_id: string;
+  skill: string;
+  badge: string;
+  best_score: number;
+  earned_at: string | null;
+}
+
+const RESUME_SKILL_TO_TRACK: Record<string, string> = {
+  python: "python",
+  fastapi: "python",
+  django: "python",
+  flask: "python",
+  sql: "sql",
+  postgresql: "sql",
+  mysql: "sql",
+  pytorch: "aiml",
+  tensorflow: "aiml",
+  "scikit-learn": "aiml",
+  langchain: "aiml",
+  llm: "aiml",
+  nlp: "aiml",
+  react: "react",
+  "next.js": "react",
+  java: "java",
+  "spring boot": "java",
+  docker: "devops",
+  kubernetes: "devops",
+  aws: "devops",
+  gcp: "devops",
+  azure: "devops",
+  terraform: "devops",
+  "ci/cd": "devops",
+  "github actions": "devops",
+  pytest: "qa",
+  playwright: "qa",
+  "unit testing": "qa",
+  "data structures": "dsa",
+  algorithms: "dsa",
+  "system design": "dsa",
+  mechanical: "mechanical",
+  solidworks: "mechanical",
+  autocad: "mechanical",
+  ece: "ece",
+  vlsi: "ece",
+  embedded: "ece",
+  civil: "civil",
+  staad: "civil",
+  electrical: "electrical",
+  plc: "electrical",
+  hr: "hr",
+  recruiting: "hr",
+  finance: "finance",
+  accounting: "finance",
+  marketing: "marketing",
+  seo: "marketing",
+  sales: "sales",
+  operations: "operations",
+  "supply chain": "operations",
+};
+
 export default function ResumesPage() {
   const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
 

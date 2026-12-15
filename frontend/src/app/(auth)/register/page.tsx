@@ -8,6 +8,8 @@ import {
   ArrowRight,
   Lock,
   Mail,
+  Phone,
+  ShieldCheck,
   User,
   CheckCircle2,
   AlertCircle,
@@ -16,20 +18,32 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import {
+  COUNTRY_CODES,
+  DEFAULT_COUNTRY_ISO,
+  getDialCodeForIso,
+  isValidTenDigitPhone,
+  sanitizePhoneDigits,
+} from "@/constants/country-codes";
 
 export default function RegisterPage() {
   const router = useRouter();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
+  const [countryIso, setCountryIso] = useState(DEFAULT_COUNTRY_ISO);
+  const [phone, setPhone] = useState("");
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
+  const [acceptedPrivacyPolicy, setAcceptedPrivacyPolicy] = useState(false);
+  const [employerDiscoverable, setEmployerDiscoverable] = useState(false);
 
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
 
   const [showPasswordPopup, setShowPasswordPopup] = useState(false);
+  const [showPolicyModal, setShowPolicyModal] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -46,6 +60,12 @@ export default function RegisterPage() {
       return;
     }
 
+    const cleanedPhone = phone.trim();
+    if (!isValidTenDigitPhone(cleanedPhone)) {
+      setErrorMessage("Please enter a valid 10-digit mobile number (numbers only).");
+      return;
+    }
+
     if (password.length < 8) {
       setShowPasswordPopup(true);
       setErrorMessage("Password must contain at least 8 characters");
@@ -57,14 +77,25 @@ export default function RegisterPage() {
       return;
     }
 
+    if (!acceptedPrivacyPolicy) {
+      setErrorMessage(
+        "Please accept Job360's Privacy Policy and Terms of Service to create your account."
+      );
+      return;
+    }
+
     setIsLoading(true);
 
     try {
+      const formattedPhone = `${getDialCodeForIso(countryIso)} ${cleanedPhone}`;
       const response = await apiClient.post("/auth/register", {
         full_name: fullName.trim(),
         email: email.trim(),
+        phone: formattedPhone,
         password: password,
         confirm_password: confirmPassword,
+        privacy_policy_accepted: acceptedPrivacyPolicy,
+        employer_discoverable: employerDiscoverable,
         role: "CANDIDATE",
       });
 
@@ -86,9 +117,16 @@ export default function RegisterPage() {
           "Network Error: Unable to reach Job360 backend on port 8000. Please make sure the backend is running."
         );
       } else {
+        const detail = err.response?.data?.detail;
+        const parsedDetail =
+          Array.isArray(detail) && detail[0]?.msg
+            ? String(detail[0].msg)
+            : typeof detail === "string"
+              ? detail
+              : null;
         const serverError =
           err.response?.data?.error?.message ||
-          err.response?.data?.detail ||
+          parsedDetail ||
           err.message ||
           "An unexpected error occurred.";
         setErrorMessage(serverError);
@@ -123,6 +161,49 @@ export default function RegisterPage() {
               className="mt-5 w-full py-2.5 px-4 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition cursor-pointer"
             >
               OK, Got it
+            </button>
+          </div>
+        </div>
+      )}
+
+      {showPolicyModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-xs p-4">
+          <div className="bg-white rounded-2xl shadow-2xl max-w-md w-full p-6 border border-slate-200 relative">
+            <button
+              type="button"
+              onClick={() => setShowPolicyModal(false)}
+              className="absolute top-4 right-4 text-slate-400 hover:text-slate-600 transition cursor-pointer"
+              aria-label="Close policy details"
+            >
+              <X className="w-5 h-5" />
+            </button>
+            <div className="flex items-center gap-2.5 mb-3">
+              <div className="w-9 h-9 rounded-xl bg-indigo-50 text-brand-indigo flex items-center justify-center shrink-0">
+                <ShieldCheck className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-base font-bold text-brand-slate">
+                  Privacy Policy &amp; Candidate Visibility
+                </h3>
+                <p className="text-[11px] text-brand-muted">
+                  How Job360 protects your profile and contact details
+                </p>
+              </div>
+            </div>
+            <ul className="space-y-2 text-xs text-brand-slate bg-slate-50 rounded-xl p-4 border border-slate-200/80 list-disc pl-6">
+              <li>Clear disclosure provided during registration before profile visibility applies.</li>
+              <li>Your profile becomes searchable only when you explicitly agree to employer discoverability.</li>
+              <li>Contact information (phone number and email) remains protected until you authorize sharing.</li>
+              <li>Only verified employers can view discoverable candidate profiles.</li>
+              <li>All applications remain strictly candidate-controlled.</li>
+              <li>You can opt out of employer discoverability at any time from your Profile settings.</li>
+            </ul>
+            <button
+              type="button"
+              onClick={() => setShowPolicyModal(false)}
+              className="mt-5 w-full py-2.5 px-4 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white font-semibold text-sm shadow-sm transition cursor-pointer"
+            >
+              Got it
             </button>
           </div>
         </div>
@@ -216,6 +297,46 @@ export default function RegisterPage() {
             <div>
               <div className="flex items-center justify-between">
                 <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
+                  Phone Number
+                </label>
+                <span className="text-[11px] text-brand-muted">10 digits only</span>
+              </div>
+              <div className="mt-1.5 grid grid-cols-1 sm:grid-cols-12 gap-2">
+                <select
+                  aria-label="Country code"
+                  value={countryIso}
+                  onChange={(e) => setCountryIso(e.target.value)}
+                  disabled={isLoading}
+                  className="sm:col-span-5 block w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-brand-slate focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                >
+                  {COUNTRY_CODES.map((c) => (
+                    <option key={c.iso} value={c.iso}>
+                      {c.name} ({c.dialCode})
+                    </option>
+                  ))}
+                </select>
+                <div className="sm:col-span-7 relative rounded-xl">
+                  <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
+                    <Phone className="h-4 w-4" />
+                  </div>
+                  <input
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
+                    required
+                    placeholder="e.g. 9876543210"
+                    value={phone}
+                    onChange={(e) => setPhone(sanitizePhoneDigits(e.target.value))}
+                    disabled={isLoading}
+                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="flex items-center justify-between">
+                <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
                   Password
                 </label>
                 <span className="text-[11px] text-brand-muted">Min. 8 characters</span>
@@ -261,10 +382,45 @@ export default function RegisterPage() {
               </div>
             </div>
 
-            <p className="text-[11px] text-brand-muted leading-relaxed pt-1">
-              By creating an account, you agree to Job360&apos;s Terms of Service
-              and Privacy Policy. All applications remain candidate-controlled.
-            </p>
+            <div className="space-y-3 pt-1 rounded-2xl bg-slate-50/80 border border-slate-200/90 p-3.5">
+              <label className="flex items-start gap-2.5 cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={acceptedPrivacyPolicy}
+                  onChange={(e) => setAcceptedPrivacyPolicy(e.target.checked)}
+                  disabled={isLoading}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo cursor-pointer shrink-0"
+                />
+                <span className="text-[11px] text-brand-slate leading-relaxed">
+                  I agree to Job360&apos;s{" "}
+                  <button
+                    type="button"
+                    onClick={() => setShowPolicyModal(true)}
+                    className="font-semibold text-brand-indigo hover:underline cursor-pointer"
+                  >
+                    Terms of Service and Privacy Policy
+                  </button>
+                  . Contact info remains protected until authorized, and all applications remain candidate-controlled.{" "}
+                  <span className="text-rose-600 font-semibold">*</span>
+                </span>
+              </label>
+
+              <label className="flex items-start gap-2.5 cursor-pointer select-none border-t border-slate-200/80 pt-2.5">
+                <input
+                  type="checkbox"
+                  checked={employerDiscoverable}
+                  onChange={(e) => setEmployerDiscoverable(e.target.checked)}
+                  disabled={isLoading}
+                  className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo cursor-pointer shrink-0"
+                />
+                <span className="text-[11px] text-brand-muted leading-relaxed">
+                  <span className="font-semibold text-brand-slate">
+                    Employer Discoverability (Optional):
+                  </span>{" "}
+                  I agree to make my profile searchable to verified employers. Contact details remain protected until authorized, and I can opt out at any time.
+                </span>
+              </label>
+            </div>
 
             <div className="pt-2">
               <button
