@@ -15,6 +15,12 @@ from app.core.redis import cache_get_json, cache_set_json
 _SHARED_HTTP_CLIENT: Optional[httpx.AsyncClient] = None
 
 
+def _is_usable_api_key(api_key: Optional[str]) -> bool:
+    """Return True if the provided API key is non-empty and not a placeholder."""
+    key = (api_key or "").strip()
+    return bool(key) and not key.lower().startswith(("your_", "placeholder", "changeme", "replace_"))
+
+
 def _get_http_client(timeout: float = 10.0) -> httpx.AsyncClient:
     """Return a shared pooled AsyncClient for Groq API keep-alive reuse."""
     global _SHARED_HTTP_CLIENT
