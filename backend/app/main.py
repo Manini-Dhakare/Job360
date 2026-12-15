@@ -146,6 +146,131 @@ async def lifespan(app: FastAPI):
                     await conn.execute(
                         text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS created_by_user_id UUID")
                     )
+            # Seed default admin + subscription plans if empty
+            try:
+                import os
+                from app.core.database import AsyncSessionLocal
+                from app.core.security import get_password_hash
+                from app.modules.auth.models import User
+                from app.modules.billing.models import Credit, SubscriptionPlan
+                from app.modules.profiles.models import Profile
+                from sqlalchemy import select, func
+
+                async with AsyncSessionLocal() as seed_db:
+                    admin_count = (
+                        await seed_db.execute(select(func.count(User.user_id)).where(User.role == "ADMIN"))
+                    ).scalar() or 0
+                    if admin_count == 0:
+                        default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
+                        default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
+                        admin_user = User(
+                            email=default_email,
+                            password_hash=get_password_hash(default_pass),
+                            role="ADMIN",
+                            status="ACTIVE",
+                        )
+                        seed_db.add(admin_user)
+                        await seed_db.flush()
+                        seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
+                        seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
+                        await seed_db.commit()
+
+                    existing_count = (
+                        await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
+                    ).scalar() or 0
+                    if existing_count == 0:
+                        seed_db.add_all(
+                            [
+                                SubscriptionPlan(
+                                    name="Free",
+                                    slug="free",
+                                    price_inr=0,
+                                    duration_label="forever",
+                                    duration_days=0,
+                                    discount_pct=0,
+                                    credits_quota=5,
+                                    ats_limit=3,
+                                    resume_limit=1,
+                                    job_alerts="Off",
+                                    features=[
+                                        "5 Free AI Credits",
+                                        "3 ATS Score Checks",
+                                        "1 Resume Upload Slot",
+                                        "Basic Job Explore & Tracker",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Basic",
+                                    slug="basic",
+                                    price_inr=299,
+                                    duration_label="month",
+                                    duration_days=30,
+                                    discount_pct=0,
+                                    credits_quota=40,
+                                    ats_limit=25,
+                                    resume_limit=5,
+                                    job_alerts="Daily",
+                                    features=[
+                                        "40 AI Credits / month",
+                                        "25 ATS Score Checks",
+                                        "5 Resume Upload Slots",
+                                        "Daily Job Alerts",
+                                        "AI Cover Letter Generator",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Premium",
+                                    slug="premium",
+                                    price_inr=799,
+                                    duration_label="quarter",
+                                    duration_days=90,
+                                    discount_pct=20,
+                                    credits_quota=150,
+                                    ats_limit=100,
+                                    resume_limit=15,
+                                    job_alerts="Instant",
+                                    features=[
+                                        "150 AI Credits / quarter",
+                                        "100 ATS Score Checks",
+                                        "15 Resume Upload Slots",
+                                        "Instant Job Alerts",
+                                        "2-Panel AI Resume Customizer",
+                                        "Priority Support",
+                                    ],
+                                    is_popular=True,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Pro",
+                                    slug="pro",
+                                    price_inr=2499,
+                                    duration_label="year",
+                                    duration_days=365,
+                                    discount_pct=25,
+                                    credits_quota=600,
+                                    ats_limit=-1,
+                                    resume_limit=-1,
+                                    job_alerts="Instant",
+                                    features=[
+                                        "600 AI Credits / year",
+                                        "Unlimited ATS Score Checks",
+                                        "Unlimited Resume Slots",
+                                        "Instant Job Alerts",
+                                        "AI Mock Interview Studio",
+                                        "Autonomous Job Scout Agent",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                            ]
+                        )
+                        await seed_db.commit()
+            except Exception as seed_exc:
+                logger.warning(f"Subscription plan seeding skipped: {seed_exc}")
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")
