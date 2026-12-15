@@ -36,6 +36,8 @@ async def lifespan(app: FastAPI):
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401
+            import app.modules.admin.models  # noqa: F401
+
             if engine.dialect.name == "postgresql":
                 try:
                     async with engine.begin() as ext_conn:
@@ -46,6 +48,17 @@ async def lifespan(app: FastAPI):
             async with engine.begin() as conn:
                 await conn.run_sync(Base.metadata.create_all)
                 if engine.dialect.name == "sqlite":
+                    user_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()
+                    }
+                    if "student_reg_id" not in user_cols:
+                        await conn.execute(
+                            text("ALTER TABLE users ADD COLUMN student_reg_id VARCHAR(30)")
+                        )
+                        await conn.execute(
+                            text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_reg_id ON users (student_reg_id)")
+                        )
                     app_cols = {
                         row[1]
                         for row in (await conn.execute(text("PRAGMA table_info(applications)"))).fetchall()
@@ -103,8 +116,117 @@ async def lifespan(app: FastAPI):
                             )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_reg_id VARCHAR(30)")
+                    )
+                    await conn.execute(
+                        text("CREATE UNIQUE INDEX IF NOT EXISTS ix_users_student_reg_id ON users (student_reg_id)")
+                    )
+                    await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
                     )
+            # Seed default subscription plans if empty
+            try:
+                from app.core.database import AsyncSessionLocal
+                from app.modules.billing.models import SubscriptionPlan
+                from sqlalchemy import select, func
+
+                async with AsyncSessionLocal() as seed_db:
+                    existing_count = (
+                        await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
+                    ).scalar() or 0
+                    if existing_count == 0:
+                        seed_db.add_all(
+                            [
+                                SubscriptionPlan(
+                                    name="Free",
+                                    slug="free",
+                                    price_inr=0,
+                                    duration_label="forever",
+                                    duration_days=0,
+                                    discount_pct=0,
+                                    credits_quota=5,
+                                    ats_limit=3,
+                                    resume_limit=1,
+                                    job_alerts="Off",
+                                    features=[
+                                        "5 Free AI Credits",
+                                        "3 ATS Score Checks",
+                                        "1 Resume Upload Slot",
+                                        "Basic Job Explore & Tracker",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Basic",
+                                    slug="basic",
+                                    price_inr=299,
+                                    duration_label="month",
+                                    duration_days=30,
+                                    discount_pct=0,
+                                    credits_quota=40,
+                                    ats_limit=25,
+                                    resume_limit=5,
+                                    job_alerts="Daily",
+                                    features=[
+                                        "40 AI Credits / month",
+                                        "25 ATS Score Checks",
+                                        "5 Resume Upload Slots",
+                                        "Daily Job Alerts",
+                                        "AI Cover Letter Generator",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Premium",
+                                    slug="premium",
+                                    price_inr=799,
+                                    duration_label="quarter",
+                                    duration_days=90,
+                                    discount_pct=20,
+                                    credits_quota=150,
+                                    ats_limit=100,
+                                    resume_limit=15,
+                                    job_alerts="Instant",
+                                    features=[
+                                        "150 AI Credits / quarter",
+                                        "100 ATS Score Checks",
+                                        "15 Resume Upload Slots",
+                                        "Instant Job Alerts",
+                                        "2-Panel AI Resume Customizer",
+                                        "Priority Support",
+                                    ],
+                                    is_popular=True,
+                                    is_active=True,
+                                ),
+                                SubscriptionPlan(
+                                    name="Pro",
+                                    slug="pro",
+                                    price_inr=2499,
+                                    duration_label="year",
+                                    duration_days=365,
+                                    discount_pct=25,
+                                    credits_quota=600,
+                                    ats_limit=-1,
+                                    resume_limit=-1,
+                                    job_alerts="Instant",
+                                    features=[
+                                        "600 AI Credits / year",
+                                        "Unlimited ATS Score Checks",
+                                        "Unlimited Resume Slots",
+                                        "Instant Job Alerts",
+                                        "AI Mock Interview Studio",
+                                        "Autonomous Job Scout Agent",
+                                    ],
+                                    is_popular=False,
+                                    is_active=True,
+                                ),
+                            ]
+                        )
+                        await seed_db.commit()
+            except Exception as seed_exc:
+                logger.warning(f"Subscription plan seeding skipped: {seed_exc}")
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")

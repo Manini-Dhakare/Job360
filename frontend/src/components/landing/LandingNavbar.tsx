@@ -116,21 +116,17 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
 
         <div className="hidden md:flex items-center gap-3 shrink-0">
           <Link
-            href="/login"
-            className="group relative overflow-hidden inline-flex items-center px-4 py-2 rounded-lg bg-white text-brand-slate text-sm font-semibold border border-slate-800 shadow-[0_4px_0_0_#334155] hover:-translate-y-[1px] hover:shadow-[0_5px_0_0_#334155] active:translate-y-[3px] active:shadow-[0_1px_0_0_#334155] transition-all duration-150"
+            href="/admin/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
           >
-            <span className="pointer-events-none absolute inset-y-0 left-3 w-3 -skew-x-12 bg-slate-200/70" />
-            <span className="pointer-events-none absolute inset-y-0 left-7 w-1 -skew-x-12 bg-slate-200/50" />
-            <span className="relative z-10">Log In</span>
+            Employer Login
           </Link>
-          <Link
-            href="/register"
-            className="group relative overflow-hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-indigo text-white text-sm font-semibold border border-indigo-950 shadow-[0_4px_0_0_#312e81] hover:-translate-y-[1px] hover:shadow-[0_5px_0_0_#312e81] active:translate-y-[3px] active:shadow-[0_1px_0_0_#312e81] transition-all duration-150"
-          >
-            <span className="pointer-events-none absolute inset-y-0 left-5 w-4 -skew-x-12 bg-white/25" />
-            <span className="pointer-events-none absolute inset-y-0 left-10 w-1.5 -skew-x-12 bg-white/20" />
-            <span className="relative z-10 inline-flex items-center gap-1.5">
-              Get Started
+          {hasSession ? (
+            <button
+              onClick={() => router.push("/explore")}
+              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20 cursor-pointer"
+            >
+              Open Workspace
               <ArrowRight className="w-4 h-4" />
             </span>
           </Link>
@@ -162,20 +158,42 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           </nav>
           <div className="pt-2 border-t border-slate-100 flex flex-col gap-2">
             <Link
-              href="/login"
+              href="/admin/login"
               onClick={() => setMobileOpen(false)}
-              className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-brand-slate"
+              className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate"
             >
-              Log In
+              Employer Login
             </Link>
-            <Link
-              href="/register"
-              onClick={() => setMobileOpen(false)}
-              className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-indigo text-white text-sm font-semibold"
-            >
-              Get Started Free
-              <ArrowRight className="w-4 h-4" />
-            </Link>
+            {hasSession ? (
+              <button
+                onClick={() => {
+                  setMobileOpen(false);
+                  router.push("/explore");
+                }}
+                className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-indigo text-white text-sm font-semibold"
+              >
+                Open Workspace
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            ) : (
+              <>
+                <Link
+                  href="/login"
+                  onClick={() => setMobileOpen(false)}
+                  className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 text-sm font-semibold text-brand-slate"
+                >
+                  Log In
+                </Link>
+                <Link
+                  href="/register"
+                  onClick={() => setMobileOpen(false)}
+                  className="w-full inline-flex items-center justify-center gap-1.5 px-4 py-2.5 rounded-xl bg-brand-indigo text-white text-sm font-semibold"
+                >
+                  Get Started Free
+                  <ArrowRight className="w-4 h-4" />
+                </Link>
+              </>
+            )}
           </div>
         </div>
       )}
