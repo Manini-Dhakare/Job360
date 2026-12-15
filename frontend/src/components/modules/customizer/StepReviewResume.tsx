@@ -733,22 +733,33 @@ export function StepReviewResume({
   const handleApplyNow = async () => {
     setApplying(true);
     setApplyFeedback(null);
+    let savedToTracker = true;
     try {
       if (activeJob?.job_id) {
-        await apiClient
-          .post("/tracker", {
+        try {
+          await apiClient.post("/applications", {
             job_id: activeJob.job_id,
             status: "APPLIED",
             notes: `Applied using resume with added skills (${filename})`,
-          })
-          .catch(() => null);
+          });
+        } catch {
+          savedToTracker = false;
+        }
       }
       const safeUrl = safeExternalUrl(activeJob?.source_url);
       if (safeUrl) {
         window.open(safeUrl, "_blank", "noopener,noreferrer");
-        setApplyFeedback("Opened application portal & saved to Job Tracker.");
+        setApplyFeedback(
+          savedToTracker
+            ? "Opened application portal & saved to Job Tracker."
+            : "Opened application portal (could not save to Job Tracker)."
+        );
       } else {
-        setApplyFeedback("Marked as Applied in your Job Tracker.");
+        setApplyFeedback(
+          savedToTracker
+            ? "Marked as Applied in your Job Tracker."
+            : "Failed to save application in Job Tracker. Please try again."
+        );
       }
     } finally {
       setApplying(false);

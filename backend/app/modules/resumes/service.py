@@ -1136,6 +1136,7 @@ class ResumeService:
         from app.modules.tracker.models import Application
         from app.modules.customizer.models import CustomizedResume
         from app.modules.cover_letter.models import CoverLetter
+        from app.modules.resumes.models import ResumeAnalysis, ResumeBuild
 
         await db.execute(
             update(Application)
@@ -1143,6 +1144,8 @@ class ResumeService:
             .values(resume_id=None)
         )
         for stmt in (
+            update(ResumeBuild).where(ResumeBuild.resume_id == resume.resume_id).values(resume_id=None),
+            delete(ResumeAnalysis).where(ResumeAnalysis.resume_id == resume.resume_id),
             delete(CustomizedResume).where(CustomizedResume.resume_id == resume.resume_id),
             delete(CoverLetter).where(CoverLetter.resume_id == resume.resume_id),
         ):

@@ -21,6 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { sanitizeNextPath } from "@/lib/utils";
 import { useUserStore } from "@/stores/user-store";
 
 type LoginMode = "password" | "forgot-input" | "forgot-otp" | "create-new-password";
@@ -30,7 +31,7 @@ function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
   const justRegistered = searchParams.get("registered") === "true";
-  const nextPath = searchParams.get("next") || "/explore";
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
 
   const { setUser, setCredits } = useUserStore();
 

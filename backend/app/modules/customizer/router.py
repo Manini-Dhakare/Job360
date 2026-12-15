@@ -1113,7 +1113,7 @@ async def customize_resume(
         resume_id=resume.resume_id,
         job_id=job_uuid,
         customized_bullets=rewritten,
-        added_skills=payload.confirmed_skills,
+        added_skills=added_skills_clean,
     )
     db.add(cust)
     await db.commit()
@@ -1141,7 +1141,7 @@ async def customize_resume(
             "company_name": company_name,
             "customized_bullets": rewritten,
             "original_bullets": raw_bullets[: len(rewritten)],
-            "added_skills": payload.confirmed_skills,
+            "added_skills": added_skills_clean,
             "original_raw_text": original_raw_text,
             "tailored_raw_text": tailored_raw_text,
             "layout_rows": tailored_layout_rows,
@@ -1833,10 +1833,8 @@ async def _try_llm_tweak(
     job_skills: List[str],
 ) -> Optional[Dict[str, Any]]:
     """Use free Groq or configured OpenAI endpoint when available; return None otherwise."""
-    raw_groq = (getattr(settings, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip()
-    raw_openai = (getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
-    groq_key = raw_groq if _is_usable_api_key(raw_groq) else ""
-    openai_key = raw_openai if _is_usable_api_key(raw_openai) else ""
+    groq_key = (getattr(settings, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip()
+    openai_key = (getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
     if groq_key:
         url = "https://api.groq.com/openai/v1/chat/completions"
         key = groq_key

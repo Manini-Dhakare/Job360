@@ -16,6 +16,7 @@ import {
   CheckCircle2,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { sanitizeNextPath } from "@/lib/utils";
 import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/constants/job-options";
 
 const JOB_TYPES = ["Full-time", "Contract", "Part-time", "Internship"] as const;
@@ -23,7 +24,7 @@ const JOB_TYPES = ["Full-time", "Contract", "Part-time", "Internship"] as const;
 function OnboardingWizard() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const nextPath = searchParams.get("next") || "/explore";
+  const nextPath = sanitizeNextPath(searchParams.get("next"));
 
   const [step, setStep] = useState<1 | 2>(1);
   const [selectedRoles, setSelectedRoles] = useState<string[]>(["Software Engineer"]);

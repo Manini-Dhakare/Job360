@@ -54,10 +54,10 @@ class NextQuestionRequest(BaseModel):
 
 
 class CodingSubmitRequest(BaseModel):
-    question_id: str
-    code: str
-    language: str = "python"
-    explanation: str = ""
+    question_id: str = Field(..., min_length=1, max_length=64)
+    code: str = Field(..., max_length=20000)
+    language: str = Field(default="python", max_length=40)
+    explanation: str = Field(default="", max_length=10000)
     run_only: bool = False
 
 
