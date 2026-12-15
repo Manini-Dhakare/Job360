@@ -5,6 +5,7 @@ FastAPI Application Entry Point & Core Middleware Configuration
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
@@ -133,6 +134,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Mount API V1 Modular Routes
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)
