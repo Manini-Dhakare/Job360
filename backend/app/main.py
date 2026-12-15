@@ -119,13 +119,35 @@ async def lifespan(app: FastAPI):
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
                     )
-            # Seed default subscription plans if empty
+            # Seed default admin + subscription plans if empty
             try:
+                import os
                 from app.core.database import AsyncSessionLocal
-                from app.modules.billing.models import SubscriptionPlan
+                from app.core.security import get_password_hash
+                from app.modules.auth.models import User
+                from app.modules.billing.models import Credit, SubscriptionPlan
+                from app.modules.profiles.models import Profile
                 from sqlalchemy import select, func
 
                 async with AsyncSessionLocal() as seed_db:
+                    admin_count = (
+                        await seed_db.execute(select(func.count(User.user_id)).where(User.role == "ADMIN"))
+                    ).scalar() or 0
+                    if admin_count == 0:
+                        default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
+                        default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
+                        admin_user = User(
+                            email=default_email,
+                            password_hash=get_password_hash(default_pass),
+                            role="ADMIN",
+                            status="ACTIVE",
+                        )
+                        seed_db.add(admin_user)
+                        await seed_db.flush()
+                        seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
+                        seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
+                        await seed_db.commit()
+
                     existing_count = (
                         await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
                     ).scalar() or 0
