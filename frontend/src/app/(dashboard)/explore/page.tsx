@@ -447,7 +447,11 @@ export default function ExplorePage() {
     };
     if (typeof window !== "undefined") {
       window.localStorage.setItem(PENDING_APPLY_STORAGE_KEY, JSON.stringify(payload));
-      window.open(job.source_url, "_blank", "noopener,noreferrer");
+      if (job.source_name === "LWD" && (!job.source_url || job.source_url.includes("/jobs/"))) {
+        setPendingApply(payload);
+      } else {
+        window.open(job.source_url, "_blank", "noopener,noreferrer");
+      }
     }
   };
 

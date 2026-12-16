@@ -3,18 +3,20 @@ import hashlib
 import hmac
 from datetime import datetime
 from typing import List, Optional, Tuple
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.modules.auth.models import User
+from app.modules.jobs.models import Job
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
-from app.modules.admin.models import AuditLog, CandidatePrivacy
+from app.modules.admin.models import AuditLog, CandidatePrivacy, LwdSyncLog
 from app.modules.lwd.schemas import (
     LwdCandidateStatusWebhook,
     LwdConsentPayload,
     LwdEligibleCandidate,
+    LwdPublishedJobPayload,
 )
 
 
@@ -41,13 +43,18 @@ async def fetch_eligible_candidates(
     stmt = (
         select(User, Profile, CandidatePrivacy)
         .join(Profile, Profile.user_id == User.user_id)
-        .join(CandidatePrivacy, CandidatePrivacy.user_id == User.user_id)
+        .outerjoin(CandidatePrivacy, CandidatePrivacy.user_id == User.user_id)
         .where(
             User.status == "ACTIVE",
             Profile.employer_discoverable.is_(True),
-            CandidatePrivacy.discoverable_by_employers.is_(True),
-            CandidatePrivacy.visibility_consent_given.is_(True),
-            CandidatePrivacy.opted_out_at.is_(None),
+            or_(
+                CandidatePrivacy.user_id.is_(None),
+                (
+                    CandidatePrivacy.discoverable_by_employers.is_(True)
+                    & CandidatePrivacy.visibility_consent_given.is_(True)
+                    & CandidatePrivacy.opted_out_at.is_(None)
+                ),
+            ),
         )
         .order_by(Profile.updated_at.asc())
         .limit(limit)
@@ -78,12 +85,12 @@ async def fetch_eligible_candidates(
                 location=profile.location,
                 remotePref=profile.remote_pref,
                 skills=profile.skills or [],
-                noticePeriodDays=privacy.notice_period_days,
+                noticePeriodDays=privacy.notice_period_days if privacy else 0,
                 primaryResumeId=str(primary_resume_id) if primary_resume_id else None,
                 consent=LwdConsentPayload(
-                    discoverableInLwd=privacy.discoverable_by_employers,
-                    allowResumeView=privacy.allow_resume_view,
-                    allowContactUnlock=privacy.allow_contact_unlock,
+                    discoverableInLwd=privacy.discoverable_by_employers if privacy else True,
+                    allowResumeView=privacy.allow_resume_view if privacy else True,
+                    allowContactUnlock=privacy.allow_contact_unlock if privacy else False,
                 ),
                 updatedAt=profile.updated_at,
             )
@@ -158,3 +165,105 @@ async def apply_candidate_status_webhook(
 
     await db.commit()
     return True
+
+
+async def upsert_lwd_jobs(
+    db: AsyncSession,
+    jobs_payload: List[LwdPublishedJobPayload],
+    trigger_type: str = "WEBHOOK",
+) -> dict:
+    """Idempotently upsert published LWD jobs into Job360's jobs table."""
+    created_count = 0
+    updated_count = 0
+    base_url = (settings.LWD_API_BASE_URL or "http://localhost:5173").rstrip("/")
+
+    for item in jobs_payload:
+        dedup_hash = hashlib.md5(f"lwd:{item.lwdJobId}".encode("utf-8")).hexdigest()
+        existing = (
+            await db.execute(select(Job).where(Job.deduplication_hash == dedup_hash))
+        ).scalar_one_or_none()
+
+        is_remote = (item.workMode or "").upper() == "REMOTE"
+        job_status = "ACTIVE" if item.status.upper() in ("ACTIVE", "PUBLISHED") else "CLOSED"
+        source_url = item.applyUrl or f"{base_url}/jobs/{item.lwdJobId}"
+
+        if existing:
+            existing.title = item.title
+            existing.company_name = item.companyName
+            existing.description = item.description
+            existing.location = item.location
+            existing.is_remote = is_remote
+            existing.min_yoe = item.experienceMin or 0
+            existing.source_url = source_url
+            existing.status = job_status
+            existing.synced_at = datetime.utcnow()
+            updated_count += 1
+        else:
+            db.add(
+                Job(
+                    title=item.title,
+                    company_name=item.companyName,
+                    description=item.description,
+                    location=item.location,
+                    is_remote=is_remote,
+                    min_yoe=item.experienceMin or 0,
+                    source_url=source_url,
+                    source_platform="LWD",
+                    deduplication_hash=dedup_hash,
+                    status=job_status,
+                    posted_at=datetime.utcnow(),
+                    synced_at=datetime.utcnow(),
+                )
+            )
+            created_count += 1
+
+    db.add(
+        LwdSyncLog(
+            mode="LIVE",
+            direction="JOB_PULL",
+            trigger_type=trigger_type,
+            status="SUCCESS",
+            fetched_count=len(jobs_payload),
+            created_count=created_count,
+            updated_count=updated_count,
+            duration_ms=0,
+        )
+    )
+    await db.commit()
+    return {
+        "fetched_count": len(jobs_payload),
+        "created_count": created_count,
+        "updated_count": updated_count,
+    }
+
+
+async def notify_lwd_candidate_updated(db: AsyncSession, user_id: str) -> None:
+    """Best-effort, non-blocking push to LWD webhook when a candidate opts in/updates."""
+    if not settings.LWD_API_BASE_URL:
+        return
+    try:
+        import json
+        import httpx
+
+        candidates = await fetch_eligible_candidates(db, limit=100)
+        match = next((c for c in candidates if c.job360CandidateId == str(user_id)), None)
+        payload = (
+            {"event": "candidate.updated", "candidate": match.model_dump(mode="json")}
+            if match
+            else {"event": "candidate.consent_revoked", "job360CandidateId": str(user_id)}
+        )
+        raw_body = json.dumps(payload).encode("utf-8")
+        headers = {"Content-Type": "application/json"}
+        if settings.LWD_WEBHOOK_SECRET:
+            headers["x-job360-signature"] = hmac.new(
+                settings.LWD_WEBHOOK_SECRET.encode("utf-8"),
+                raw_body,
+                hashlib.sha256,
+            ).hexdigest()
+
+        webhook_url = f"{settings.LWD_API_BASE_URL.rstrip('/')}/api/integrations/job360/webhook"
+        async with httpx.AsyncClient(timeout=3.0) as client:
+            await client.post(webhook_url, content=raw_body, headers=headers)
+    except Exception:
+        # Never block student registration or profile updates if LWD is offline
+        pass

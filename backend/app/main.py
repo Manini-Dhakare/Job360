@@ -114,6 +114,30 @@ async def lifespan(app: FastAPI):
                             await conn.execute(
                                 text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
+                    privacy_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(candidate_privacy)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("allow_resume_view", "BOOLEAN NOT NULL DEFAULT 1"),
+                        ("allow_contact_unlock", "BOOLEAN NOT NULL DEFAULT 0"),
+                    ):
+                        if col_name not in privacy_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE candidate_privacy ADD COLUMN {col_name} {col_def}")
+                            )
+                    sync_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(lwd_sync_logs)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("direction", "VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'"),
+                        ("error_summary", "VARCHAR(500)"),
+                    ):
+                        if col_name not in sync_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE lwd_sync_logs ADD COLUMN {col_name} {col_def}")
+                            )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
                         text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_reg_id VARCHAR(30)")
@@ -123,6 +147,18 @@ async def lifespan(app: FastAPI):
                     )
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_resume_view BOOLEAN NOT NULL DEFAULT TRUE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_contact_unlock BOOLEAN NOT NULL DEFAULT FALSE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS error_summary VARCHAR(500)")
                     )
             # Seed default subscription plans if empty
             try:

@@ -1,17 +1,22 @@
 """FastAPI Router for LWD (Last Working Day) Integration Bridge"""
 from datetime import datetime
-from typing import Optional
+from typing import Optional, Union
 from fastapi import APIRouter, Depends, Header, HTTPException, Query, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
 from app.core.config import settings
 from app.core.database import get_db_session
-from app.modules.lwd.schemas import LwdCandidateStatusWebhook
+from app.modules.lwd.schemas import (
+    LwdCandidateStatusWebhook,
+    LwdJobSyncRequest,
+    LwdPublishedJobPayload,
+)
 from app.modules.lwd.service import (
     apply_candidate_status_webhook,
     fetch_eligible_candidates,
     get_authorized_resume,
+    upsert_lwd_jobs,
     verify_lwd_signature,
 )
 
@@ -84,3 +89,33 @@ async def candidate_status_webhook(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Candidate not found")
 
     return standard_success_response(data={"updated": True, "job360CandidateId": payload.job360CandidateId})
+
+
+@router.post("/jobs/sync", dependencies=[Depends(require_lwd_api_key)])
+async def sync_lwd_jobs(
+    payload: Union[LwdJobSyncRequest, LwdPublishedJobPayload],
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Idempotently upsert one or more published LWD jobs into Job360's jobs table."""
+    jobs_list = payload.jobs if isinstance(payload, LwdJobSyncRequest) else [payload]
+    result = await upsert_lwd_jobs(db, jobs_list, trigger_type="LWD_PUSH")
+    return standard_success_response(data=result)
+
+
+@router.delete("/jobs/{job360_job_id}", dependencies=[Depends(require_lwd_api_key)])
+async def delete_lwd_job(
+    job360_job_id: str,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Close/remove a synced LWD job in Job360."""
+    from sqlalchemy import select
+    from app.modules.jobs.models import Job
+
+    job = (
+        await db.execute(select(Job).where(Job.job_id == job360_job_id))
+    ).scalar_one_or_none()
+    if not job:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found")
+    job.status = "CLOSED"
+    await db.commit()
+    return standard_success_response(data={"deleted": True, "job360JobId": job360_job_id})
