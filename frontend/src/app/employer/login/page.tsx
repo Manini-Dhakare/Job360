@@ -105,6 +105,12 @@ export default function EmployerLoginPage() {
         </form>
 
         <div className="mt-6 pt-5 border-t border-slate-800 flex items-center justify-between text-xs text-slate-400">
+          <a
+            href={`${process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173"}/register`}
+            className="text-indigo-400 hover:text-indigo-300 transition"
+          >
+            Register as Employer →
+          </a>
           <Link href="/login" className="hover:text-white transition">
             Student Login →
           </Link>

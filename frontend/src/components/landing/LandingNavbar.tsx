@@ -43,6 +43,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
   }, []);
 
   const indicatorHref = hoveredHref ?? activeHref;
+  const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173";
 
   return (
     <header className="w-full bg-black sticky top-0 z-40 overflow-hidden after:content-[''] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-1/3 after:-translate-x-[180%] after:skew-x-[-22deg] after:bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.06)_25%,rgba(226,232,240,0.22)_50%,rgba(255,255,255,0.06)_75%,transparent_100%)] hover:after:translate-x-[420%] hover:after:transition-transform hover:after:duration-[2500ms] hover:after:ease-[cubic-bezier(0.22,1,0.36,1)]">
@@ -121,12 +122,12 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           >
             Student Login
           </Link>
-          <Link
-            href="/employer/login"
+          <a
+            href={`${lwdUrl}/login`}
             className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
           >
             Employer Login
-          </Link>
+          </a>
           <Link
             href="/admin/login"
             className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 text-sm font-semibold text-slate-200 hover:bg-slate-800 hover:border-slate-500 transition"
@@ -174,13 +175,13 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
             >
               Student Login
             </Link>
-            <Link
-              href="/employer/login"
+            <a
+              href={`${lwdUrl}/login`}
               onClick={() => setMobileOpen(false)}
               className="w-full text-center px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate"
             >
               Employer Login
-            </Link>
+            </a>
             <Link
               href="/admin/login"
               onClick={() => setMobileOpen(false)}
