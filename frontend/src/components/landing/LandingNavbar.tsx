@@ -137,7 +137,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
             href="/register"
             className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
           >
-            Get Started
+            Sign Up
             <ArrowRight className="w-4 h-4" />
           </Link>
         </div>
