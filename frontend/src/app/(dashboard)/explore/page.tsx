@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useUserStore } from "@/stores/user-store";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,

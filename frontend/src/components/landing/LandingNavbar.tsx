@@ -133,27 +133,13 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           >
             Master Login
           </Link>
-          {hasSession ? (
-            <button
-              onClick={() => router.push("/explore")}
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20 cursor-pointer"
-            >
-              Open Workspace
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          ) : (
-            <Link
-              href="/login"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
-            >
-              Sign In
-              href="/register"
-              className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
-            >
-              Get Started
-              <ArrowRight className="w-4 h-4" />
-            </Link>
-          )}
+          <Link
+            href="/register"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
+          >
+            Get Started
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
 
         <button
