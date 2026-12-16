@@ -73,9 +73,7 @@ function LoginForm() {
 
     if (typeof window !== "undefined") {
       localStorage.setItem("job360_access_token", accessToken);
-      if (authData.refresh_token) {
-        localStorage.setItem("job360_refresh_token", authData.refresh_token);
-      }
+      localStorage.removeItem("job360_refresh_token");
       localStorage.setItem("job360_user", JSON.stringify(user));
     }
 

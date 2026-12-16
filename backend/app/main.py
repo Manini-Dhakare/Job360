@@ -114,6 +114,22 @@ async def lifespan(app: FastAPI):
                             await conn.execute(
                                 text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
+                    user_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()
+                    }
+                    if "token_version" not in user_cols:
+                        await conn.execute(
+                            text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+                        )
+                    job_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(jobs)"))).fetchall()
+                    }
+                    if "created_by_user_id" not in job_cols:
+                        await conn.execute(
+                            text("ALTER TABLE jobs ADD COLUMN created_by_user_id VARCHAR(36)")
+                        )
                     privacy_cols = {
                         row[1]
                         for row in (await conn.execute(text("PRAGMA table_info(candidate_privacy)"))).fetchall()
@@ -149,6 +165,12 @@ async def lifespan(app: FastAPI):
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
                     )
                     await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS created_by_user_id UUID")
+                    )
+                    await conn.execute(
                         text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_resume_view BOOLEAN NOT NULL DEFAULT TRUE")
                     )
                     await conn.execute(
@@ -160,13 +182,39 @@ async def lifespan(app: FastAPI):
                     await conn.execute(
                         text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS error_summary VARCHAR(500)")
                     )
-            # Seed default subscription plans if empty
+            # Seed default admin + subscription plans if empty
             try:
+                import os
                 from app.core.database import AsyncSessionLocal
-                from app.modules.billing.models import SubscriptionPlan
+                from app.core.security import get_password_hash
+                from app.modules.auth.models import User
+                from app.modules.billing.models import Credit, SubscriptionPlan
+                from app.modules.profiles.models import Profile
                 from sqlalchemy import select, func
 
                 async with AsyncSessionLocal() as seed_db:
+                    default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
+                    default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
+                    existing_admin = (
+                        await seed_db.execute(select(User).where(User.email == default_email))
+                    ).scalar_one_or_none()
+                    if existing_admin is None:
+                        admin_user = User(
+                            email=default_email,
+                            password_hash=get_password_hash(default_pass),
+                            role="ADMIN",
+                            status="ACTIVE",
+                        )
+                        seed_db.add(admin_user)
+                        await seed_db.flush()
+                        seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
+                        seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
+                        await seed_db.commit()
+                    elif existing_admin.role != "ADMIN" or existing_admin.status != "ACTIVE":
+                        existing_admin.role = "ADMIN"
+                        existing_admin.status = "ACTIVE"
+                        await seed_db.commit()
+
                     existing_count = (
                         await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
                     ).scalar() or 0
@@ -270,14 +318,18 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Job360 backend application services...")
 
 
+_expose_api_docs = not (
+    settings.ENVIRONMENT.strip().lower() == "production" and not settings.DEBUG
+)
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     description="Enterprise AI-Powered Job Search and Career Assistance Platform",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/docs" if _expose_api_docs else None,
+    redoc_url="/redoc" if _expose_api_docs else None,
+    openapi_url="/api/openapi.json" if _expose_api_docs else None,
 )
 
 # CORS Middleware Configuration (credentials allowed per specification)

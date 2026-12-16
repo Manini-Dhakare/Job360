@@ -7,7 +7,7 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -734,6 +734,30 @@ class GrowthOutreachService:
     async def create_outreach_log(
         db: AsyncSession, user: User, payload: OutreachCreateRequest
     ) -> Dict[str, Any]:
+        if payload.contact_id:
+            c_res = await db.execute(
+                select(ReferrerContact).where(
+                    ReferrerContact.contact_id == payload.contact_id,
+                    ReferrerContact.user_id == user.user_id,
+                )
+            )
+            if not c_res.scalar_one_or_none():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Referrer contact not found.",
+                )
+        if payload.job_id:
+            j_res = await db.execute(
+                select(Job).where(
+                    Job.job_id == payload.job_id,
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+                )
+            )
+            if not j_res.scalar_one_or_none():
+                raise HTTPException(
+                    status_code=status.HTTP_404_NOT_FOUND,
+                    detail="Target job not found.",
+                )
         safe_status = payload.status if payload.status in VALID_STATUSES else "Sent"
         safe_cat = (
             payload.recipient_category

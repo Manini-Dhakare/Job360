@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.groq_client import transcribe_groq_audio
 from app.common.responses import standard_success_response
+from app.common.validators import read_upload_bounded, validate_audio_upload
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
@@ -262,6 +263,9 @@ async def mock_tts_helper(
     )
 
 
+MAX_STT_AUDIO_BYTES = 25 * 1024 * 1024  # 25 MB
+
+
 @router.post("/stt")
 async def mock_stt_transcribe(
     file: UploadFile = File(...),
@@ -269,11 +273,12 @@ async def mock_stt_transcribe(
 ):
     """Transcribe recorded microphone audio via Groq Whisper when browser speech-to-text is unavailable."""
     _ = current_user
-    audio_bytes = await file.read()
+    safe_name = validate_audio_upload(file.filename, file.content_type)
+    audio_bytes = await read_upload_bounded(file, MAX_STT_AUDIO_BYTES, label="Audio clip")
     if not audio_bytes:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Audio clip is empty.")
     transcript = await transcribe_groq_audio(
-        file.filename or "answer.webm",
+        safe_name,
         audio_bytes,
         content_type=file.content_type,
     )

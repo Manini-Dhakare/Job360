@@ -13,6 +13,8 @@ export function Header() {
   const router = useRouter();
   const user = useUserStore((s) => s.user);
   const setUser = useUserStore((s) => s.setUser);
+  const setCredits = useUserStore((s) => s.setCredits);
+  const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
   const isSidebarOpen = useUIStore((s) => s.isSidebarOpen);
   const setSidebarOpen = useUIStore((s) => s.setSidebarOpen);
 
@@ -26,6 +28,8 @@ export function Header() {
     }
     setStoredToken(null);
     setUser(null);
+    setCredits({ balance: 0, lifetime_granted: 0, lifetime_consumed: 0 });
+    setResumeAtsScore(null);
     router.push("/login");
   };
 
