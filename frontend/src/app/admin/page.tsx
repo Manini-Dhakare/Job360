@@ -3,8 +3,9 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Activity, ArrowLeft, Database, Shield, Users } from "lucide-react";
+import { Activity, ArrowLeft, Database, Download, RefreshCw, Shield, Users } from "lucide-react";
 import { apiClient, getStoredToken } from "@/lib/api";
+import { AdminShell } from "@/components/admin/AdminShell";
 import { PageHeader } from "@/components/ui/Feedback";
 import { Badge, Card } from "@/components/ui/Card";
 
@@ -13,40 +14,7 @@ interface MonthlyPoint {
   amount_inr: number;
 }
 
-export default function AdminPage() {
-  const router = useRouter();
-  const [authorized, setAuthorized] = useState(false);
-
-  useEffect(() => {
-    let active = true;
-    const verifyAdmin = async () => {
-      if (typeof window !== "undefined" && !getStoredToken()) {
-        router.replace("/login?next=%2Fadmin");
-        return;
-      }
-      try {
-        const res = await apiClient.get("/auth/me");
-        if (!active) return;
-        const role = res.data?.data?.role;
-        if (role !== "ADMIN") {
-          router.replace("/explore");
-          return;
-        }
-        setAuthorized(true);
-      } catch {
-        if (active) router.replace("/login?next=%2Fadmin");
-      }
-    };
-    verifyAdmin();
-    return () => {
-      active = false;
-    };
-  }, [router]);
-
-  if (!authorized) {
-    return null;
-  }
-
+function Sparkline({ color, points }: { color: string; points: string }) {
   return (
     <svg width="64" height="24" viewBox="0 0 64 24" className="shrink-0">
       <polyline
