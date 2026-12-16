@@ -147,6 +147,10 @@ async def lifespan(app: FastAPI):
                         seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
                         seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
                         await seed_db.commit()
+                    elif existing_admin.role != "ADMIN" or existing_admin.status != "ACTIVE":
+                        existing_admin.role = "ADMIN"
+                        existing_admin.status = "ACTIVE"
+                        await seed_db.commit()
 
                     existing_count = (
                         await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
