@@ -47,10 +47,13 @@ export default function AdminLoginPage() {
       }
       router.replace("/admin");
     } catch (err: any) {
+      const statusCode = err?.response?.status;
       const msg =
         err?.response?.data?.error?.message ||
         err?.response?.data?.detail ||
-        "Invalid administrator credentials or insufficient permissions.";
+        (!err?.response || (statusCode && statusCode >= 500)
+          ? "Cannot reach backend API. Make sure the backend server (uvicorn) is running."
+          : "Invalid administrator credentials or insufficient permissions.");
       setError(msg);
     } finally {
       setLoading(false);

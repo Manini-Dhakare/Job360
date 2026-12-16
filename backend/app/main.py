@@ -130,12 +130,12 @@ async def lifespan(app: FastAPI):
                 from sqlalchemy import select, func
 
                 async with AsyncSessionLocal() as seed_db:
-                    admin_count = (
-                        await seed_db.execute(select(func.count(User.user_id)).where(User.role == "ADMIN"))
-                    ).scalar() or 0
-                    if admin_count == 0:
-                        default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
-                        default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
+                    default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
+                    default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
+                    existing_admin = (
+                        await seed_db.execute(select(User).where(User.email == default_email))
+                    ).scalar_one_or_none()
+                    if existing_admin is None:
                         admin_user = User(
                             email=default_email,
                             password_hash=get_password_hash(default_pass),
