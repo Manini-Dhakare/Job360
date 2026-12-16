@@ -170,6 +170,14 @@ export function HowItWorksShowcase({
   onStepAction,
 }: HowItWorksShowcaseProps) {
   const prefersReduced = useReducedMotion();
+  const [isMobile, setIsMobile] = useState(false);
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 1024);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
   const sectionRef = useRef<HTMLElement>(null);
   const canvasRef = useRef<HTMLCanvasElement>(null);
 
@@ -182,6 +190,7 @@ export function HowItWorksShowcase({
   });
 
   useMotionValueEvent(scrollYProgress, "change", (latest) => {
+    if (isMobile) return;
     progressRef.current = latest;
     setProgress(latest);
   });
@@ -298,14 +307,14 @@ export function HowItWorksShowcase({
     <section
       id={id}
       ref={sectionRef}
-      className="relative h-[420vh] bg-[#111113] text-white"
+      className="relative h-auto lg:h-[420vh] bg-[#111113] text-white"
       style={{
         backgroundImage:
           "radial-gradient(rgba(255,255,255,0.16) 1px, transparent 1px)",
         backgroundSize: "24px 24px",
       }}
     >
-      <div className="sticky top-0 h-screen overflow-hidden flex flex-col justify-between max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+      <div className="relative lg:sticky lg:top-0 h-auto lg:h-screen overflow-hidden flex flex-col justify-between max-w-7xl mx-auto px-4 sm:px-6 py-8 lg:py-12">
         {/* Top Bar */}
         <div className="relative z-20 flex items-center justify-between">
           <div className="inline-flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-neutral-400">
@@ -319,7 +328,7 @@ export function HowItWorksShowcase({
         </div>
 
         {/* 3-Area Main Stage */}
-        <div className="relative flex-1 grid grid-cols-1 lg:grid-cols-12 items-center gap-8">
+        <div className="relative flex-1 grid grid-cols-1 md:grid-cols-12 items-center gap-8">
           {/* Left: Rotating Circular Step Dial */}
           <div className="hidden lg:flex lg:col-span-3 relative h-[420px] items-center">
             <div
@@ -362,13 +371,13 @@ export function HowItWorksShowcase({
           </div>
 
           {/* Center: Vertical Blur-In / Blur-Out Step Text */}
-          <div className="lg:col-span-5 relative h-[280px] sm:h-[320px] flex items-center">
+          <div className="md:col-span-6 lg:col-span-5 relative h-[260px] sm:h-[280px] lg:h-[320px] mt-6 lg:mt-0 flex items-center">
             {steps.map((s, idx) => {
               const dist = idx - virtualStep;
               const absDist = Math.abs(dist);
               const opacity = Math.max(0, 1 - absDist * 1.15);
-              const blur = prefersReduced ? 0 : Math.min(10, absDist * 8);
-              const translateY = prefersReduced ? 0 : dist * 95;
+              const blur = prefersReduced || isMobile ? 0 : Math.min(10, absDist * 8);
+              const translateY = prefersReduced || isMobile ? 0 : dist * 95;
 
               return (
                 <div
@@ -405,13 +414,13 @@ export function HowItWorksShowcase({
           </div>
 
           {/* Right: Morphing Particle Icon Canvas */}
-          <div className="lg:col-span-4 relative h-[260px] sm:h-[340px] flex items-center justify-center">
+          <div className="md:col-span-6 lg:col-span-4 relative h-[240px] sm:h-[280px] lg:h-[340px] flex items-center justify-center">
             {prefersReduced ? (
               <div className="w-32 h-32 rounded-3xl bg-indigo-500/10 border border-indigo-500/30 flex items-center justify-center text-3xl font-mono font-bold text-indigo-400">
                 {steps[activeIdx].step}
               </div>
             ) : (
-              <canvas ref={canvasRef} className="block w-full h-full" />
+              <canvas ref={canvasRef} className="block w-full h-full scale-110 lg:scale-100" />
             )}
           </div>
         </div>

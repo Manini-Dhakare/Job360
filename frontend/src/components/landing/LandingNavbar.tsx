@@ -114,7 +114,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
           })}
         </nav>
 
-        <div className="hidden md:flex items-center gap-3 shrink-0">
+        <div className="hidden md:flex items-center gap-3 shrink-0 ml-auto mr-3 lg:ml-0 lg:mr-0">
           {hasSession ? (
             <button
               onClick={() => router.push("/explore")}

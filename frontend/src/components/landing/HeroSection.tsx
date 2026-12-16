@@ -24,7 +24,7 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
   return (
     <section
       id="top"
-      className="sticky top-0 z-0 overflow-x-clip min-h-[calc(100vh-4rem)] bg-black flex flex-col justify-center py-10 sm:py-12"
+      className="relative lg:sticky lg:top-0 z-0 overflow-x-clip lg:min-h-[calc(100vh-4rem)] bg-black flex flex-col justify-start lg:justify-center pt-10 sm:pt-12 pb-4 lg:py-12"
     >
       <motion.div
         style={{ opacity: overlayOpacity }}
@@ -33,21 +33,21 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
       <StarfieldBackground />
       <div className="absolute -top-24 left-1/2 -translate-x-1/2 w-[720px] h-[360px] rounded-full bg-indigo-500/10 blur-3xl pointer-events-none" />
 
-      <div className="relative max-w-7xl w-full mx-auto px-4 sm:px-6 flex-1 flex flex-col justify-center">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-10 items-center flex-1">
+      <div className="relative max-w-7xl w-full mx-auto px-4 sm:px-6 pt-4 pb-2 lg:py-0 lg:flex-1 flex flex-col justify-start lg:justify-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-10 items-center lg:flex-1">
           {/* Left Copy & CTAs */}
-          <div className="lg:col-span-6 flex flex-col justify-center gap-6 text-center lg:text-left -mt-16 sm:-mt-24">
-            <h1 className="max-w-xl mx-auto lg:mx-0 font-sans text-xl sm:text-2xl lg:text-[32px] font-semibold tracking-[-0.02em] leading-[1.28] text-white antialiased">
+          <div className="lg:col-span-6 flex flex-col justify-center gap-4 sm:gap-6 text-left mt-0 lg:-mt-24">
+            <h1 className="w-full lg:max-w-xl font-sans text-lg sm:text-3xl md:text-4xl lg:text-[32px] font-semibold tracking-[-0.02em] leading-[1.28] text-white antialiased">
               <span className="text-indigo-500">
                 Find the right job faster with AI-powered job matching,
               </span>{" "}
               personalized resumes, interview preparation, and smarter career guidance — all in one place.
             </h1>
             {/* Primary & Secondary CTAs */}
-            <div className="mt-4 sm:mt-6 flex flex-wrap items-center justify-center lg:justify-start gap-3.5">
+            <div className="mt-1 sm:mt-6 flex items-center justify-start gap-2 sm:gap-3.5">
               <a
                 href="#features"
-                className="group relative overflow-hidden inline-flex items-center gap-4 pl-5 pr-2 py-2 rounded-full bg-neutral-700/80 text-white border border-white/20 hover:border-black font-semibold text-sm transition-colors duration-300"
+                className="group relative overflow-hidden inline-flex items-center justify-center gap-1.5 sm:gap-4 pl-3 pr-1 py-1 sm:pl-5 sm:pr-2 sm:py-2 rounded-full bg-neutral-700/80 text-white border border-white/20 hover:border-black font-semibold text-[11px] sm:text-sm whitespace-nowrap transition-colors duration-300"
               >
                 <span
                   aria-hidden="true"
@@ -56,14 +56,14 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
                 <span className="relative z-10 transition-colors duration-300 group-hover:text-white">
                   Explore Features
                 </span>
-                <span className="relative z-10 w-8 h-8 rounded-full bg-black text-white flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:translate-x-0.5">
-                  <ArrowRight className="w-4 h-4" />
+                <span className="relative z-10 w-6 h-6 sm:w-8 sm:h-8 rounded-full bg-black text-white flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:translate-x-0.5">
+                  <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
                 </span>
               </a>
               <button
                 type="button"
                 onClick={scrollToPreview}
-                className="group relative overflow-hidden inline-flex items-center gap-3 pl-5 pr-1.5 py-1.5 rounded-full bg-brand-indigo text-white border-2 border-brand-indigo font-semibold text-sm transition-colors duration-300 shadow-md shadow-indigo-500/20 cursor-pointer"
+                className="group relative overflow-hidden inline-flex items-center justify-center gap-1.5 sm:gap-3 pl-3 pr-1 py-1 sm:pl-5 sm:pr-1.5 sm:py-1.5 rounded-full bg-brand-indigo text-white border-2 border-brand-indigo font-semibold text-[11px] sm:text-sm whitespace-nowrap transition-colors duration-300 shadow-md shadow-indigo-500/20 cursor-pointer"
               >
                 <span
                   aria-hidden="true"
@@ -72,16 +72,16 @@ export function HeroSection({ hasSession, onProtectedNav }: HeroSectionProps) {
                 <span className="relative z-10 transition-colors duration-300 group-hover:text-brand-indigo">
                   Understand Preview
                 </span>
-                <span className="relative z-10 w-9 h-9 rounded-full bg-white text-brand-indigo flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:translate-x-0.5">
-                  <ArrowRight className="w-4 h-4" />
+                <span className="relative z-10 w-6 h-6 sm:w-9 sm:h-9 rounded-full bg-white text-brand-indigo flex items-center justify-center shrink-0 transition-transform duration-300 group-hover:translate-x-0.5">
+                  <ArrowRight className="w-3 h-3 sm:w-4 sm:h-4" />
                 </span>
               </button>
             </div>
           </div>
 
           {/* Right: Interactive 3D Solar System */}
-          <div className="lg:col-span-6 relative space-y-5">
-            <div className="relative min-h-[360px] w-full flex items-center justify-center">
+          <div className="lg:col-span-6 relative space-y-2 sm:space-y-5 -mt-2 lg:mt-0">
+            <div className="relative min-h-[280px] sm:min-h-[420px] lg:min-h-[360px] w-full flex items-center justify-center overflow-hidden">
               <div className="w-full">
                 <SolarSystem3D />
               </div>
