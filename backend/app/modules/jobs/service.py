@@ -612,6 +612,7 @@ class JobService:
                 break
 
         inserted = 0
+        seen_hashes: set[str] = set()
         for item in items_to_insert:
             loc = item.get("location") or ""
             title = item.get("title") or ""
@@ -620,9 +621,13 @@ class JobService:
                 continue
 
             d_hash = make_dedup_hash(item["company"], title, loc)
+            if d_hash in seen_hashes:
+                continue
             dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
             if dup.scalar_one_or_none():
+                seen_hashes.add(d_hash)
                 continue
+            seen_hashes.add(d_hash)
 
             company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
             source = await _get_or_create_source(db, item["source_name"], item.get("source_type", "API"))

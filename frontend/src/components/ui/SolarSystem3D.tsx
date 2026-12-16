@@ -385,12 +385,12 @@ export function SolarSystem3D() {
   }, []);
 
   return (
-    <div className="w-full select-none flex flex-col pb-6">
-      <div ref={containerRef} className="relative w-full h-[290px] sm:h-[330px]">
+    <div className="w-full select-none flex flex-col pb-2 lg:pb-6">
+      <div ref={containerRef} className="relative w-full h-[300px] sm:h-[320px] lg:h-[330px]">
         <canvas ref={canvasRef} className="w-full h-full block cursor-pointer" />
       </div>
 
-      <div className="mt-2 pb-6 sm:pb-8 flex justify-end h-[120px] items-start">
+      <div className="-mt-8 lg:mt-2 pb-2 lg:pb-8 flex justify-center lg:justify-end h-auto lg:h-[120px] items-start relative z-20">
         {hovered && (
           <div className="w-72 rounded-xl px-4 py-3 bg-zinc-900/90 border border-white/15 backdrop-blur-md shadow-2xl text-white flex flex-col justify-center transition-all duration-150">
             <div className="flex items-center gap-2 mb-1">
