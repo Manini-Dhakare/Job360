@@ -13,8 +13,9 @@ router = APIRouter()
 
 
 @router.post("/checkout")
-async def create_checkout_session():
+async def create_checkout_session(current_user: User = Depends(get_current_user)):
     """Create Stripe Checkout session for Pro/Unlimited subscription or credit pack."""
+    _ = current_user
     return {"message": "Endpoint stub - ready for implementation"}
 
 

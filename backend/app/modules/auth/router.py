@@ -6,7 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.responses import standard_success_response
 from app.core.config import settings
 from app.core.database import get_db_session
-from app.core.security import get_current_user
+from app.core.security import decode_token, get_current_user
 from app.modules.auth.models import User
 from app.modules.auth.schemas import (
     OnboardingCompleteRequest,
@@ -119,13 +119,39 @@ async def refresh_token(
     if not token:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Missing refresh token.")
     data = await AuthService.refresh_access_token(db, token)
-    _set_auth_cookies(response, data["access_token"])
+    _set_auth_cookies(response, data["access_token"], data.get("refresh_token"))
     return standard_success_response(data)
 
 
 @router.post("/logout")
-async def logout(response: Response):
-    """Clear auth cookies."""
+async def logout(
+    request: Request,
+    response: Response,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Revoke active tokens server-side (best effort) and clear auth cookies."""
+    auth_header = request.headers.get("Authorization", "")
+    token = (
+        auth_header.split(" ", 1)[1].strip()
+        if auth_header.lower().startswith("bearer ")
+        else request.cookies.get("access_token")
+    )
+    user_id = None
+    if token:
+        try:
+            user_id = decode_token(token, expected_type="access").get("sub")
+        except HTTPException:
+            user_id = None
+    if not user_id:
+        ref_tok = request.cookies.get("refresh_token")
+        if ref_tok:
+            try:
+                user_id = decode_token(ref_tok, expected_type="refresh").get("sub")
+            except HTTPException:
+                user_id = None
+    if user_id:
+        await AuthService.revoke_user_tokens(db, user_id)
+
     is_prod = settings.ENVIRONMENT.lower() == "production"
     response.delete_cookie("access_token", httponly=True, samesite="lax", secure=is_prod)
     response.delete_cookie("refresh_token", httponly=True, samesite="lax", secure=is_prod)
@@ -145,6 +171,7 @@ async def get_me(
     return standard_success_response(
         {
             "user_id": str(current_user.user_id),
+            "student_reg_id": current_user.student_reg_id,
             "email": current_user.email,
             "role": current_user.role,
             "headline": profile.headline if profile else None,

@@ -5,7 +5,7 @@ PyTorch Bi-Encoder Dense Vector Embeddings Engine (BAAI/bge-large-en-v1.5)
 import hashlib
 import math
 import re
-from collections import Counter
+from collections import Counter, OrderedDict
 from typing import Dict, List, Optional
 
 from app.core.config import settings
@@ -15,11 +15,12 @@ from app.core.logging import logger
 class BiEncoderEmbeddingEngine:
     """PyTorch SentenceTransformer embeddings with lazy loading and LRU-style vector cache."""
 
-    def __init__(self, model_name: Optional[str] = None):
+    def __init__(self, model_name: Optional[str] = None, max_cache_size: int = 2048):
         self.model_name = model_name or settings.EMBEDDING_MODEL_NAME
         self._model = None
         self._torch_available: Optional[bool] = None
-        self._vec_cache: Dict[str, List[float]] = {}
+        self._max_cache_size = max_cache_size
+        self._vec_cache: "OrderedDict[str, List[float]]" = OrderedDict()
 
     def _load_model(self) -> bool:
         if self._torch_available is not None:
@@ -39,27 +40,56 @@ class BiEncoderEmbeddingEngine:
     def is_neural(self) -> bool:
         return self._load_model()
 
+    def _cache_put(self, key: str, vec: List[float]) -> None:
+        self._vec_cache[key] = vec
+        self._vec_cache.move_to_end(key)
+        while len(self._vec_cache) > self._max_cache_size:
+            self._vec_cache.popitem(last=False)
+
     def _get_cached_or_encode(self, text: str) -> Optional[List[float]]:
         snippet = text[:1500]
         key = hashlib.md5(snippet.encode("utf-8")).hexdigest()
         if key in self._vec_cache:
+            self._vec_cache.move_to_end(key)
             return self._vec_cache[key]
         if self._load_model() and self._model is not None:
             vec = self._model.encode([snippet], normalize_embeddings=True)[0].tolist()
-            if len(self._vec_cache) > 1000:
-                self._vec_cache.clear()
-            self._vec_cache[key] = vec
+            self._cache_put(key, vec)
             return vec
         return None
 
     def encode(self, texts: List[str]) -> List[List[float]]:
-        """Generate normalized dense vector embeddings using PyTorch."""
+        """Generate normalized dense vector embeddings using PyTorch with batch caching."""
         if not texts:
             return []
-        if self._load_model() and self._model is not None:
-            vectors = self._model.encode(texts, normalize_embeddings=True)
-            return [v.tolist() for v in vectors]
-        return []
+        if not (self._load_model() and self._model is not None):
+            return []
+
+        results: List[Optional[List[float]]] = [None] * len(texts)
+        missing_indices: List[int] = []
+        missing_snippets: List[str] = []
+        missing_keys: List[str] = []
+
+        for idx, text in enumerate(texts):
+            snippet = text[:1500]
+            key = hashlib.md5(snippet.encode("utf-8")).hexdigest()
+            cached = self._vec_cache.get(key)
+            if cached is not None:
+                self._vec_cache.move_to_end(key)
+                results[idx] = cached
+            else:
+                missing_indices.append(idx)
+                missing_snippets.append(snippet)
+                missing_keys.append(key)
+
+        if missing_snippets:
+            vectors = self._model.encode(missing_snippets, normalize_embeddings=True)
+            for idx, key, vec_np in zip(missing_indices, missing_keys, vectors):
+                vec = vec_np.tolist()
+                self._cache_put(key, vec)
+                results[idx] = vec
+
+        return [r if r is not None else [] for r in results]
 
     @staticmethod
     def cosine_similarity(vec_a: List[float], vec_b: List[float]) -> float:

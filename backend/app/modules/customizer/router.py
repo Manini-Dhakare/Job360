@@ -3,6 +3,7 @@ import hashlib
 import html
 import io
 import json
+import math
 import os
 import re
 import textwrap
@@ -18,12 +19,13 @@ from docx.oxml.ns import qn
 from docx.shared import Inches, Pt, RGBColor
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
-from pydantic import BaseModel
-from sqlalchemy import select
+from pydantic import BaseModel, field_validator
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.groq_client import _is_usable_api_key
 from app.common.responses import standard_success_response
+from app.common.validators import validate_http_url
 from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
@@ -116,6 +118,11 @@ class CustomJobCreateRequest(BaseModel):
     required_skills: List[str] = []
     source_url: Optional[str] = None
     resume_id: Optional[str] = None
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_http_url(v)
 
 
 SECTION_HEADINGS = {
@@ -216,122 +223,124 @@ def _extract_pdf_visual_layout(pdf_path: Path) -> Tuple[str, List[Dict[str, Any]
     doc = pymupdf.open(str(pdf_path))
     sorted_pages: List[str] = []
     layout_rows: List[Dict[str, Any]] = []
+    try:
+        for page_idx, page in enumerate(doc):
+            sorted_pages.append(_normalize_glyphs(page.get_text("text", sort=True)))
+            page_w = float(page.rect.width or 595.0)
+            d = page.get_text("dict")
 
-    for page_idx, page in enumerate(doc):
-        sorted_pages.append(_normalize_glyphs(page.get_text("text", sort=True)))
-        page_w = float(page.rect.width or 595.0)
-        d = page.get_text("dict")
+            # Collect horizontal rule y-positions (lines or thin filled rectangles)
+            rule_ys: List[float] = []
+            for drw in page.get_drawings():
+                rect = drw.get("rect")
+                if rect and rect.width > 120 and rect.height <= 4.0:
+                    rule_ys.append(float(rect.y0))
 
-        # Collect horizontal rule y-positions (lines or thin filled rectangles)
-        rule_ys: List[float] = []
-        for drw in page.get_drawings():
-            rect = drw.get("rect")
-            if rect and rect.width > 120 and rect.height <= 4.0:
-                rule_ys.append(float(rect.y0))
-
-        raw_lines: List[Dict[str, Any]] = []
-        for block in d.get("blocks", []):
-            if block.get("type") != 0:
-                continue
-            for line in block.get("lines", []):
-                spans = [s for s in line.get("spans", []) if s.get("text", "").strip()]
-                if not spans:
+            raw_lines: List[Dict[str, Any]] = []
+            for block in d.get("blocks", []):
+                if block.get("type") != 0:
                     continue
-                bbox = line["bbox"]
-                raw_lines.append(
+                for line in block.get("lines", []):
+                    spans = [s for s in line.get("spans", []) if s.get("text", "").strip()]
+                    if not spans:
+                        continue
+                    bbox = line["bbox"]
+                    raw_lines.append(
+                        {
+                            "x0": float(bbox[0]),
+                            "y0": float(bbox[1]),
+                            "x1": float(bbox[2]),
+                            "y1": float(bbox[3]),
+                            "spans": [
+                                {
+                                    "text": _normalize_glyphs(s["text"]),
+                                    "bold": bool(s.get("flags", 0) & 16) or ("bold" in (s.get("font") or "").lower()),
+                                    "italic": bool(s.get("flags", 0) & 2)
+                                    or ("italic" in (s.get("font") or "").lower())
+                                    or ("oblique" in (s.get("font") or "").lower()),
+                                    "size": round(float(s.get("size", 9.5)), 1),
+                                    "color": f"#{int(s.get('color', 0)):06x}",
+                                    "font_family": (
+                                        "serif"
+                                        if any(k in (s.get("font") or "").lower() for k in ("times", "georgia", "garamond", "cambria", "palatino", "serif"))
+                                        else "mono"
+                                        if any(k in (s.get("font") or "").lower() for k in ("courier", "consolas", "mono"))
+                                        else "sans"
+                                    ),
+                                }
+                                for s in spans
+                            ],
+                        }
+                    )
+
+            raw_lines.sort(key=lambda r: (round(r["y0"], 1), r["x0"]))
+            if not raw_lines:
+                continue
+
+            # Group lines at nearly identical Y coordinates into visual rows
+            grouped: List[List[Dict[str, Any]]] = []
+            for item in raw_lines:
+                if grouped and abs(item["y0"] - grouped[-1][0]["y0"]) <= 3.5:
+                    grouped[-1].append(item)
+                else:
+                    grouped.append([item])
+
+            # Determine base left margin from non-centered body lines
+            body_x0s = [
+                g[0]["x0"]
+                for g in grouped
+                if not (abs(((g[0]["x0"] + g[-1]["x1"]) / 2.0) - page_w / 2.0) <= 24 and g[0]["x0"] > 65)
+            ]
+            base_left = min(body_x0s) if body_x0s else 40.0
+
+            prev_y1: Optional[float] = None
+            for row_items in grouped:
+                row_items.sort(key=lambda r: r["x0"])
+                x0 = row_items[0]["x0"]
+                x1 = row_items[-1]["x1"]
+                y0 = min(r["y0"] for r in row_items)
+                y1 = max(r["y1"] for r in row_items)
+
+                # Detect split row (left content + right-aligned date/location)
+                is_split = len(row_items) >= 2 and (row_items[-1]["x0"] - row_items[0]["x1"]) > 50
+                if is_split:
+                    left_spans = [sp for item in row_items[:-1] for sp in item["spans"]]
+                    right_spans = row_items[-1]["spans"]
+                    align = "split"
+                else:
+                    left_spans = [sp for item in row_items for sp in item["spans"]]
+                    right_spans = []
+                    is_centered = abs(((x0 + x1) / 2.0) - page_w / 2.0) <= 24 and x0 > 65
+                    align = "center" if is_centered else "left"
+
+                full_row_text = "".join(sp["text"] for sp in left_spans).strip()
+                norm_heading = full_row_text.rstrip(":").lower()
+                has_rule = any(0 <= (ry - y1) <= 10.0 for ry in rule_ys)
+                is_heading = (
+                    align != "center"
+                    and (
+                        norm_heading in SECTION_HEADINGS
+                        or has_rule
+                        or (full_row_text.isupper() and len(full_row_text) <= 45 and any(c.isalpha() for c in full_row_text))
+                    )
+                )
+                gap_top = round(max(0.0, y0 - prev_y1), 1) if prev_y1 is not None else 0.0
+                prev_y1 = y1
+
+                layout_rows.append(
                     {
-                        "x0": float(bbox[0]),
-                        "y0": float(bbox[1]),
-                        "x1": float(bbox[2]),
-                        "y1": float(bbox[3]),
-                        "spans": [
-                            {
-                                "text": _normalize_glyphs(s["text"]),
-                                "bold": bool(s.get("flags", 0) & 16) or ("bold" in (s.get("font") or "").lower()),
-                                "italic": bool(s.get("flags", 0) & 2)
-                                or ("italic" in (s.get("font") or "").lower())
-                                or ("oblique" in (s.get("font") or "").lower()),
-                                "size": round(float(s.get("size", 9.5)), 1),
-                                "color": f"#{int(s.get('color', 0)):06x}",
-                                "font_family": (
-                                    "serif"
-                                    if any(k in (s.get("font") or "").lower() for k in ("times", "georgia", "garamond", "cambria", "palatino", "serif"))
-                                    else "mono"
-                                    if any(k in (s.get("font") or "").lower() for k in ("courier", "consolas", "mono"))
-                                    else "sans"
-                                ),
-                            }
-                            for s in spans
-                        ],
+                        "page": page_idx,
+                        "align": align,
+                        "is_heading": is_heading,
+                        "has_rule": has_rule or is_heading,
+                        "indent": round(max(0.0, x0 - base_left), 1) if align != "center" else 0.0,
+                        "gap_top": min(14.0, gap_top),
+                        "spans": left_spans,
+                        "right_spans": right_spans,
                     }
                 )
-
-        raw_lines.sort(key=lambda r: (round(r["y0"], 1), r["x0"]))
-        if not raw_lines:
-            continue
-
-        # Group lines at nearly identical Y coordinates into visual rows
-        grouped: List[List[Dict[str, Any]]] = []
-        for item in raw_lines:
-            if grouped and abs(item["y0"] - grouped[-1][0]["y0"]) <= 3.5:
-                grouped[-1].append(item)
-            else:
-                grouped.append([item])
-
-        # Determine base left margin from non-centered body lines
-        body_x0s = [
-            g[0]["x0"]
-            for g in grouped
-            if not (abs(((g[0]["x0"] + g[-1]["x1"]) / 2.0) - page_w / 2.0) <= 24 and g[0]["x0"] > 65)
-        ]
-        base_left = min(body_x0s) if body_x0s else 40.0
-
-        prev_y1: Optional[float] = None
-        for row_items in grouped:
-            row_items.sort(key=lambda r: r["x0"])
-            x0 = row_items[0]["x0"]
-            x1 = row_items[-1]["x1"]
-            y0 = min(r["y0"] for r in row_items)
-            y1 = max(r["y1"] for r in row_items)
-
-            # Detect split row (left content + right-aligned date/location)
-            is_split = len(row_items) >= 2 and (row_items[-1]["x0"] - row_items[0]["x1"]) > 50
-            if is_split:
-                left_spans = [sp for item in row_items[:-1] for sp in item["spans"]]
-                right_spans = row_items[-1]["spans"]
-                align = "split"
-            else:
-                left_spans = [sp for item in row_items for sp in item["spans"]]
-                right_spans = []
-                is_centered = abs(((x0 + x1) / 2.0) - page_w / 2.0) <= 24 and x0 > 65
-                align = "center" if is_centered else "left"
-
-            full_row_text = "".join(sp["text"] for sp in left_spans).strip()
-            norm_heading = full_row_text.rstrip(":").lower()
-            has_rule = any(0 <= (ry - y1) <= 10.0 for ry in rule_ys)
-            is_heading = (
-                align != "center"
-                and (
-                    norm_heading in SECTION_HEADINGS
-                    or has_rule
-                    or (full_row_text.isupper() and len(full_row_text) <= 45 and any(c.isalpha() for c in full_row_text))
-                )
-            )
-            gap_top = round(max(0.0, y0 - prev_y1), 1) if prev_y1 is not None else 0.0
-            prev_y1 = y1
-
-            layout_rows.append(
-                {
-                    "page": page_idx,
-                    "align": align,
-                    "is_heading": is_heading,
-                    "has_rule": has_rule or is_heading,
-                    "indent": round(max(0.0, x0 - base_left), 1) if align != "center" else 0.0,
-                    "gap_top": min(14.0, gap_top),
-                    "spans": left_spans,
-                    "right_spans": right_spans,
-                }
-            )
+    finally:
+        doc.close()
 
     return "\n".join(sorted_pages).strip(), layout_rows
 
@@ -790,6 +799,131 @@ def _to_ten_scale(pct_score: float) -> float:
     return round(max(1.0, min(9.9, pct_score / 10.0)), 1)
 
 
+def _compute_truthful_custom_scores(
+    *,
+    profile: Optional[Profile],
+    resume: Resume,
+    tailored_raw_text: str,
+    tailored_skills: List[str],
+    tailored_bullets: List[str],
+    job_title: Optional[str],
+    job_description: str,
+    job_location: Optional[str],
+    job_is_remote: bool,
+    job_min_yoe: int,
+    original_raw_text: Optional[str] = None,
+) -> Tuple[float, float]:
+    """Compute real (before_score, after_score) from compute_job_scores or ATS structure without synthetic boosts."""
+    parsed = resume.parsed_json or {}
+    base_raw = (original_raw_text if original_raw_text is not None else resume.raw_text) or ""
+    base_skills = list(parsed.get("skills", []))
+    base_bullets = list(parsed.get("bullets", []))
+
+    if job_title:
+        before_metrics = compute_job_scores(
+            job_title,
+            job_description,
+            job_location,
+            job_is_remote,
+            job_min_yoe,
+            profile,
+            resume,
+            use_neural=False,
+        )
+        before_pct = float(before_metrics["best_match_score"])
+
+        if (tailored_raw_text or "").strip() == (resume.raw_text or "").strip() and {
+            s.lower() for s in tailored_skills
+        } == {s.lower() for s in base_skills}:
+            after_pct = before_pct
+        else:
+            virtual_resume = Resume(
+                profile_id=resume.profile_id,
+                title=resume.title,
+                file_url=resume.file_url,
+                raw_text=tailored_raw_text,
+                parsed_json={
+                    **parsed,
+                    "skills": tailored_skills,
+                    "bullets": tailored_bullets,
+                },
+            )
+            after_metrics = compute_job_scores(
+                job_title,
+                job_description,
+                job_location,
+                job_is_remote,
+                job_min_yoe,
+                profile,
+                virtual_resume,
+                use_neural=False,
+            )
+            after_pct = float(after_metrics["best_match_score"])
+    else:
+        before_computed = float(
+            compute_ats_structure_score(base_raw, skills=base_skills, bullets=base_bullets)["ats_score"]
+        )
+        stored_ats = parsed.get("ats", {}).get("ats_score")
+        before_pct = float(stored_ats) if stored_ats is not None else before_computed
+
+        if (tailored_raw_text or "").strip() == base_raw.strip() and {
+            s.lower() for s in tailored_skills
+        } == {s.lower() for s in base_skills} and tailored_bullets == base_bullets:
+            after_pct = before_pct
+        else:
+            after_computed = float(
+                compute_ats_structure_score(
+                    tailored_raw_text or base_raw,
+                    skills=tailored_skills,
+                    bullets=tailored_bullets,
+                )["ats_score"]
+            )
+            after_pct = max(0.0, min(99.0, before_pct + (after_computed - before_computed)))
+
+    return _to_ten_scale(before_pct), _to_ten_scale(after_pct)
+
+
+async def _load_cust_scoring_context(
+    db: AsyncSession,
+    current_user: User,
+    cust: CustomizedResume,
+) -> Tuple[Optional[Profile], Optional[Resume], Optional[str], str, Optional[str], bool, int]:
+    """Load candidate profile/resume and target job metadata for truthful customization re-scoring."""
+    profile, active_resume = await MatchingService.get_candidate_context(db, current_user)
+    resume = active_resume
+    if profile and cust.resume_id:
+        r_res = await db.execute(
+            select(Resume).where(Resume.resume_id == cust.resume_id, Resume.profile_id == profile.profile_id)
+        )
+        found_resume = r_res.scalar_one_or_none()
+        if found_resume:
+            resume = found_resume
+    if profile:
+        edu_res = await db.execute(select(Education).where(Education.profile_id == profile.profile_id))
+        setattr(profile, "_education_rows", list(edu_res.scalars().all()))
+
+    job_title: Optional[str] = None
+    job_description = ""
+    job_location: Optional[str] = None
+    job_is_remote = False
+    job_min_yoe = 0
+    if cust.job_id:
+        j_res = await db.execute(
+            select(Job).where(
+                Job.job_id == cust.job_id,
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
+            )
+        )
+        job_obj = j_res.scalar_one_or_none()
+        if job_obj:
+            job_title = job_obj.title
+            job_description = strip_html(job_obj.description or "")
+            job_location = job_obj.location
+            job_is_remote = bool(job_obj.is_remote)
+            job_min_yoe = job_obj.min_yoe or 0
+    return profile, resume, job_title, job_description, job_location, job_is_remote, job_min_yoe
+
+
 @router.post("/customize")
 async def customize_resume(
     payload: CustomizeRequest,
@@ -832,7 +966,10 @@ async def customize_resume(
             j_res = await db.execute(
                 select(Job, Company)
                 .outerjoin(Company, Job.company_id == Company.company_id)
-                .where(Job.job_id == job_uuid)
+                .where(
+                    Job.job_id == job_uuid,
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
+                )
             )
             row = j_res.first()
             if row:
@@ -1127,10 +1264,20 @@ async def create_custom_job_for_customizer(
         db.add(company_obj)
         await db.flush()
 
-    dedup_raw = f"{clean_company.lower()}|{clean_title.lower()}|{clean_location.lower()}|{str(current_user.user_id)[:8]}"
+    dedup_raw = f"{clean_company.lower()}|{clean_title.lower()}|{clean_location.lower()}|{str(current_user.user_id)}"
     dedup_hash = hashlib.md5(dedup_raw.encode("utf-8")).hexdigest()
 
-    existing_job_res = await db.execute(select(Job).where(Job.deduplication_hash == dedup_hash))
+    resolved_yoe = (
+        max(0, min(20, int(payload.min_yoe)))
+        if payload.min_yoe and int(payload.min_yoe) > 0
+        else extract_required_yoe(clean_title, full_description)
+    )
+    existing_job_res = await db.execute(
+        select(Job).where(
+            Job.deduplication_hash == dedup_hash,
+            Job.created_by_user_id == current_user.user_id,
+        )
+    )
     job_obj = existing_job_res.scalar_one_or_none()
     if job_obj:
         job_obj.description = full_description
@@ -1149,6 +1296,7 @@ async def create_custom_job_for_customizer(
             min_yoe=max(0, int(payload.min_yoe or 0)),
             source_url=(payload.source_url or "").strip() or f"https://www.google.com/search?q={clean_company}+{clean_title}",
             source_platform="Custom Job",
+            created_by_user_id=current_user.user_id,
             deduplication_hash=dedup_hash,
             status="ACTIVE",
         )
@@ -1211,7 +1359,11 @@ async def list_custom_jobs_for_customizer(
     q = await db.execute(
         select(Job, Company)
         .outerjoin(Company, Job.company_id == Company.company_id)
-        .where(Job.source_platform == "Custom Job", Job.status == "ACTIVE")
+        .where(
+            Job.source_platform == "Custom Job",
+            Job.status == "ACTIVE",
+            Job.created_by_user_id == current_user.user_id,
+        )
         .order_by(Job.posted_at.desc())
         .limit(20)
     )
@@ -2424,6 +2576,32 @@ def _apply_custom_tweak_logic(
     }
 
 
+async def _get_owned_customized_resume(
+    db: AsyncSession,
+    cust_id: str,
+    current_user: User,
+) -> Tuple[CustomizedResume, Profile]:
+    """Resolve a CustomizedResume owned by current_user via Resume -> Profile join."""
+    try:
+        cust_uuid = uuid.UUID(cust_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid customization ID.")
+
+    res = await db.execute(
+        select(CustomizedResume, Profile)
+        .join(Resume, CustomizedResume.resume_id == Resume.resume_id)
+        .join(Profile, Resume.profile_id == Profile.profile_id)
+        .where(
+            CustomizedResume.cust_id == cust_uuid,
+            Profile.user_id == current_user.user_id,
+        )
+    )
+    row = res.first()
+    if not row:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
+    return row[0], row[1]
+
+
 @router.post("/customized/{cust_id}/tweak")
 async def tweak_customized_resume(
     cust_id: str,
@@ -2432,15 +2610,7 @@ async def tweak_customized_resume(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Apply an in-session AI Rewrite refinement to summary, skills, bullets, raw text, and layout rows."""
-    try:
-        cust_uuid = uuid.UUID(cust_id)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid customization ID.")
-
-    res = await db.execute(select(CustomizedResume).where(CustomizedResume.cust_id == cust_uuid))
-    cust = res.scalar_one_or_none()
-    if not cust:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
+    cust, _ = await _get_owned_customized_resume(db, cust_id, current_user)
 
     non_edit_note = _classify_non_edit_tweak_prompt(
         payload.prompt, payload.job_title, list(payload.skills), list(payload.job_skills)
@@ -2536,6 +2706,43 @@ async def tweak_customized_resume(
     )
 
 
+@router.post("/customized/{cust_id}/rescore")
+async def rescore_customized_resume(
+    cust_id: str,
+    payload: RescoreRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Compute real before/after match scores for live edits inside the customizer."""
+    cust, _ = await _get_owned_customized_resume(db, cust_id, current_user)
+
+    (
+        s_profile,
+        s_resume,
+        s_job_title,
+        s_job_desc,
+        s_job_loc,
+        s_job_remote,
+        s_job_yoe,
+    ) = await _load_cust_scoring_context(db, current_user, cust)
+    if s_resume is None:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Base resume not found.")
+
+    before_score, after_score = _compute_truthful_custom_scores(
+        profile=s_profile,
+        resume=s_resume,
+        tailored_raw_text=payload.raw_text,
+        tailored_skills=list(payload.skills),
+        tailored_bullets=list(payload.bullets),
+        job_title=s_job_title or payload.job_title,
+        job_description=s_job_desc,
+        job_location=s_job_loc,
+        job_is_remote=s_job_remote,
+        job_min_yoe=s_job_yoe,
+    )
+    return standard_success_response({"before_score": before_score, "after_score": after_score})
+
+
 def _render_docx_response(
     cust_id: str,
     candidate_name: str,
@@ -2605,17 +2812,14 @@ async def download_customized_resume(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Stream downloadable ATS-formatted DOCX of the customized resume."""
-    try:
-        cust_uuid = uuid.UUID(cust_id)
-    except ValueError:
-        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid customization ID.")
+    cust, owner_profile = await _get_owned_customized_resume(db, cust_id, current_user)
 
-    res = await db.execute(select(CustomizedResume).where(CustomizedResume.cust_id == cust_uuid))
-    cust = res.scalar_one_or_none()
-    if not cust:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
-
-    r_res = await db.execute(select(Resume).where(Resume.resume_id == cust.resume_id))
+    r_res = await db.execute(
+        select(Resume).where(
+            Resume.resume_id == cust.resume_id,
+            Resume.profile_id == owner_profile.profile_id,
+        )
+    )
     orig_resume = r_res.scalar_one_or_none()
     if orig_resume:
         resolved_path = _resolve_resume_path(orig_resume.file_url)
@@ -2664,16 +2868,16 @@ def _group_paragraph_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
         prev_spans = prev.get("spans", []) if prev else []
         prev_text = "".join(sp.get("text", "") for sp in prev_spans).strip()
         prev_starts_bullet = bool(prev_text and prev_text[0] in bullet_chars)
-        prev_size = float(prev_spans[0].get("size", 9.5)) if prev_spans else 9.5
-        cur_size = float(spans[0].get("size", 9.5)) if spans else 9.5
+        prev_size = _safe_css_pt(prev_spans[0].get("size", 9.5), 9.5, 5.0, 48.0) if prev_spans else 9.5
+        cur_size = _safe_css_pt(spans[0].get("size", 9.5), 9.5, 5.0, 48.0) if spans else 9.5
         prev_all_bold = bool(prev_spans) and all(sp.get("bold") for sp in prev_spans)
         cur_all_bold = bool(spans) and all(sp.get("bold") for sp in spans)
         prev_is_contact = bool("@" in prev_text or "http" in prev_text.lower() or "linkedin" in prev_text.lower())
         cur_is_contact = bool("@" in row_text or "http" in row_text.lower() or ("|" in row_text and len(row_text) < 90))
         prev_is_short_standalone = len(prev_text) < 52 and not prev_starts_bullet and ":" not in prev_text
 
-        prev_ind = float(prev.get("indent", 0.0)) if prev else 0.0
-        cur_ind = float(row.get("indent", 0.0))
+        prev_ind = _safe_css_pt(prev.get("indent", 0.0), 0.0, 0.0, 120.0) if prev else 0.0
+        cur_ind = _safe_css_pt(row.get("indent", 0.0), 0.0, 0.0, 120.0)
         indent_ok = (
             (prev_ind - 2.0 <= cur_ind <= prev_ind + 28.0)
             if prev_starts_bullet
@@ -2693,7 +2897,7 @@ def _group_paragraph_rows(rows: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
             and not cur_is_contact
             and not prev_is_short_standalone
             and indent_ok
-            and float(row.get("gap_top", 0.0)) <= 4.8
+            and _safe_css_pt(row.get("gap_top", 0.0), 0.0, 0.0, 24.0) <= 4.8
             and not starts_bullet
             and not starts_bold_label
         )
@@ -2822,15 +3026,34 @@ def _render_preserved_raw_docx(
     )
 
 
+_HEX_COLOR_RE = re.compile(r"^#[0-9a-fA-F]{3,8}$")
+
+
+def _safe_css_color(value: Any, default: str = "#000000") -> str:
+    raw = str(value or "").strip()
+    return raw if _HEX_COLOR_RE.fullmatch(raw) else default
+
+
+def _safe_css_pt(value: Any, default: float, min_val: float = 0.0, max_val: float = 72.0) -> Optional[float]:
+    try:
+        num = float(value)
+    except (TypeError, ValueError):
+        return default
+    if not math.isfinite(num):
+        return default
+    return max(min_val, min(max_val, num))
+
+
 def _spans_to_html(spans: List[Dict[str, Any]]) -> str:
     parts: List[str] = []
     for sp in spans:
-        txt = html.escape(sp.get("text", ""))
+        txt = html.escape(str(sp.get("text", "")))
         style_bits = []
-        if sp.get("size"):
-            style_bits.append(f"font-size:{sp['size']}pt")
+        if sp.get("size") is not None:
+            safe_size = _safe_css_pt(sp.get("size"), 9.5, min_val=5.0, max_val=48.0)
+            style_bits.append(f"font-size:{safe_size:.1f}pt")
         if sp.get("color"):
-            style_bits.append(f"color:{sp['color']}")
+            style_bits.append(f"color:{_safe_css_color(sp.get('color'))}")
         if sp.get("bold"):
             style_bits.append("font-weight:bold")
         if sp.get("italic"):
@@ -2858,14 +3081,14 @@ def _render_layout_pdf_response(
     if layout_rows:
         for row in _group_paragraph_rows(layout_rows):
             align = row.get("align", "left")
-            indent = float(row.get("indent", 0.0))
-            gap = min(8.0, float(row.get("gap_top", 2.0)))
+            indent = _safe_css_pt(row.get("indent", 0.0), 0.0, min_val=0.0, max_val=120.0) or 0.0
+            gap = min(8.0, _safe_css_pt(row.get("gap_top", 2.0), 2.0, min_val=0.0, max_val=24.0) or 2.0)
             left_html = _spans_to_html(row.get("spans", []))
 
             if row.get("is_heading"):
                 color = "#000000"
                 if row.get("spans") and row["spans"][0].get("color"):
-                    color = row["spans"][0]["color"]
+                    color = _safe_css_color(row["spans"][0]["color"])
                 body_html_parts.append(
                     f'<div style="margin-top:{max(6.0, gap)}pt;margin-bottom:3pt;padding-bottom:2pt;border-bottom:1.5px double {color};">{left_html}</div>'
                 )
@@ -2930,10 +3153,8 @@ async def download_preserved_pdf(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Stream downloadable layout-preserving PDF of the candidate's resume with added skills."""
-    res = await db.execute(select(CustomizedResume).where(CustomizedResume.cust_id == cust_id))
-    cust = res.scalar_one_or_none()
-    if not cust:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
+    cust, _ = await _get_owned_customized_resume(db, cust_id, current_user)
+    _ = cust
 
     return _render_layout_pdf_response(
         cust_id=cust_id,
@@ -2951,13 +3172,15 @@ async def download_edited_customized_resume(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Stream downloadable ATS-formatted DOCX reflecting the user's preserved resume + added skills."""
-    res = await db.execute(select(CustomizedResume).where(CustomizedResume.cust_id == cust_id))
-    cust = res.scalar_one_or_none()
-    if not cust:
-        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Customized resume not found.")
+    cust, owner_profile = await _get_owned_customized_resume(db, cust_id, current_user)
 
     if payload.raw_text and payload.raw_text.strip():
-        r_res = await db.execute(select(Resume).where(Resume.resume_id == cust.resume_id))
+        r_res = await db.execute(
+            select(Resume).where(
+                Resume.resume_id == cust.resume_id,
+                Resume.profile_id == owner_profile.profile_id,
+            )
+        )
         orig_resume = r_res.scalar_one_or_none()
         return _render_preserved_raw_docx(
             cust_id=cust_id,

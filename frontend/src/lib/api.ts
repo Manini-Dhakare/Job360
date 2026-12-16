@@ -14,6 +14,7 @@ export function setStoredToken(token: string | null): void {
     localStorage.setItem("job360_access_token", token);
   } else {
     localStorage.removeItem("job360_access_token");
+    localStorage.removeItem("job360_refresh_token");
     localStorage.removeItem("job360_user");
   }
 }

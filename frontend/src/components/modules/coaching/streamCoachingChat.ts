@@ -1,5 +1,5 @@
 /** SSE streaming client for Career Copilot with automatic token refresh & fallback. */
-import { apiClient } from "@/lib/api-client";
+import { apiClient, refreshAccessToken } from "@/lib/api-client";
 
 export interface StreamChatPayload {
   session_id?: string;
@@ -59,17 +59,9 @@ async function fetchStreamWithAuth(
 
   let resp = await doFetch(getToken());
   if (resp.status === 401 && typeof window !== "undefined") {
-    const refreshResp = await fetch("/api/v1/auth/refresh", {
-      method: "POST",
-      credentials: "include",
-    });
-    if (refreshResp.ok) {
-      const refreshJson = await refreshResp.json().catch(() => null);
-      const nextToken = refreshJson?.data?.access_token;
-      if (nextToken) {
-        localStorage.setItem("job360_access_token", nextToken);
-      }
-      resp = await doFetch(nextToken || getToken());
+    const nextToken = await refreshAccessToken();
+    if (nextToken) {
+      resp = await doFetch(nextToken);
     }
   }
   return resp;

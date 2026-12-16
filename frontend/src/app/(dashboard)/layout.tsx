@@ -23,11 +23,7 @@ export default function DashboardLayout({
   useEffect(() => {
     let active = true;
     const verifyAuth = async () => {
-      if (
-        typeof window !== "undefined" &&
-        !getStoredToken() &&
-        !localStorage.getItem("job360_refresh_token")
-      ) {
+      if (typeof window !== "undefined" && !getStoredToken()) {
         setUser(null);
         if (active) {
           router.replace(`/login?next=${encodeURIComponent(pathname || "/explore")}`);

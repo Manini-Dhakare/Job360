@@ -8,6 +8,7 @@ from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.validators import read_upload_bounded, sanitize_upload_filename
 from app.modules.auth.models import User
 from app.modules.profiles.models import Education, Experience, Profile
 from app.modules.profiles.resume_autofill import extract_profile_from_resume_text
@@ -326,14 +327,9 @@ class ProfileService:
         db: AsyncSession, user: User, file: UploadFile, replace: bool = False
     ) -> Dict[str, Any]:
         """Parse an uploaded PDF/DOCX resume and autofill profile, education, experience, and skills."""
-        content = await file.read()
-        if len(content) > MAX_RESUME_BYTES:
-            raise HTTPException(
-                status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
-                detail="Resume file must be under 10 MB.",
-            )
+        content = await read_upload_bounded(file, MAX_RESUME_BYTES, label="Resume file")
 
-        filename = file.filename or "resume.pdf"
+        filename = sanitize_upload_filename(file.filename, default="resume.pdf")
         parsed = parse_resume_bytes(filename, content)
         extracted = await extract_profile_from_resume_text(
             parsed["raw_text"],
@@ -471,8 +467,10 @@ class ProfileService:
         )
         upload_dir = Path("uploads") / str(user.user_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
-        stored_name = f"{uuid.uuid4().hex}_{Path(filename).name}"
+        stored_name = f"{uuid.uuid4().hex}_{filename}"
         file_path = upload_dir / stored_name
+        if not file_path.resolve().is_relative_to(upload_dir.resolve()):
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
         file_path.write_bytes(content)
 
         resume_record = Resume(

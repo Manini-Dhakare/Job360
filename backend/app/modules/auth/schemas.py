@@ -10,10 +10,9 @@ class UserRegisterRequest(BaseModel):
     password: str = Field(..., min_length=6, max_length=128)
     confirm_password: Optional[str] = None
     full_name: Optional[str] = None
-    phone: Optional[str] = Field(default=None, max_length=50)
+    phone: Optional[str] = None
     privacy_policy_accepted: bool = False
     employer_discoverable: bool = False
-    role: str = "CANDIDATE"
 
     @field_validator("phone")
     @classmethod

@@ -2,6 +2,7 @@ export type UserRole = "CANDIDATE" | "ADMIN";
 
 export interface User {
   user_id: string;
+  student_reg_id?: string | null;
   email: string;
   role: UserRole;
   status: "ACTIVE" | "INACTIVE" | "BANNED";

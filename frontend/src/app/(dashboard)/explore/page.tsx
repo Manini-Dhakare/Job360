@@ -27,8 +27,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { useUserStore } from "@/stores/user-store";
-import { formatPostedTimestamp } from "@/lib/utils";
+import { formatPostedTimestamp, safeExternalUrl } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
 import { Button } from "@/components/ui/Button";
@@ -447,7 +446,10 @@ export default function ExplorePage() {
     };
     if (typeof window !== "undefined") {
       window.localStorage.setItem(PENDING_APPLY_STORAGE_KEY, JSON.stringify(payload));
-      window.open(job.source_url, "_blank", "noopener,noreferrer");
+      const safeUrl = safeExternalUrl(job.source_url);
+      if (safeUrl) {
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
+      }
     }
   };
 

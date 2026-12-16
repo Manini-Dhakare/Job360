@@ -28,23 +28,41 @@ def get_password_hash(password: str) -> str:
     return pwd_context.hash(password)
 
 
-def create_access_token(subject: str | Any, expires_delta: Optional[timedelta] = None) -> str:
+def create_access_token(
+    subject: str | Any,
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 1,
+) -> str:
     """Generate JWT Access Token."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(minutes=settings.ACCESS_TOKEN_EXPIRE_MINUTES)
-    to_encode: Dict[str, Any] = {"exp": expire, "sub": str(subject), "type": "access"}
+    to_encode: Dict[str, Any] = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "access",
+        "ver": int(token_version),
+    }
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
-def create_refresh_token(subject: str | Any, expires_delta: Optional[timedelta] = None) -> str:
+def create_refresh_token(
+    subject: str | Any,
+    expires_delta: Optional[timedelta] = None,
+    token_version: int = 1,
+) -> str:
     """Generate JWT Refresh Token."""
     if expires_delta:
         expire = datetime.now(timezone.utc) + expires_delta
     else:
         expire = datetime.now(timezone.utc) + timedelta(days=settings.REFRESH_TOKEN_EXPIRE_DAYS)
-    to_encode: Dict[str, Any] = {"exp": expire, "sub": str(subject), "type": "refresh"}
+    to_encode: Dict[str, Any] = {
+        "exp": expire,
+        "sub": str(subject),
+        "type": "refresh",
+        "ver": int(token_version),
+    }
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
 
@@ -90,4 +108,19 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="User account not found or inactive.",
         )
+    if int(payload.get("ver", 1)) != int(getattr(user, "token_version", 1) or 1):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session has been revoked. Please sign in again.",
+        )
     return user
+
+
+async def require_admin(current_user=Depends(get_current_user)):
+    """Enforce ADMIN role on administrative endpoints."""
+    if getattr(current_user, "role", None) != "ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Administrator privileges required.",
+        )
+    return current_user

@@ -9,6 +9,11 @@ from docx import Document
 from fastapi import HTTPException, UploadFile, status
 
 from app.ai.groq_client import transcribe_groq_audio
+from app.common.validators import (
+    read_upload_bounded,
+    sanitize_upload_filename,
+    validate_document_magic_bytes,
+)
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_EXTRACTED_CHARS = 6000
@@ -47,7 +52,7 @@ def _decode_plain_text(content: bytes) -> str:
 
 async def parse_coaching_attachment(file: UploadFile) -> Dict[str, Any]:
     """Validate and extract bounded text from an uploaded document or audio file."""
-    filename = (file.filename or "attachment").strip() or "attachment"
+    filename = sanitize_upload_filename(file.filename, default="attachment")
     ext = Path(filename).suffix.lower()
 
     if ext not in DOC_EXTENSIONS and ext not in AUDIO_EXTENSIONS:
@@ -56,16 +61,11 @@ async def parse_coaching_attachment(file: UploadFile) -> Dict[str, Any]:
             detail="Unsupported file type. Upload PDF, DOCX, TXT, MD, or audio (MP3, WAV, M4A, WEBM).",
         )
 
-    content = await file.read()
+    content = await read_upload_bounded(file, MAX_ATTACHMENT_BYTES, label="Attachment")
     if not content:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Uploaded file is empty.",
-        )
-    if len(content) > MAX_ATTACHMENT_BYTES:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail="File exceeds 10 MB limit.",
         )
 
     if ext in AUDIO_EXTENSIONS:
@@ -80,6 +80,8 @@ async def parse_coaching_attachment(file: UploadFile) -> Dict[str, Any]:
         extracted = ftfy.fix_text(transcript).strip()
         file_type = "audio"
     else:
+        if ext in (".pdf", ".docx"):
+            validate_document_magic_bytes(ext, content)
         try:
             if ext == ".pdf":
                 raw = _extract_pdf_text(content)
