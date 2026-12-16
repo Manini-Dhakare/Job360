@@ -2706,6 +2706,13 @@ async def tweak_customized_resume(
     )
 
 
+class RescoreRequest(BaseModel):
+    raw_text: str = ""
+    skills: List[str] = []
+    bullets: List[str] = []
+    job_title: Optional[str] = None
+
+
 @router.post("/customized/{cust_id}/rescore")
 async def rescore_customized_resume(
     cust_id: str,

@@ -19,7 +19,7 @@ from app.modules.agent.router import router as agent_router
 from app.modules.coaching.router import router as coaching_router
 from app.modules.interview.router import router as interview_router
 from app.modules.mock_interview.router import router as mock_interview_router
-from app.modules.admin.router import router as admin_router
+from app.modules.admin.router import auth_router as admin_auth_router, router as admin_router
 
 api_v1_router = APIRouter()
 
@@ -46,4 +46,5 @@ api_v1_router.include_router(interview_router, prefix="/interview", tags=["Modul
 api_v1_router.include_router(mock_interview_router, prefix="/mock-interview", tags=["Module 8B: Student Mock Interview Studio"])
 
 # Platform Governance
+api_v1_router.include_router(admin_auth_router, prefix="/admin", tags=["Module 9: Admin Governance"])
 api_v1_router.include_router(admin_router, prefix="/admin", tags=["Module 9: Admin Governance"])
