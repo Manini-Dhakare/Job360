@@ -28,7 +28,6 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { useUserStore } from "@/stores/user-store";
 import { formatPostedTimestamp, safeExternalUrl } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
@@ -60,16 +59,11 @@ interface ExploreJob {
   salary_max?: number | null;
   description: string;
   posted_at?: string;
-  application_deadline?: string | null;
-  application_status?: "OPEN" | "CLOSED" | "UNVERIFIED";
-  status_verified?: boolean;
-  status_label?: string;
-  has_resume?: boolean;
   is_saved: boolean;
-  best_match_score: number | null;
-  job_match_score: number | null;
-  resume_match_score: number | null;
-  ats_score: number | null;
+  best_match_score: number;
+  job_match_score: number;
+  resume_match_score: number;
+  ats_score: number;
   matched_skills: string[];
   missing_skills: string[];
 }
@@ -100,7 +94,6 @@ export default function ExplorePage() {
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(true);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
-  const [hasResume, setHasResume] = useState<boolean>(true);
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -222,7 +215,6 @@ export default function ExplorePage() {
       const payload = res.data.data || {};
       const list: ExploreJob[] = payload.jobs || [];
       const roles: string[] = payload.target_roles || [];
-      setHasResume(payload.has_resume ?? true);
       setTargetRoles(roles);
       setTotalJobs(payload.total ?? list.length);
       setTotalPages(payload.total_pages ?? 1);
@@ -280,29 +272,11 @@ export default function ExplorePage() {
 
   const handleSyncLive = async () => {
     setSyncing(true);
-    const syncParams: Record<string, string> = {};
-    if (query.trim()) syncParams.query = query.trim();
-    if (location.trim()) syncParams.location = location.trim();
-
-    const runSync = () =>
-      apiClient.post("/jobs/sync", null, {
-        params: Object.keys(syncParams).length ? syncParams : undefined,
-        timeout: 30000,
-      });
-
     try {
-      let res;
-      try {
-        res = await runSync();
-      } catch (firstErr: unknown) {
-        const errObj = firstErr as { response?: { status?: number }; code?: string };
-        const status = errObj?.response?.status;
-        if (!status || status >= 500 || errObj?.code === "ECONNABORTED") {
-          res = await runSync();
-        } else {
-          throw firstErr;
-        }
-      }
+      const syncParams = query.trim() ? { query: query.trim() } : undefined;
+      const res = await apiClient.post("/jobs/sync", null, {
+        params: syncParams,
+      });
       const inserted = res.data?.data?.inserted ?? 0;
       await fetchJobs();
       setTrackMessage({
@@ -312,24 +286,9 @@ export default function ExplorePage() {
             : "India portals are up to date — no new duplicates added.",
       });
       setTimeout(() => setTrackMessage(null), 4000);
-    } catch (err: unknown) {
-      const axiosErr = err as {
-        response?: { status?: number; data?: { detail?: string; message?: string } };
-        code?: string;
-        message?: string;
-      };
-      const status = axiosErr?.response?.status;
-      const detail = axiosErr?.response?.data?.detail || axiosErr?.response?.data?.message;
-      let errText = "Unable to reach the backend server. Please verify the backend is running.";
-      if (axiosErr?.response) {
-        errText = detail
-          ? `Sync failed (${status}): ${detail}`
-          : `Sync failed (${status ?? "error"}): ${axiosErr.message || "Unexpected server error."}`;
-      } else if (axiosErr?.code === "ECONNABORTED" || /timeout/i.test(axiosErr?.message || "")) {
-        errText = "Job sync timed out while waiting for external portals. Please try again.";
-      }
+    } catch {
       setTrackMessage({
-        text: errText,
+        text: "Failed to sync live jobs. Make sure the backend server is running on port 8000.",
         isError: true,
       });
     } finally {
@@ -781,23 +740,6 @@ export default function ExplorePage() {
         </div>
       )}
 
-      {!loading && !hasResume && (
-        <div className="p-3.5 rounded-xl border border-amber-200 bg-amber-50 text-amber-900 text-sm flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2">
-            <AlertCircle className="w-4 h-4 text-amber-700 shrink-0" />
-            <span>
-              Upload your resume to unlock personalized <strong>Match %</strong> and <strong>ATS compatibility</strong> scores.
-            </span>
-          </div>
-          <Link
-            href="/resumes"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-amber-700 text-white text-xs font-semibold hover:bg-amber-800 transition"
-          >
-            Upload Resume
-          </Link>
-        </div>
-      )}
-
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {[1, 2, 3, 4, 5, 6].map((n) => (
@@ -926,26 +868,7 @@ export default function ExplorePage() {
                       }`}
                     >
                       <div className="flex flex-wrap items-center gap-1.5">
-                        {hasResume && job.best_match_score !== null ? (
-                          <MatchScorePill score={job.best_match_score} />
-                        ) : (
-                          <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-semibold bg-amber-50 text-amber-800 border border-amber-200">
-                            Upload Resume for Match %
-                          </span>
-                        )}
-                        {job.application_status === "CLOSED" ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-rose-50 text-rose-700 border border-rose-200">
-                            Closed
-                          </span>
-                        ) : job.application_status === "OPEN" && job.application_deadline ? (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                            Deadline: {new Date(job.application_deadline).toLocaleDateString()}
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center px-2 py-0.5 rounded-full text-[11px] font-semibold bg-slate-100 text-slate-600 border border-slate-200">
-                            Status Unverified
-                          </span>
-                        )}
+                        <MatchScorePill score={job.best_match_score} />
                         {isApplied && (
                           <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200">
                             <CheckCircle2 className="w-3 h-3" />

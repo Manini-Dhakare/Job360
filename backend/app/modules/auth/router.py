@@ -161,20 +161,6 @@ async def logout(
     return standard_success_response({"logged_out": True})
 
 
-@router.delete("/me")
-async def delete_me(
-    response: Response,
-    current_user: User = Depends(get_current_user),
-    db: AsyncSession = Depends(get_db_session),
-):
-    """Permanently delete the authenticated user's account and clear auth cookies."""
-    result = await AuthService.delete_account(db, current_user)
-    is_prod = settings.ENVIRONMENT.lower() == "production"
-    response.delete_cookie("access_token", httponly=True, samesite="lax", secure=is_prod)
-    response.delete_cookie("refresh_token", httponly=True, samesite="lax", secure=is_prod)
-    return standard_success_response(result)
-
-
 @router.get("/me")
 async def get_me(
     current_user: User = Depends(get_current_user),
