@@ -49,3 +49,4 @@ api_v1_router.include_router(mock_interview_router, prefix="/mock-interview", ta
 # Platform Governance
 api_v1_router.include_router(admin_auth_router, prefix="/admin", tags=["Module 9: Admin Governance"])
 api_v1_router.include_router(admin_router, prefix="/admin", tags=["Module 9: Admin Governance"])
+api_v1_router.include_router(lwd_router, prefix="/lwd", tags=["Module 13: LWD Integration Bridge"])
