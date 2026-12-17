@@ -1,7 +1,8 @@
 """Job Exploration & Ingestion Router (Developer Squad 3)"""
 from typing import Optional
+import uuid
 from fastapi import APIRouter, Depends, HTTPException, Query, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
@@ -73,11 +74,18 @@ async def get_job_detail(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Retrieve full job description and ATS/Best Match breakdown."""
+    try:
+        job_uuid = uuid.UUID(job_id)
+    except ValueError:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.")
     res = await db.execute(
         select(Job, Company, JobSource)
         .outerjoin(Company, Job.company_id == Company.company_id)
         .outerjoin(JobSource, Job.source_id == JobSource.source_id)
-        .where(Job.job_id == job_id)
+        .where(
+            Job.job_id == job_uuid,
+            or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
+        )
     )
     row = res.first()
     if not row:

@@ -668,6 +668,9 @@ class JobService:
         db: AsyncSession,
         location: Optional[str],
         remote: Optional[bool],
+        query: Optional[str] = None,
+        source_filter: Optional[str] = None,
+        user_id: Optional[Any] = None,
     ):
         stmt = (
             select(Job, Company, JobSource)
@@ -675,6 +678,10 @@ class JobService:
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
             .where(Job.status == "ACTIVE")
         )
+        if user_id is not None:
+            stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
+        else:
+            stmt = stmt.where(Job.created_by_user_id.is_(None))
         if remote is True:
             stmt = stmt.where(Job.is_remote.is_(True))
         if location and location.strip():
@@ -737,7 +744,9 @@ class JobService:
                 matched.append((job, company_name, source_name))
             return matched
 
-        rows = await JobService._fetch_candidate_rows(db, location, remote)
+        rows = await JobService._fetch_candidate_rows(
+            db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+        )
         filtered = _filter_rows(rows)
 
         auto_synced = 0
@@ -745,7 +754,22 @@ class JobService:
             sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
-                rows = await JobService._fetch_candidate_rows(db, location, remote)
+                cat_fp = await _catalog_fingerprint(db)
+                cache_key = (
+                    cand_fp,
+                    cat_fp,
+                    q_low,
+                    tuple(loc_terms),
+                    bool(remote) if remote is not None else None,
+                    src_low,
+                    min_score_val,
+                    sort_by,
+                    bool(india_only),
+                    bool(match_roles),
+                )
+                rows = await JobService._fetch_candidate_rows(
+                    db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+                )
                 filtered = _filter_rows(rows)
 
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))

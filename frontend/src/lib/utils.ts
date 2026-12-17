@@ -71,3 +71,22 @@ export function formatPostedTimestamp(iso?: string | null): string {
   }
   return `${dayDate}, ${timeStr}`;
 }
+
+/**
+ * Validate external URLs to allow only http(s) links and block javascript:/data: XSS schemes.
+ */
+export function safeExternalUrl(raw?: string | null): string | undefined {
+  if (!raw) return undefined;
+  const trimmed = raw.trim();
+  if (!trimmed) return undefined;
+  const normalized = /^www\./i.test(trimmed) ? `https://${trimmed}` : trimmed;
+  try {
+    const parsed = new URL(normalized);
+    if (parsed.protocol === "http:" || parsed.protocol === "https:") {
+      return parsed.href;
+    }
+  } catch {
+    return undefined;
+  }
+  return undefined;
+}

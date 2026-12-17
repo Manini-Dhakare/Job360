@@ -35,6 +35,9 @@ async def update_current_profile(
 ):
     """Update personal info, job preferences, skills, or equal employment attributes."""
     data = await ProfileService.update_profile(db, current_user, payload)
+    from app.modules.lwd.service import notify_lwd_candidate_updated
+
+    await notify_lwd_candidate_updated(db, str(current_user.user_id))
     return standard_success_response(data)
 
 

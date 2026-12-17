@@ -25,6 +25,15 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { safeExternalUrl } from "@/lib/utils";
+import {
+  COUNTRY_CODES,
+  DEFAULT_COUNTRY_ISO,
+  getDialCodeForIso,
+  isValidTenDigitPhone,
+  parsePhoneWithCountryCode,
+  sanitizePhoneDigits,
+} from "@/constants/country-codes";
 import { INDIAN_LOCATIONS, JOB_FUNCTION_GROUPS } from "@/constants/job-options";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
@@ -72,6 +81,8 @@ interface ProfileData {
   remote_pref: "REMOTE" | "HYBRID" | "ONSITE";
   skills: string[];
   equal_employment: Record<string, string>;
+  privacy_policy_accepted?: boolean;
+  employer_discoverable?: boolean;
   completeness: number;
   education: EducationItem[];
   experience: ExperienceItem[];
@@ -119,7 +130,9 @@ export default function ProfilePage() {
   // Personal edit modal
   const [editingPersonal, setEditingPersonal] = useState(false);
   const [fullName, setFullName] = useState("");
+  const [countryIso, setCountryIso] = useState(DEFAULT_COUNTRY_ISO);
   const [phone, setPhone] = useState("");
+  const [phoneError, setPhoneError] = useState("");
   const [linkedinUrl, setLinkedinUrl] = useState("");
   const [headline, setHeadline] = useState("");
   const [bio, setBio] = useState("");
@@ -164,13 +177,14 @@ export default function ProfilePage() {
   const [skillInput, setSkillInput] = useState("");
   const [skillsList, setSkillsList] = useState<string[]>([]);
 
-  // Equal Employment state
+  // Equal Employment & Privacy state
   const [eeo, setEeo] = useState<Record<string, string>>({
     work_authorization: "Authorized to work in India",
     gender: "Prefer not to say",
     veteran_status: "Prefer not to say",
     disability_status: "Prefer not to say",
   });
+  const [employerDiscoverable, setEmployerDiscoverable] = useState(false);
 
   // Active resume state
   const [activeResume, setActiveResume] = useState<{
@@ -187,7 +201,9 @@ export default function ProfilePage() {
   const hydrateState = (data: ProfileData) => {
     setProfile(data);
     setFullName(data.full_name || "");
-    setPhone(data.phone || "");
+    const parsedPhone = parsePhoneWithCountryCode(data.phone);
+    setCountryIso(parsedPhone.countryIso);
+    setPhone(parsedPhone.localNumber);
     setLinkedinUrl(data.linkedin_url || "");
     setHeadline(data.headline || "");
     setBio(data.bio || "");
@@ -214,6 +230,7 @@ export default function ProfilePage() {
       disability_status:
         data.equal_employment?.disability_status || "Prefer not to say",
     });
+    setEmployerDiscoverable(Boolean(data.employer_discoverable));
   };
 
   const loadProfile = async () => {
@@ -331,13 +348,30 @@ export default function ProfilePage() {
     setTimeout(() => setBanner(null), 5000);
   };
 
+  const openEditPersonal = () => {
+    const parsedPhone = parsePhoneWithCountryCode(profile?.phone);
+    setCountryIso(parsedPhone.countryIso);
+    setPhone(parsedPhone.localNumber);
+    setPhoneError("");
+    setEditingPersonal(true);
+  };
+
   const handleSavePersonal = async (e: React.FormEvent) => {
     e.preventDefault();
+    const cleanedPhone = phone.trim();
+    if (cleanedPhone && !isValidTenDigitPhone(cleanedPhone)) {
+      setPhoneError("Enter a valid 10-digit mobile number (digits only).");
+      return;
+    }
+    const formattedPhone = cleanedPhone
+      ? `${getDialCodeForIso(countryIso)} ${cleanedPhone}`
+      : "";
+    setPhoneError("");
     setSaving(true);
     try {
       const res = await apiClient.put("/profiles/me", {
         full_name: fullName,
-        phone,
+        phone: formattedPhone,
         linkedin_url: linkedinUrl,
         headline,
         bio,
@@ -345,8 +379,19 @@ export default function ProfilePage() {
       hydrateState(res.data.data);
       setEditingPersonal(false);
       showSuccess("Personal details updated.");
-    } catch {
-      setBanner({ text: "Failed to save personal details.", isError: true });
+    } catch (err: any) {
+      const detail = err?.response?.data?.detail;
+      const msg =
+        Array.isArray(detail) && detail[0]?.msg
+          ? String(detail[0].msg)
+          : typeof detail === "string"
+            ? detail
+            : "Failed to save personal details.";
+      if (msg.toLowerCase().includes("mobile") || msg.toLowerCase().includes("phone")) {
+        setPhoneError(msg);
+      } else {
+        setBanner({ text: msg, isError: true });
+      }
     } finally {
       setSaving(false);
     }
@@ -591,12 +636,13 @@ export default function ProfilePage() {
     try {
       const res = await apiClient.put("/profiles/me", {
         equal_employment: eeo,
+        employer_discoverable: employerDiscoverable,
       });
       hydrateState(res.data.data);
       if (res.data?.data?.active_resume) {
         setActiveResume(res.data.data.active_resume);
       }
-      showSuccess("Equal employment preferences saved.");
+      showSuccess("Privacy & equal employment preferences saved.");
     } catch {
       setBanner({ text: "Failed to save preferences.", isError: true });
     } finally {
@@ -608,7 +654,7 @@ export default function ProfilePage() {
     if (!profile) return;
     if (!profile.full_name || !profile.phone || !profile.linkedin_url) {
       setActiveTab("personal");
-      setEditingPersonal(true);
+      openEditPersonal();
     } else if (profile.education.length === 0) {
       setActiveTab("education");
       openAddEducation();
@@ -773,10 +819,10 @@ export default function ProfilePage() {
                       )}
                     </div>
 
-                    {profile?.linkedin_url && (
+                    {profile?.linkedin_url && safeExternalUrl(profile.linkedin_url) && (
                       <div>
                         <a
-                          href={profile.linkedin_url}
+                          href={safeExternalUrl(profile.linkedin_url)}
                           target="_blank"
                           rel="noreferrer"
                           className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-slate-100 hover:bg-slate-200/70 text-xs font-medium text-brand-slate transition"
@@ -793,7 +839,7 @@ export default function ProfilePage() {
 
                   <button
                     type="button"
-                    onClick={() => setEditingPersonal(true)}
+                    onClick={openEditPersonal}
                     className="p-2 rounded-xl text-slate-500 hover:text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
                     aria-label="Edit personal details"
                   >
@@ -1535,6 +1581,25 @@ export default function ProfilePage() {
                 </div>
               </div>
 
+              <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4">
+                <label className="flex items-start gap-3 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={employerDiscoverable}
+                    onChange={(e) => setEmployerDiscoverable(e.target.checked)}
+                    className="mt-0.5 h-4 w-4 rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo cursor-pointer shrink-0"
+                  />
+                  <div>
+                    <p className="text-xs font-bold text-brand-slate">
+                      Employer Discoverability (Verified Employers Only)
+                    </p>
+                    <p className="text-[11px] text-brand-muted mt-0.5 leading-relaxed">
+                      Allow verified employers to discover your searchable profile. Your contact information remains protected until authorized, and you can opt out at any time.
+                    </p>
+                  </div>
+                </label>
+              </div>
+
               <div className="flex justify-end pt-2">
                 <Button type="button" loading={saving} onClick={handleSaveEeo}>
                   Save Preferences
@@ -1631,31 +1696,62 @@ export default function ProfilePage() {
                   className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
                 />
               </div>
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div>
-                  <label className="text-xs font-bold text-brand-slate block mb-1">
-                    Phone Number
-                  </label>
+              <div>
+                <label className="text-xs font-bold text-brand-slate block mb-1">
+                  Phone Number
+                </label>
+                <div className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+                  <select
+                    aria-label="Country code"
+                    value={countryIso}
+                    onChange={(e) => {
+                      setCountryIso(e.target.value);
+                      if (phoneError) setPhoneError("");
+                    }}
+                    className="sm:col-span-5 w-full px-3 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                  >
+                    {COUNTRY_CODES.map((c) => (
+                      <option key={c.iso} value={c.iso}>
+                        {c.name} ({c.dialCode})
+                      </option>
+                    ))}
+                  </select>
                   <input
-                    type="text"
+                    type="tel"
+                    inputMode="numeric"
+                    maxLength={10}
                     value={phone}
-                    onChange={(e) => setPhone(e.target.value)}
-                    placeholder="e.g. +91 9876543210"
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                    onChange={(e) => {
+                      setPhone(sanitizePhoneDigits(e.target.value));
+                      if (phoneError) setPhoneError("");
+                    }}
+                    placeholder="e.g. 9876543210"
+                    className={`sm:col-span-7 w-full px-3.5 py-2.5 rounded-xl border text-sm ${
+                      phoneError ? "border-rose-400 focus:outline-rose-500" : "border-slate-200"
+                    }`}
                   />
                 </div>
-                <div>
-                  <label className="text-xs font-bold text-brand-slate block mb-1">
-                    LinkedIn URL
-                  </label>
-                  <input
-                    type="url"
-                    value={linkedinUrl}
-                    onChange={(e) => setLinkedinUrl(e.target.value)}
-                    placeholder="https://www.linkedin.com/in/..."
-                    className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
-                  />
-                </div>
+                {phoneError ? (
+                  <p className="text-[11px] font-medium text-rose-600 mt-1">
+                    {phoneError}
+                  </p>
+                ) : (
+                  <p className="text-[11px] text-brand-muted mt-1">
+                    Select country code and enter 10-digit mobile number (numbers only)
+                  </p>
+                )}
+              </div>
+              <div>
+                <label className="text-xs font-bold text-brand-slate block mb-1">
+                  LinkedIn URL
+                </label>
+                <input
+                  type="url"
+                  value={linkedinUrl}
+                  onChange={(e) => setLinkedinUrl(e.target.value)}
+                  placeholder="https://www.linkedin.com/in/..."
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm"
+                />
               </div>
               <div>
                 <label className="text-xs font-bold text-brand-slate block mb-1">

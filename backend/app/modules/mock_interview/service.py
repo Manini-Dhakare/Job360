@@ -12,6 +12,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.groq_client import generate_groq_completion
+from app.common.validators import read_upload_bounded, sanitize_upload_filename
 from app.core.logging import logger
 from app.modules.auth.models import User
 from app.modules.mock_interview.models import MockInterviewAnswer, MockInterviewSession
@@ -702,13 +703,11 @@ class MockInterviewService:
 
     @staticmethod
     async def parse_document(file: UploadFile) -> Dict[str, Any]:
-        content = await file.read()
+        content = await read_upload_bounded(file, MAX_RESUME_BYTES, label="Document")
         if not content:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Uploaded file is empty.")
-        if len(content) > MAX_RESUME_BYTES:
-            raise HTTPException(status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE, detail="File must be under 10 MB.")
 
-        filename = file.filename or "document.pdf"
+        filename = sanitize_upload_filename(file.filename, default="document.pdf")
         lower_name = filename.lower()
         if lower_name.endswith(".txt"):
             try:
