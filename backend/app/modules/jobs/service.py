@@ -6,7 +6,9 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select, update
+from urllib.parse import urlparse
+
+from sqlalchemy import or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -15,10 +17,54 @@ from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, s
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
 from app.modules.matching.service import MatchingService, compute_job_scores
 
+_JOBS_SCHEMA_CHECKED = False
 
-def make_dedup_hash(company: str, title: str, location: str) -> str:
-    raw = f"{company.strip().lower()}|{title.strip().lower()}|{location.strip().lower()}"
+
+def _normalize_company_name(company: str) -> str:
+    cleaned = re.sub(r"\b(pvt\.?|private|ltd\.?|limited|inc\.?|llc|llp|corp\.?)\b", "", (company or "").lower())
+    return re.sub(r"[^a-z0-9]+", " ", cleaned).strip()
+
+
+def _normalize_url_key(url: str) -> str:
+    if not url:
+        return ""
+    try:
+        p = urlparse(url.strip())
+        return f"{p.netloc.lower()}{p.path.rstrip('/').lower()}"
+    except Exception:
+        return ""
+
+
+def make_dedup_hash(company: str, title: str, location: str, source_url: str = "") -> str:
+    comp_norm = _normalize_company_name(company) or company.strip().lower()
+    title_norm = re.sub(r"\s+", " ", (title or "").strip().lower())
+    loc_norm = re.sub(r"\s+", " ", (location or "").strip().lower().split(",")[0])
+    url_key = _normalize_url_key(source_url)
+    raw = f"{comp_norm}|{title_norm}|{loc_norm}|{url_key}" if url_key else f"{comp_norm}|{title_norm}|{loc_norm}"
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
+
+
+def evaluate_application_status(job: Job, now: Optional[datetime] = None) -> Dict[str, Any]:
+    """Verify whether a job is OPEN, CLOSED (deadline passed), or UNVERIFIED (no deadline)."""
+    ref = now or datetime.utcnow()
+    deadline = getattr(job, "application_deadline", None)
+    if job.status == "CLOSED" or (deadline is not None and deadline < ref):
+        return {
+            "application_status": "CLOSED",
+            "status_verified": True,
+            "status_label": "Closed (Deadline Passed)" if deadline is not None and deadline < ref else "Closed",
+        }
+    if deadline is not None and deadline >= ref:
+        return {
+            "application_status": "OPEN",
+            "status_verified": True,
+            "status_label": "Open",
+        }
+    return {
+        "application_status": "UNVERIFIED",
+        "status_verified": False,
+        "status_label": "Status Unverified",
+    }
 
 
 ROLE_KEYWORDS_MAP: Dict[str, Tuple[str, ...]] = {
@@ -503,15 +549,31 @@ class JobService:
     """Service layer for multi-portal & company career portal job aggregation."""
 
     @staticmethod
+    async def _ensure_jobs_schema(db: AsyncSession) -> None:
+        """Safely add application_deadline column on existing SQLite DBs if missing."""
+        global _JOBS_SCHEMA_CHECKED
+        if _JOBS_SCHEMA_CHECKED:
+            return
+        _JOBS_SCHEMA_CHECKED = True
+        try:
+            await db.execute(text("ALTER TABLE jobs ADD COLUMN application_deadline DATETIME"))
+            await db.commit()
+        except Exception:
+            await db.rollback()
+
+    @staticmethod
     async def expire_stale_jobs(db: AsyncSession, days: int = 90) -> int:
-        """Close active listings not posted or synced within `days` so active jobs stay visible."""
-        cutoff = datetime.utcnow() - timedelta(days=days)
+        """Close active listings past their application_deadline or not synced within `days`."""
+        now = datetime.utcnow()
+        cutoff = now - timedelta(days=days)
         res = await db.execute(
             update(Job)
             .where(
                 Job.status == "ACTIVE",
-                Job.posted_at < cutoff,
-                or_(Job.synced_at.is_(None), Job.synced_at < cutoff),
+                or_(
+                    Job.application_deadline < now,
+                    (Job.posted_at < cutoff) & or_(Job.synced_at.is_(None), Job.synced_at < cutoff),
+                ),
             )
             .values(status="CLOSED")
         )
@@ -583,8 +645,10 @@ class JobService:
         db: AsyncSession,
         query: str = "Software Engineer",
         extra_queries: Optional[List[str]] = None,
+        location: Optional[str] = None,
     ) -> int:
         """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Adzuna India, and Jooble."""
+        await JobService._ensure_jobs_schema(db)
         jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
         adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
         adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
@@ -606,6 +670,7 @@ class JobService:
                 adzuna_app_id=adzuna_id,
                 adzuna_app_key=adzuna_key,
                 jooble_key=jooble_key,
+                location=location,
             )
             items_to_insert.extend(batch)
             if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
@@ -613,6 +678,7 @@ class JobService:
 
         inserted = 0
         seen_hashes: set[str] = set()
+        now = datetime.utcnow()
         for item in items_to_insert:
             loc = item.get("location") or ""
             title = item.get("title") or ""
@@ -620,9 +686,14 @@ class JobService:
             if not is_india_job(loc, title, desc):
                 continue
 
-            d_hash = make_dedup_hash(item["company"], title, loc)
+            deadline = item.get("application_deadline")
+            if deadline is not None and deadline < now:
+                continue
+
+            d_hash = make_dedup_hash(item["company"], title, loc, item.get("source_url") or "")
             if d_hash in seen_hashes:
                 continue
+            seen_hashes.add(d_hash)
             dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
             if dup.scalar_one_or_none():
                 seen_hashes.add(d_hash)
@@ -647,8 +718,9 @@ class JobService:
                     source_platform=item["source_name"][:100],
                     deduplication_hash=d_hash,
                     status="ACTIVE",
-                    posted_at=item.get("posted_at") or datetime.utcnow(),
-                    synced_at=datetime.utcnow(),
+                    posted_at=item.get("posted_at") or now,
+                    application_deadline=deadline,
+                    synced_at=now,
                 )
             )
             inserted += 1
@@ -714,8 +786,16 @@ class JobService:
             _LAST_EXPIRY_RUN = now
             await JobService.expire_stale_jobs(db, days=90)
 
+        await JobService._ensure_jobs_schema(db)
         await JobService.ensure_seed_jobs(db)
         profile, resume = await MatchingService.get_candidate_context(db, user)
+        has_resume = bool(
+            resume
+            and (
+                (resume.raw_text or "").strip()
+                or (isinstance(resume.parsed_json, dict) and resume.parsed_json.get("skills"))
+            )
+        )
         target_role_str = profile.target_role if profile else None
         target_roles = parse_target_roles(target_role_str)
 
@@ -776,19 +856,43 @@ class JobService:
         saved_ids = {str(jid) for jid in saved_res.scalars().all()}
 
         scored: List[dict] = []
+        seen_display_keys: set[str] = set()
         for job, company_name, source_name in filtered:
-            scores = compute_job_scores(
-                job.title,
-                job.description,
-                job.location,
-                bool(job.is_remote),
-                job.min_yoe or 0,
-                profile,
-                resume,
-                use_neural=False,
-            )
-            if scores["best_match_score"] < min_score:
+            status_info = evaluate_application_status(job, now=now)
+            if status_info["application_status"] == "CLOSED":
                 continue
+
+            display_key = (
+                f"{_normalize_company_name(company_name)}|"
+                f"{re.sub(r'\\s+', ' ', job.title.strip().lower())}|"
+                f"{(job.location or '').strip().lower().split(',')[0]}"
+            )
+            if display_key in seen_display_keys:
+                continue
+            seen_display_keys.add(display_key)
+
+            if has_resume:
+                scores = compute_job_scores(
+                    job.title,
+                    job.description,
+                    job.location,
+                    bool(job.is_remote),
+                    job.min_yoe or 0,
+                    profile,
+                    resume,
+                    use_neural=False,
+                )
+                if scores["best_match_score"] < min_score:
+                    continue
+            else:
+                scores = {
+                    "best_match_score": None,
+                    "job_match_score": None,
+                    "resume_match_score": None,
+                    "ats_score": None,
+                    "matched_skills": [],
+                    "missing_skills": [],
+                }
 
             scored.append(
                 {
@@ -805,17 +909,24 @@ class JobService:
                     "salary_max": float(job.salary_max) if job.salary_max else None,
                     "description": job.description,
                     "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+                    "application_deadline": (
+                        job.application_deadline.isoformat()
+                        if getattr(job, "application_deadline", None)
+                        else None
+                    ),
+                    "has_resume": has_resume,
                     "is_saved": str(job.job_id) in saved_ids,
+                    **status_info,
                     **scores,
                 }
             )
 
-        if sort_by == "ats_score":
-            scored.sort(key=lambda x: x["ats_score"], reverse=True)
-        elif sort_by == "recent":
+        if sort_by == "ats_score" and has_resume:
+            scored.sort(key=lambda x: x["ats_score"] or 0.0, reverse=True)
+        elif sort_by == "recent" or not has_resume:
             scored.sort(key=lambda x: x["posted_at"] or "", reverse=True)
         else:
-            scored.sort(key=lambda x: x["best_match_score"], reverse=True)
+            scored.sort(key=lambda x: x["best_match_score"] or 0.0, reverse=True)
 
         total = len(scored)
         safe_page_size = max(1, min(100, page_size))
@@ -834,6 +945,7 @@ class JobService:
             "total_pages": total_pages,
             "target_roles": target_roles,
             "auto_synced": auto_synced,
+            "has_resume": has_resume,
         }
 
     @staticmethod
