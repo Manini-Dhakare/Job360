@@ -496,7 +496,7 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 1500
+_MAX_CANDIDATE_SCAN = 300
 
 
 class JobService:
@@ -612,6 +612,7 @@ class JobService:
                 break
 
         inserted = 0
+        seen_hashes: set[str] = set()
         for item in items_to_insert:
             loc = item.get("location") or ""
             title = item.get("title") or ""
@@ -620,9 +621,13 @@ class JobService:
                 continue
 
             d_hash = make_dedup_hash(item["company"], title, loc)
+            if d_hash in seen_hashes:
+                continue
             dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
             if dup.scalar_one_or_none():
+                seen_hashes.add(d_hash)
                 continue
+            seen_hashes.add(d_hash)
 
             company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
             source = await _get_or_create_source(db, item["source_name"], item.get("source_type", "API"))
@@ -663,6 +668,9 @@ class JobService:
         db: AsyncSession,
         location: Optional[str],
         remote: Optional[bool],
+        query: Optional[str] = None,
+        source_filter: Optional[str] = None,
+        user_id: Optional[Any] = None,
     ):
         stmt = (
             select(Job, Company, JobSource)
@@ -670,6 +678,10 @@ class JobService:
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
             .where(Job.status == "ACTIVE")
         )
+        if user_id is not None:
+            stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
+        else:
+            stmt = stmt.where(Job.created_by_user_id.is_(None))
         if remote is True:
             stmt = stmt.where(Job.is_remote.is_(True))
         if location and location.strip():
@@ -732,7 +744,9 @@ class JobService:
                 matched.append((job, company_name, source_name))
             return matched
 
-        rows = await JobService._fetch_candidate_rows(db, location, remote)
+        rows = await JobService._fetch_candidate_rows(
+            db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+        )
         filtered = _filter_rows(rows)
 
         auto_synced = 0
@@ -740,7 +754,22 @@ class JobService:
             sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
-                rows = await JobService._fetch_candidate_rows(db, location, remote)
+                cat_fp = await _catalog_fingerprint(db)
+                cache_key = (
+                    cand_fp,
+                    cat_fp,
+                    q_low,
+                    tuple(loc_terms),
+                    bool(remote) if remote is not None else None,
+                    src_low,
+                    min_score_val,
+                    sort_by,
+                    bool(india_only),
+                    bool(match_roles),
+                )
+                rows = await JobService._fetch_candidate_rows(
+                    db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+                )
                 filtered = _filter_rows(rows)
 
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
@@ -774,7 +803,7 @@ class JobService:
                     "min_yoe": job.min_yoe,
                     "salary_min": float(job.salary_min) if job.salary_min else None,
                     "salary_max": float(job.salary_max) if job.salary_max else None,
-                    "description": strip_html(job.description),
+                    "description": job.description,
                     "posted_at": job.posted_at.isoformat() if job.posted_at else None,
                     "is_saved": str(job.job_id) in saved_ids,
                     **scores,
@@ -794,6 +823,8 @@ class JobService:
         safe_page = max(1, min(page, total_pages))
         start = (safe_page - 1) * safe_page_size
         page_items = scored[start : start + safe_page_size]
+        for item in page_items:
+            item["description"] = strip_html(item["description"])
 
         return {
             "jobs": page_items,

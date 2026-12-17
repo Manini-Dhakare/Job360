@@ -35,6 +35,7 @@ out/
 build/
 .DS_Store
 *.pem
+*.tsbuildinfo
 
 # Environment & Secrets
 .env
@@ -55,6 +56,8 @@ pnpm-debug.log*
 # Database & Storage
 data/
 *.db
+*.db-shm
+*.db-wal
 *.sqlite3
 pgdata/
 uploads/

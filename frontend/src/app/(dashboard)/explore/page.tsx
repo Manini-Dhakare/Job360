@@ -3,6 +3,7 @@
 import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { useUserStore } from "@/stores/user-store";
 import { AnimatePresence, motion } from "framer-motion";
 import {
   AlertCircle,
@@ -27,8 +28,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { useUserStore } from "@/stores/user-store";
-import { formatPostedTimestamp } from "@/lib/utils";
+import { formatPostedTimestamp, safeExternalUrl } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
 import { Button } from "@/components/ui/Button";
@@ -223,11 +223,19 @@ export default function ExplorePage() {
       }
       setJobs(list);
       setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
-    } catch {
+    } catch (err: unknown) {
       setJobs([]);
       setSelected(null);
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
+      const detail = axiosErr?.response?.data?.detail || axiosErr?.response?.data?.message;
+      const status = axiosErr?.response?.status;
+      const message = axiosErr?.response
+        ? detail
+          ? `Backend error (${status}): ${detail}`
+          : `Backend error (${status ?? "unknown"}): ${axiosErr?.message || "Request failed"}`
+        : "Unable to reach the backend server. Make sure uvicorn is running on port 8000.";
       setTrackMessage({
-        text: "Unable to reach the backend server. Make sure uvicorn is running on port 8000.",
+        text: message,
         isError: true,
       });
     } finally {
@@ -439,7 +447,14 @@ export default function ExplorePage() {
     };
     if (typeof window !== "undefined") {
       window.localStorage.setItem(PENDING_APPLY_STORAGE_KEY, JSON.stringify(payload));
-      window.open(job.source_url, "_blank", "noopener,noreferrer");
+      if (job.source_name === "LWD" && (!job.source_url || job.source_url.includes("/jobs/"))) {
+        setPendingApply(payload);
+      } else {
+        const safeUrl = safeExternalUrl(job.source_url);
+        if (safeUrl) {
+          window.open(safeUrl, "_blank", "noopener,noreferrer");
+        }
+      }
     }
   };
 

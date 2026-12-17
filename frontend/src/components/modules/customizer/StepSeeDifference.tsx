@@ -19,6 +19,7 @@ import {
   ThumbsUp,
   X,
 } from "lucide-react";
+import { safeExternalUrl } from "@/lib/utils";
 import { MatchScoreGauge } from "./MatchScoreGauge";
 import { JobOption, ResumeItem, getScoreTier } from "./types";
 
@@ -392,9 +393,9 @@ export function StepSeeDifference({
                   <Sparkles className="w-3 h-3" />
                   Resume Fit Diagnostic
                 </div>
-                {activeJob?.source_url && (
+                {safeExternalUrl(activeJob?.source_url) && (
                   <a
-                    href={activeJob.source_url}
+                    href={safeExternalUrl(activeJob?.source_url)}
                     target="_blank"
                     rel="noopener noreferrer"
                     className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-brand-emerald hover:bg-emerald-600 text-white text-xs font-bold transition shadow-2xs"

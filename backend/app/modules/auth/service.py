@@ -64,23 +64,27 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
-        role = payload.role.upper() if payload.role.upper() in ("CANDIDATE", "ADMIN") else "CANDIDATE"
         student_reg_id = await AuthService.generate_student_reg_id(db)
         user = User(
             student_reg_id=student_reg_id,
             email=payload.email.lower(),
             password_hash=get_password_hash(payload.password),
-            role=role,
+            role="CANDIDATE",
             status="ACTIVE",
         )
         db.add(user)
         await db.flush()
 
+        full_name = (payload.full_name or "").strip() or None
+        phone = (payload.phone or "").strip() or None
         profile = Profile(
             user_id=user.user_id,
-            full_name=payload.full_name.strip() if payload.full_name else None,
-            phone=payload.phone.strip() if payload.phone and payload.phone.strip() else None,
-            headline=payload.full_name or payload.email.split("@")[0],
+            full_name=full_name,
+            phone=phone,
+            headline=full_name or payload.email.split("@")[0],
+            privacy_policy_accepted=bool(payload.privacy_policy_accepted),
+            privacy_policy_accepted_at=datetime.utcnow() if payload.privacy_policy_accepted else None,
+            employer_discoverable=bool(payload.employer_discoverable),
         )
         credit = Credit(
             user_id=user.user_id,
@@ -99,16 +103,21 @@ class AuthService:
         await db.commit()
         await db.refresh(user)
 
-        access_token = create_access_token(str(user.user_id))
-        refresh_token = create_refresh_token(str(user.user_id))
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "user": {
                 "user_id": str(user.user_id),
                 "student_reg_id": user.student_reg_id,
                 "email": user.email,
+                "full_name": profile.full_name,
+                "phone": profile.phone,
                 "role": user.role,
                 "headline": profile.headline,
+                "privacy_policy_accepted": bool(profile.privacy_policy_accepted),
+                "employer_discoverable": bool(profile.employer_discoverable),
                 "onboarding_completed": False,
                 "credits": 5,
                 "credits_balance": 5,
@@ -125,8 +134,9 @@ class AuthService:
 
         credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
 
-        access_token = create_access_token(str(user.user_id))
-        refresh_token = create_refresh_token(str(user.user_id))
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "user": {
@@ -328,6 +338,7 @@ class AuthService:
                 detail="Passwords do not match.",
             )
         user.password_hash = get_password_hash(payload.new_password)
+        user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
         await db.commit()
         logger.info(f"Password updated via reset-password for user={user.user_id}")
         return {"password_updated": True}
@@ -340,10 +351,25 @@ class AuthService:
         user = result.scalar_one_or_none()
         if not user or user.status != "ACTIVE":
             raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid user session.")
+        ver = int(getattr(user, "token_version", 1) or 1)
+        if int(payload.get("ver", 1)) != ver:
+            raise HTTPException(
+                status_code=status.HTTP_401_UNAUTHORIZED,
+                detail="Refresh token has been revoked. Please sign in again.",
+            )
         return {
-            "access_token": create_access_token(str(user.user_id)),
+            "access_token": create_access_token(str(user.user_id), token_version=ver),
+            "refresh_token": create_refresh_token(str(user.user_id), token_version=ver),
             "token_type": "bearer",
         }
+
+    @staticmethod
+    async def revoke_user_tokens(db: AsyncSession, user_id: str) -> None:
+        result = await db.execute(select(User).where(User.user_id == user_id))
+        user = result.scalar_one_or_none()
+        if user:
+            user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
+            await db.commit()
 
     @staticmethod
     async def complete_onboarding(db: AsyncSession, user: User, payload: OnboardingCompleteRequest) -> dict:

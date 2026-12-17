@@ -27,6 +27,7 @@ import {
   Zap,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { safeExternalUrl } from "@/lib/utils";
 import { MatchScoreGauge } from "./MatchScoreGauge";
 import {
   CustomizedResult,
@@ -53,6 +54,7 @@ interface ChatTurn {
   prompt: string;
   updatedSection: string;
   reply: string;
+  changed?: boolean;
   prevSnapshot: CustomizedResult;
   feedback?: "up" | "down" | null;
 }
@@ -567,6 +569,7 @@ export function StepReviewResume({
         }
       );
       const data = res.data.data;
+      const didChange = data.changed !== false;
       const nextRaw = data.tailored_raw_text || currentRaw;
       const nextLayout: LayoutRow[] | undefined =
         Array.isArray(data.layout_rows) && data.layout_rows.length > 0
@@ -575,32 +578,37 @@ export function StepReviewResume({
       const nextHeadline = data.headline || result.candidate.headline;
       const noteText =
         data.assistant_note || "Updated your resume based on your instruction.";
-      const nextChanges = [
-        ...result.changes_summary.filter((c) => c !== noteText).slice(-3),
-        noteText,
-      ];
 
-      commitChange({
-        ...result,
-        tailored_summary: data.tailored_summary ?? result.tailored_summary,
-        tailored_skills: data.tailored_skills ?? result.tailored_skills,
-        added_skills: data.added_skills ?? result.added_skills,
-        customized_bullets: data.customized_bullets ?? result.customized_bullets,
-        tailored_raw_text: nextRaw,
-        layout_rows: nextLayout,
-        changes_summary: nextChanges,
-        candidate: {
-          ...result.candidate,
-          headline: nextHeadline,
-        },
-      });
+      if (didChange) {
+        const nextChanges = [
+          ...result.changes_summary.filter((c) => c !== noteText).slice(-3),
+          noteText,
+        ];
+        commitChange({
+          ...result,
+          tailored_summary: data.tailored_summary ?? result.tailored_summary,
+          tailored_skills: data.tailored_skills ?? result.tailored_skills,
+          added_skills: data.added_skills ?? result.added_skills,
+          customized_bullets: data.customized_bullets ?? result.customized_bullets,
+          tailored_raw_text: nextRaw,
+          layout_rows: nextLayout,
+          changes_summary: nextChanges,
+          candidate: {
+            ...result.candidate,
+            headline: nextHeadline,
+          },
+        });
+      }
       setChatTurns((prev) => [
         ...prev.slice(-4),
         {
           id: `${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
           prompt: clean,
-          updatedSection: inferUpdatedSection(noteText, clean),
+          updatedSection: didChange
+            ? inferUpdatedSection(noteText, clean)
+            : "No changes made",
           reply: noteText,
+          changed: didChange,
           prevSnapshot: snapshotBefore,
           feedback: null,
         },
@@ -615,6 +623,7 @@ export function StepReviewResume({
           updatedSection: "Notice",
           reply:
             "Could not apply AI tweak right now. You can edit directly in the Skills & Text tab.",
+          changed: false,
           prevSnapshot: snapshotBefore,
           feedback: null,
         },
@@ -734,8 +743,9 @@ export function StepReviewResume({
           })
           .catch(() => null);
       }
-      if (activeJob?.source_url) {
-        window.open(activeJob.source_url, "_blank", "noopener,noreferrer");
+      const safeUrl = safeExternalUrl(activeJob?.source_url);
+      if (safeUrl) {
+        window.open(safeUrl, "_blank", "noopener,noreferrer");
         setApplyFeedback("Opened application portal & saved to Job Tracker.");
       } else {
         setApplyFeedback("Marked as Applied in your Job Tracker.");
@@ -929,17 +939,28 @@ export function StepReviewResume({
                       <div className="rounded-2xl rounded-tl-sm bg-slate-50 border border-slate-200/90 p-3.5 space-y-2 shadow-2xs">
                         <div className="flex items-center justify-between gap-2">
                           <span className="inline-flex items-center gap-1.5 text-xs font-bold text-brand-slate">
-                            <CheckCircle2 className="w-4 h-4 text-brand-emerald shrink-0" />
-                            Done! Updated: {turn.updatedSection}
+                            {turn.changed === false ? (
+                              <>
+                                <Sparkles className="w-4 h-4 text-brand-indigo shrink-0" />
+                                AI Assistant ({turn.updatedSection})
+                              </>
+                            ) : (
+                              <>
+                                <CheckCircle2 className="w-4 h-4 text-brand-emerald shrink-0" />
+                                Done! Updated: {turn.updatedSection}
+                              </>
+                            )}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => handleUndoTurn(turn)}
-                            className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-indigo hover:underline cursor-pointer"
-                          >
-                            <RotateCcw className="w-3 h-3" />
-                            Undo
-                          </button>
+                          {turn.changed !== false && (
+                            <button
+                              type="button"
+                              onClick={() => handleUndoTurn(turn)}
+                              className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-indigo hover:underline cursor-pointer"
+                            >
+                              <RotateCcw className="w-3 h-3" />
+                              Undo
+                            </button>
+                          )}
                         </div>
                         <p className="text-xs text-slate-700 leading-relaxed">
                           {turn.reply}

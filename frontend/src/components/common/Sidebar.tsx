@@ -5,6 +5,7 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import {
   Compass,
+  Building2,
   FileText,
   SlidersHorizontal,
   Kanban,
@@ -36,7 +37,7 @@ const NAV_GROUPS = [
       { href: "/resumes", label: "Resume Studio", icon: FileText },
       { href: "/customizer", label: "2-Panel Customizer", icon: SlidersHorizontal },
       { href: "/coaching", label: "AI Career Copilot", icon: MessageSquare },
-      { href: "/interview", label: "Mock Interview Studio", icon: BrainCircuit },
+      { href: "/mock-interview", label: "Mock Interview Studio", icon: BrainCircuit },
       { href: "/assessments", label: "Skill Assessments", icon: Award },
     ],
   },
@@ -58,7 +59,7 @@ export function Sidebar() {
 
   const navContent = (
     <div className="flex flex-col h-full">
-      <nav className="flex-1 p-4 space-y-6 overflow-y-auto">
+      <nav className="flex-1 p-4 pb-28 space-y-6 overflow-y-auto">
         {NAV_GROUPS.map((group) => (
           <div key={group.label} className="space-y-1">
             <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">

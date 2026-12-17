@@ -5,7 +5,8 @@ import { useRouter } from "next/navigation";
 import { getStoredToken } from "@/lib/api";
 import { LandingNavbar } from "@/components/landing/LandingNavbar";
 import { HeroSection } from "@/components/landing/HeroSection";
-import { LandingSections } from "@/components/landing/LandingSections";
+import { LandingSections, LandingFooter } from "@/components/landing/LandingSections";
+import { FaqSection } from "@/components/landing/FaqSection";
 
 export default function HomePage() {
   const router = useRouter();
@@ -24,13 +25,17 @@ export default function HomePage() {
   };
 
   return (
-    <main className="min-h-screen flex flex-col bg-white text-brand-slate">
+    <main className="min-h-screen flex flex-col text-brand-slate">
       <LandingNavbar hasSession={hasSession} />
       <HeroSection hasSession={hasSession} onProtectedNav={handleProtectedNav} />
-      <LandingSections
-        hasSession={hasSession}
-        onProtectedNav={handleProtectedNav}
-      />
+      <div className="relative z-10 bg-black">
+        <LandingSections
+          hasSession={hasSession}
+          onProtectedNav={handleProtectedNav}
+        />
+        <FaqSection />
+        <LandingFooter onProtectedNav={handleProtectedNav} />
+      </div>
     </main>
   );
 }

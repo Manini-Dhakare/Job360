@@ -1,6 +1,8 @@
 """Referral & Outreach Studio Schemas"""
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.common.validators import validate_http_url
 
 
 class OutreachGenerateRequest(BaseModel):
@@ -21,6 +23,11 @@ class OutreachGenerateRequest(BaseModel):
     selected_experience: Optional[List[str]] = None
     is_fresher: Optional[bool] = None
     experience_level: Optional[str] = None
+
+    @field_validator("recipient_linkedin")
+    @classmethod
+    def validate_recipient_linkedin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_http_url(v)
 
 
 class FollowupGenerateRequest(BaseModel):
@@ -44,6 +51,11 @@ class OutreachCreateRequest(BaseModel):
     message_body: str
     status: str = "Sent"  # Draft | Sent | Replied | Follow-up | Referred | Rejected
 
+    @field_validator("recipient_linkedin")
+    @classmethod
+    def validate_recipient_linkedin(cls, v: Optional[str]) -> Optional[str]:
+        return validate_http_url(v)
+
 
 class OutreachStatusUpdateRequest(BaseModel):
     status: str  # Draft | Sent | Replied | Follow-up | Referred | Rejected
@@ -56,3 +68,8 @@ class ContactCreateRequest(BaseModel):
     category: str = "Employee"  # Employee | Alumni | Recruiter | Hiring Manager
     linkedin_url: Optional[str] = None
     notes: Optional[str] = None
+
+    @field_validator("linkedin_url")
+    @classmethod
+    def validate_linkedin_url(cls, v: Optional[str]) -> Optional[str]:
+        return validate_http_url(v)

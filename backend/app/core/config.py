@@ -1,6 +1,7 @@
+
 """Application Configuration Management with Pydantic v2 Settings"""
 from pathlib import Path
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 _ENV_FILE = Path(__file__).resolve().parents[2] / ".env"
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+    LWD_API_BASE_URL: str = ""
     AUTO_INIT_DB: bool = True
 
     # CORS
@@ -88,6 +90,21 @@ class Settings(BaseSettings):
         case_sensitive=True,
         extra="ignore",
     )
+
+    @model_validator(mode="after")
+    def validate_production_security(self) -> "Settings":
+        """Reject insecure default JWT secrets when running in production."""
+        if (self.ENVIRONMENT or "").strip().lower() == "production":
+            key = (self.JWT_SECRET_KEY or "").strip()
+            if (
+                not key
+                or key == "development_secret_key_needs_override_in_production"
+                or len(key) < 32
+            ):
+                raise ValueError(
+                    "JWT_SECRET_KEY must be set to a strong (>=32 chars) secret in production."
+                )
+        return self
 
 
 settings = Settings()

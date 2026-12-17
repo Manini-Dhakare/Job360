@@ -5,6 +5,7 @@ FastAPI Application Entry Point & Core Middleware Configuration
 from contextlib import asynccontextmanager
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
@@ -31,6 +32,7 @@ async def lifespan(app: FastAPI):
             import app.modules.tracker.models  # noqa: F401
             import app.modules.agent.models  # noqa: F401
             import app.modules.interview.models  # noqa: F401
+            import app.modules.mock_interview.models  # noqa: F401
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401
@@ -79,6 +81,9 @@ async def lifespan(app: FastAPI):
                         ("linkedin_url", "VARCHAR(500)"),
                         ("skills", "JSON"),
                         ("equal_employment", "JSON"),
+                        ("privacy_policy_accepted", "BOOLEAN NOT NULL DEFAULT 0"),
+                        ("privacy_policy_accepted_at", "DATETIME"),
+                        ("employer_discoverable", "BOOLEAN NOT NULL DEFAULT 0"),
                     ):
                         if col_name not in prof_cols:
                             await conn.execute(
@@ -109,6 +114,46 @@ async def lifespan(app: FastAPI):
                             await conn.execute(
                                 text(f"ALTER TABLE outreach_logs ADD COLUMN {col_name} {col_def}")
                             )
+                    user_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(users)"))).fetchall()
+                    }
+                    if "token_version" not in user_cols:
+                        await conn.execute(
+                            text("ALTER TABLE users ADD COLUMN token_version INTEGER NOT NULL DEFAULT 1")
+                        )
+                    job_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(jobs)"))).fetchall()
+                    }
+                    if "created_by_user_id" not in job_cols:
+                        await conn.execute(
+                            text("ALTER TABLE jobs ADD COLUMN created_by_user_id VARCHAR(36)")
+                        )
+                    privacy_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(candidate_privacy)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("allow_resume_view", "BOOLEAN NOT NULL DEFAULT 1"),
+                        ("allow_contact_unlock", "BOOLEAN NOT NULL DEFAULT 0"),
+                    ):
+                        if col_name not in privacy_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE candidate_privacy ADD COLUMN {col_name} {col_def}")
+                            )
+                    sync_cols = {
+                        row[1]
+                        for row in (await conn.execute(text("PRAGMA table_info(lwd_sync_logs)"))).fetchall()
+                    }
+                    for col_name, col_def in (
+                        ("direction", "VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'"),
+                        ("error_summary", "VARCHAR(500)"),
+                    ):
+                        if col_name not in sync_cols:
+                            await conn.execute(
+                                text(f"ALTER TABLE lwd_sync_logs ADD COLUMN {col_name} {col_def}")
+                            )
                 elif engine.dialect.name == "postgresql":
                     await conn.execute(
                         text("ALTER TABLE users ADD COLUMN IF NOT EXISTS student_reg_id VARCHAR(30)")
@@ -118,6 +163,24 @@ async def lifespan(app: FastAPI):
                     )
                     await conn.execute(
                         text("ALTER TABLE coaching_sessions ADD COLUMN IF NOT EXISTS title VARCHAR(160)")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER NOT NULL DEFAULT 1")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE jobs ADD COLUMN IF NOT EXISTS created_by_user_id UUID")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_resume_view BOOLEAN NOT NULL DEFAULT TRUE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_contact_unlock BOOLEAN NOT NULL DEFAULT FALSE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS error_summary VARCHAR(500)")
                     )
             # Seed default admin + subscription plans if empty
             try:
@@ -255,14 +318,18 @@ async def lifespan(app: FastAPI):
     logger.info("Shutting down Job360 backend application services...")
 
 
+_expose_api_docs = not (
+    settings.ENVIRONMENT.strip().lower() == "production" and not settings.DEBUG
+)
+
 app = FastAPI(
     title=settings.PROJECT_NAME,
     version="1.0.0",
     description="Enterprise AI-Powered Job Search and Career Assistance Platform",
     lifespan=lifespan,
-    docs_url="/docs",
-    redoc_url="/redoc",
-    openapi_url="/api/openapi.json",
+    docs_url="/docs" if _expose_api_docs else None,
+    redoc_url="/redoc" if _expose_api_docs else None,
+    openapi_url="/api/openapi.json" if _expose_api_docs else None,
 )
 
 # CORS Middleware Configuration (credentials allowed per specification)
@@ -277,6 +344,8 @@ app.add_middleware(
     allow_methods=["*"],
     allow_headers=["*"],
 )
+
+app.add_middleware(GZipMiddleware, minimum_size=1024)
 
 # Mount API V1 Modular Routes
 app.include_router(api_v1_router, prefix=settings.API_V1_STR)

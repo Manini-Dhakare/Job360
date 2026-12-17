@@ -22,7 +22,7 @@ import {
   Trophy,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
-import { formatPostedTimestamp } from "@/lib/utils";
+import { formatPostedTimestamp, safeExternalUrl } from "@/lib/utils";
 import { Skeleton } from "@/components/ui/Feedback";
 
 interface TrackerCard {
@@ -688,7 +688,7 @@ export default function TrackerPage() {
                         align="right"
                       />
                       <a
-                        href={card.source_url}
+                        href={safeExternalUrl(card.source_url)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="p-1.5 rounded-lg text-slate-400 hover:text-brand-indigo hover:bg-indigo-50 transition"
@@ -834,7 +834,7 @@ export default function TrackerPage() {
                           {/* Footer Actions */}
                           <div className="flex items-center justify-between pt-2 border-t border-slate-100">
                             <a
-                              href={card.source_url}
+                              href={safeExternalUrl(card.source_url)}
                               target="_blank"
                               rel="noopener noreferrer"
                               className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 hover:text-brand-indigo transition"
