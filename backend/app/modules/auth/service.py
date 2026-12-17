@@ -125,9 +125,33 @@ class AuthService:
         }
 
     @staticmethod
+    @staticmethod
     async def _build_auth_response(db: AsyncSession, user: User) -> dict:
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
+        cred_res = await db.execute(select(Credit).where(Credit.user_id == user.user_id))
+        credit = cred_res.scalar_one_or_none()
+
+        access_token = create_access_token(str(user.user_id), token_version=user.token_version)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=user.token_version)
+
+        return {
+            "access_token": access_token,
+            "refresh_token": refresh_token,
+            "token_type": "bearer",
+            "user": {
+                "user_id": str(user.user_id),
+                "student_reg_id": user.student_reg_id,
+                "email": user.email,
+                "full_name": profile.full_name if profile else None,
+                "phone": profile.phone if profile else None,
+                "role": user.role,
+                "headline": profile.headline if profile else None,
+                "target_role": profile.target_role if profile else None,
+                "location": profile.location if profile else None,
+                "credits": credit.balance if credit else 0,
+            },
+        }
 
     @staticmethod
     def _normalize_phone_digits(phone: str) -> str:

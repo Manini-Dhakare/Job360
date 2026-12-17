@@ -84,11 +84,7 @@ function LoginForm() {
       lifetime_consumed: 0,
     });
 
-    if (!user.onboarding_completed) {
-      router.push(`/onboarding?next=${encodeURIComponent(nextPath)}`);
-    } else {
-      router.push(nextPath);
-    }
+    router.push(nextPath);
   };
 
   const extractApiError = (err: any, fallback: string) => {
