@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { ArrowRight, Briefcase, Lock, Mail } from "lucide-react";
@@ -11,6 +11,11 @@ export default function EmployerLoginPage() {
   const [password, setPassword] = useState("");
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+
+  useEffect(() => {
+    const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "https://lwday.vercel.app";
+    window.location.replace(`${lwdUrl}/login`);
+  }, []);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
