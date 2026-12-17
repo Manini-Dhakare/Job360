@@ -11,7 +11,7 @@ from app.core.security import get_current_user
 from app.modules.auth.models import User
 from app.modules.jobs.aggregators import strip_html
 from app.modules.jobs.models import Company, Job, JobSource
-from app.modules.jobs.service import JobService
+from app.modules.jobs.service import JobService, evaluate_application_status
 from app.modules.matching.service import MatchingService, compute_job_scores
 
 router = APIRouter()
@@ -54,6 +54,7 @@ async def search_jobs(
 @router.post("/sync")
 async def sync_jobs(
     query: Optional[str] = Query(default=None),
+    location: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -62,7 +63,7 @@ async def sync_jobs(
     primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
     extra_queries = [] if (query and query.strip()) else target_roles[1:]
     inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries
+        db, query=primary_query, extra_queries=extra_queries, location=location
     )
     return standard_success_response({"inserted": inserted})
 
@@ -92,9 +93,28 @@ async def get_job_detail(
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
     job, company, source = row
     profile, resume = await MatchingService.get_candidate_context(db, current_user)
-    scores = compute_job_scores(
-        job.title, job.description, job.location, bool(job.is_remote), job.min_yoe or 0, profile, resume
+    has_resume = bool(
+        resume
+        and (
+            (resume.raw_text or "").strip()
+            or (isinstance(resume.parsed_json, dict) and resume.parsed_json.get("skills"))
+        )
     )
+    scores = (
+        compute_job_scores(
+            job.title, job.description, job.location, bool(job.is_remote), job.min_yoe or 0, profile, resume
+        )
+        if has_resume
+        else {
+            "best_match_score": None,
+            "job_match_score": None,
+            "resume_match_score": None,
+            "ats_score": None,
+            "matched_skills": [],
+            "missing_skills": [],
+        }
+    )
+    status_info = evaluate_application_status(job)
     return standard_success_response(
         {
             "job_id": str(job.job_id),
@@ -105,7 +125,14 @@ async def get_job_detail(
             "location": job.location,
             "is_remote": bool(job.is_remote),
             "posted_at": job.posted_at.isoformat() if job.posted_at else None,
+            "application_deadline": (
+                job.application_deadline.isoformat()
+                if getattr(job, "application_deadline", None)
+                else None
+            ),
+            "has_resume": has_resume,
             "description": strip_html(job.description),
+            **status_info,
             **scores,
         }
     )

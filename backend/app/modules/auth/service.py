@@ -401,3 +401,9 @@ class AuthService:
             "remote_pref": profile.remote_pref,
             "onboarding_completed": True,
         }
+
+    @staticmethod
+    async def delete_account(db: AsyncSession, user: User) -> dict:
+        await db.delete(user)
+        await db.commit()
+        return {"deleted": True}

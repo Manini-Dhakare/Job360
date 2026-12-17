@@ -43,6 +43,34 @@ INDIA_LOCATIONS = (
     "indore",
     "bhopal",
     "nagpur",
+    "visakhapatnam",
+    "vizag",
+    "vijayawada",
+    "mysore",
+    "mysuru",
+    "mangalore",
+    "mangaluru",
+    "madurai",
+    "salem",
+    "tiruchirappalli",
+    "trichy",
+    "patna",
+    "raipur",
+    "ranchi",
+    "guwahati",
+    "dehradun",
+    "jodhpur",
+    "udaipur",
+    "mohali",
+    "panchkula",
+    "faridabad",
+    "ghaziabad",
+    "gandhinagar",
+    "surat",
+    "vadodara",
+    "rajkot",
+    "hubli",
+    "belgaum",
     "surat",
     "vadodara",
     "coimbatore",
@@ -258,6 +286,36 @@ def parse_posted_at(raw_value: Any) -> datetime:
     return now
 
 
+def parse_deadline(raw_value: Any) -> Optional[datetime]:
+    """Parse an explicit application deadline from a job source; return None if absent/invalid."""
+    if raw_value is None or raw_value == "":
+        return None
+    if isinstance(raw_value, datetime):
+        return raw_value.replace(tzinfo=None) if raw_value.tzinfo else raw_value
+    if isinstance(raw_value, (int, float)):
+        ts = float(raw_value)
+        if ts > 1e12:
+            ts = ts / 1000.0
+        try:
+            return datetime.fromtimestamp(ts, tz=timezone.utc).replace(tzinfo=None)
+        except (OSError, OverflowError, ValueError):
+            return None
+    text = str(raw_value).strip()
+    if not text:
+        return None
+    try:
+        iso = text.replace("Z", "+00:00")
+        dt = datetime.fromisoformat(iso)
+        return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+    except ValueError:
+        pass
+    try:
+        dt = parsedate_to_datetime(text)
+        return dt.astimezone(timezone.utc).replace(tzinfo=None) if dt.tzinfo else dt
+    except Exception:
+        return None
+
+
 def _normalize_location(location: str) -> str:
     clean = (location or "").strip()
     if not clean:
@@ -271,16 +329,19 @@ async def fetch_jsearch_india(
     client: httpx.AsyncClient,
     query: str,
     api_key: str,
+    location: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch India jobs via JSearch (aggregates Naukri, LinkedIn, Indeed, Glassdoor, Foundit, etc.)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
+    loc_clean = (location or "").strip()
+    search_query = f"{query} in {loc_clean}, India" if loc_clean and "india" not in loc_clean.lower() else (f"{query} in {loc_clean}" if loc_clean else f"{query} in India")
     try:
         resp = await client.get(
             "https://jsearch.p.rapidapi.com/search-v2",
             params={
-                "query": f"{query} in India",
+                "query": search_query,
                 "num_pages": "3",
                 "country": "in",
                 "date_posted": "all",
@@ -313,6 +374,7 @@ async def fetch_jsearch_india(
                 continue
 
             posted_raw = j.get("job_posted_at_datetime_utc") or j.get("job_posted_at_timestamp")
+            deadline_raw = j.get("job_offer_expiration_datetime_utc") or j.get("job_offer_expiration_timestamp")
             publisher = (j.get("job_publisher") or "Google Jobs India").strip()
             items.append(
                 {
@@ -328,6 +390,7 @@ async def fetch_jsearch_india(
                     "source_url": j.get("job_apply_link") or j.get("job_google_link") or "https://www.linkedin.com/jobs",
                     "description": desc[:3500],
                     "posted_at": parse_posted_at(posted_raw),
+                    "application_deadline": parse_deadline(deadline_raw),
                 }
             )
     except Exception as exc:
@@ -340,11 +403,13 @@ async def fetch_adzuna_india(
     query: str,
     app_id: str,
     app_key: str,
+    location: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch India jobs via Adzuna India official API."""
     if not app_id or not app_key:
         return []
     items: List[Dict[str, Any]] = []
+    where_loc = (location or "").strip() or "India"
     try:
         resp = await client.get(
             "https://api.adzuna.com/v1/api/jobs/in/search/1",
@@ -352,7 +417,7 @@ async def fetch_adzuna_india(
                 "app_id": app_id,
                 "app_key": app_key,
                 "what": query,
-                "where": "India",
+                "where": where_loc,
                 "results_per_page": 20,
                 "content-type": "application/json",
             },
@@ -393,17 +458,19 @@ async def fetch_jooble_india(
     client: httpx.AsyncClient,
     query: str,
     api_key: str,
+    location: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Fetch India jobs via Jooble official API (pages 1 to 4)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
+    jooble_loc = (location or "").strip() or "India"
     try:
         responses = await asyncio.gather(
             *(
                 client.post(
                     f"https://jooble.org/api/{api_key}",
-                    json={"keywords": query, "location": "India", "page": str(p)},
+                    json={"keywords": query, "location": jooble_loc, "page": str(p)},
                 )
                 for p in range(1, 5)
             ),
@@ -653,16 +720,29 @@ async def collect_all_india_jobs(
     adzuna_app_id: str = "",
     adzuna_app_key: str = "",
     jooble_key: str = "",
+    location: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Concurrently collect and normalize India-only jobs across all configured providers."""
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async def _with_retry(coro_fn):
+        for attempt in range(2):
+            try:
+                return await coro_fn()
+            except (httpx.TimeoutException, httpx.ConnectError) as exc:
+                if attempt == 0:
+                    await asyncio.sleep(0.4)
+                    continue
+                logger.warning(f"Aggregator provider timed out after retry: {exc}")
+                return []
+        return []
+
+    async with httpx.AsyncClient(timeout=18.0, follow_redirects=True) as client:
         tasks = [
-            fetch_greenhouse_india(client),
-            fetch_lever_india(client),
-            fetch_india_remote_boards(client, query),
-            fetch_jsearch_india(client, query, jsearch_key),
-            fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
-            fetch_jooble_india(client, query, jooble_key),
+            _with_retry(lambda: fetch_greenhouse_india(client)),
+            _with_retry(lambda: fetch_lever_india(client)),
+            _with_retry(lambda: fetch_india_remote_boards(client, query)),
+            _with_retry(lambda: fetch_jsearch_india(client, query, jsearch_key, location=location)),
+            _with_retry(lambda: fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key, location=location)),
+            _with_retry(lambda: fetch_jooble_india(client, query, jooble_key, location=location)),
         ]
         results = await asyncio.gather(*tasks, return_exceptions=True)
 

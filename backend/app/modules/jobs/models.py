@@ -48,6 +48,7 @@ class Job(Base):
     status = Column(Enum("ACTIVE", "CLOSED", name="job_status_enum"), default="ACTIVE", index=True)
     created_by_user_id = Column(GUID(), ForeignKey("users.user_id"), nullable=True, index=True)
     posted_at = Column(DateTime, default=datetime.utcnow, index=True)
+    application_deadline = Column(DateTime, nullable=True, index=True)
     synced_at = Column(DateTime, default=datetime.utcnow, nullable=True)
 
 
