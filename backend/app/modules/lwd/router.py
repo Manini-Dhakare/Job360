@@ -23,9 +23,17 @@ from app.modules.lwd.service import (
 router = APIRouter()
 
 
-def require_lwd_api_key(x_lwd_api_key: Optional[str] = Header(default=None)) -> None:
+def require_lwd_api_key(
+    x_lwd_api_key: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
     """Authenticate service-to-service requests from LWD."""
-    if settings.LWD_API_KEY and x_lwd_api_key != settings.LWD_API_KEY:
+    if not settings.LWD_API_KEY:
+        return
+    bearer = authorization.replace("Bearer ", "").strip() if authorization and authorization.startswith("Bearer ") else None
+    provided = x_lwd_api_key or x_api_key or bearer
+    if provided != settings.LWD_API_KEY:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid LWD API key",
