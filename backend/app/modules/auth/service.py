@@ -64,6 +64,7 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
+        student_reg_id = await AuthService.generate_student_reg_id(db)
         user = User(
             student_reg_id=student_reg_id,
             email=payload.email.lower(),

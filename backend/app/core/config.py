@@ -1,3 +1,4 @@
+
 """Application Configuration Management with Pydantic v2 Settings"""
 from pathlib import Path
 from pydantic import field_validator, model_validator
@@ -11,6 +12,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+    LWD_API_BASE_URL: str = ""
     AUTO_INIT_DB: bool = True
 
     # CORS

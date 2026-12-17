@@ -14,6 +14,50 @@ interface MonthlyPoint {
   amount_inr: number;
 }
 
+interface OverviewData {
+  students: {
+    total: number;
+    active: number;
+    inactive: number;
+    new_registrations: number;
+  };
+  revenue: {
+    net_inr: number;
+    job360_net_inr?: number;
+    lwd_net_inr?: number;
+    mrr_inr: number;
+    arr_inr: number;
+    today_inr: number;
+    refunds_inr: number;
+  };
+  subscriptions: {
+    active: number;
+    cancelled: number;
+    conversion_rate: number;
+  };
+  platform: {
+    total_jobs: number;
+    active_jobs: number;
+    total_applications: number;
+    total_resumes: number;
+    ats_checks: number;
+    credits_consumed: number;
+  };
+  monthly_revenue: MonthlyPoint[];
+  lwd?: {
+    pending_companies: number;
+    verified_companies: number;
+    total_companies: number;
+    consented_candidates: number;
+    awaiting_consent: number;
+    opted_out_candidates: number;
+    last_sync?: {
+      status: string;
+      fetched_count: number;
+    } | null;
+  };
+}
+
 function Sparkline({ color, points }: { color: string; points: string }) {
   return (
     <svg width="64" height="24" viewBox="0 0 64 24" className="shrink-0">

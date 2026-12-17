@@ -30,7 +30,15 @@ export function PromoShowcaseSection() {
   const [activeTitle, setActiveTitle] = useState("Senior Full-Stack Engineer");
   const [activeLocation, setActiveLocation] = useState("Remote");
   const [showHeading, setShowHeading] = useState(false);
+  const [isMobile, setIsMobile] = useState(false);
   const prefersReducedMotion = useReducedMotion() ?? false;
+
+  useEffect(() => {
+    const checkMobile = () => setIsMobile(window.innerWidth < 1024);
+    checkMobile();
+    window.addEventListener("resize", checkMobile);
+    return () => window.removeEventListener("resize", checkMobile);
+  }, []);
 
   useEffect(() => {
     if (prefersReducedMotion) return;
@@ -113,13 +121,123 @@ export function PromoShowcaseSection() {
     <section
       id="preview"
       ref={containerRef}
-      className="relative h-[220vh] bg-black text-white"
+      className="relative h-auto lg:h-[220vh] bg-black text-white"
     >
-      <div className="sticky top-0 h-screen flex items-center overflow-hidden">
+      {/* Mobile / Tablet (< lg): Clean vertical flow without sticky scroll-pinning */}
+      <div className="lg:hidden max-w-2xl mx-auto px-4 sm:px-6 py-10 space-y-6 text-center">
+        <h2 className="text-2xl sm:text-3xl font-semibold tracking-tight text-white flex flex-wrap items-baseline justify-center gap-x-2">
+          <span>JOB360 is something</span>
+          <span className="relative inline-block overflow-hidden h-[1.2em] align-bottom">
+            {prefersReducedMotion ? (
+              <span className="inline-block font-bold text-blue-400">
+                {PROMO_WORDS[0]}
+              </span>
+            ) : (
+              <AnimatePresence mode="wait">
+                <motion.span
+                  key={PROMO_WORDS[index]}
+                  initial={{ y: "100%", opacity: 0 }}
+                  animate={{ y: "0%", opacity: 1 }}
+                  exit={{ y: "-100%", opacity: 0 }}
+                  transition={{
+                    duration: 0.45,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
+                  className="inline-block font-bold text-blue-400"
+                >
+                  {PROMO_WORDS[index]}
+                </motion.span>
+              </AnimatePresence>
+            )}
+          </span>
+        </h2>
+
+        <div className="space-y-3 text-left">
+          <h3 className="text-base sm:text-lg font-extrabold tracking-tight text-white text-center">
+            See how Job360 matches you in seconds
+          </h3>
+
+          {/* Search Box */}
+          <form
+            onSubmit={handleSearch}
+            className="flex items-center justify-between gap-2 rounded-2xl bg-white border border-slate-200 shadow-lg px-3 py-2"
+          >
+            <div className="flex items-center gap-2 flex-1 min-w-0">
+              <Search className="w-4 h-4 text-slate-400 shrink-0" />
+              <input
+                type="text"
+                value={jobQuery}
+                onChange={(e) => setJobQuery(e.target.value)}
+                placeholder="Job title or skill (e.g. React, Python)"
+                aria-label="Job title or skill"
+                className="w-full text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none bg-transparent"
+              />
+            </div>
+            <button
+              type="submit"
+              className="px-3 py-1.5 rounded-xl bg-brand-indigo hover:bg-indigo-700 text-white text-xs font-semibold transition shrink-0 cursor-pointer"
+            >
+              Search →
+            </button>
+          </form>
+
+          {/* Flat Workspace Preview Card */}
+          <div className="rounded-2xl bg-white border border-slate-200 shadow-xl p-4 space-y-3 text-slate-900">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+              <span className="text-xs font-medium text-slate-500">
+                Illustrative Workspace Preview
+              </span>
+              <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[11px] font-semibold">
+                AI Match Analysis
+              </span>
+            </div>
+            <div className="flex items-start justify-between gap-2">
+              <div>
+                <h4 className="text-sm font-bold text-slate-900">{activeTitle}</h4>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  CloudScale Labs • {activeLocation} • Full-time
+                </p>
+              </div>
+              <span className="px-2.5 py-1 rounded-full bg-emerald-50 text-emerald-700 text-xs font-bold shrink-0">
+                • {matchScore}% Match
+              </span>
+            </div>
+            <div className="grid grid-cols-2 gap-2.5">
+              <div className="rounded-xl bg-slate-50 p-2.5 text-center">
+                <p className="text-[11px] text-slate-500">Job Match</p>
+                <p className="text-xl font-extrabold text-emerald-600 mt-0.5 tabular-nums">
+                  {matchScore}%
+                </p>
+              </div>
+              <div className="rounded-xl bg-slate-50 p-2.5 text-center">
+                <p className="text-[11px] text-slate-500">ATS Score</p>
+                <p className="text-xl font-extrabold text-amber-600 mt-0.5 tabular-nums">
+                  {atsScore}%
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <p className="text-lg sm:text-xl font-bold tracking-tight text-white leading-snug pt-2">
+          No more stressful job searching.
+          <br />
+          Gain knowledge,
+          <br />
+          Log in to Job360.
+          <br />
+          <span className="text-blue-400">
+            — it&apos;s our responsibility to place you.
+          </span>
+        </p>
+      </div>
+
+      {/* Desktop (lg+): Original sticky 3D scroll-pinning showcase */}
+      <div className="hidden lg:flex sticky top-0 h-screen items-center overflow-hidden">
         <div className="max-w-7xl mx-auto px-4 sm:px-6 w-full">
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-center">
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-8 lg:gap-12 items-center">
             {/* LEFT COLUMN: Crossfades between Hero 3-line text and Detail 3-line text */}
-            <div className="lg:col-span-5 relative min-h-[260px] flex items-center">
+            <div className="lg:col-span-5 relative min-h-[180px] sm:min-h-[240px] lg:min-h-[260px] flex items-center">
               {/* State 1: JOB360 / is something / [word] + button */}
               <motion.div
                 style={
@@ -127,7 +245,7 @@ export function PromoShowcaseSection() {
                     ? undefined
                     : { opacity: heroOpacity, y: heroY }
                 }
-                className="w-full space-y-7"
+                className="w-full space-y-7 text-center lg:text-left flex flex-col items-center lg:items-start"
               >
                 <h2 className="text-4xl sm:text-5xl lg:text-6xl font-semibold tracking-tight leading-[1.12] text-white">
                   <span className="block">JOB360</span>
@@ -192,7 +310,7 @@ export function PromoShowcaseSection() {
 
             {/* RIGHT COLUMN: 3D Stacked Cards -> Straightened Active Preview */}
             <div
-              className="lg:col-span-7 relative flex flex-col justify-center mt-8 sm:mt-12"
+              className="lg:col-span-7 relative flex flex-col justify-center mt-0 sm:mt-6 lg:mt-12"
               style={{ perspective: "1200px" }}
             >
               {/* Heading above active card */}
@@ -318,13 +436,13 @@ export function PromoShowcaseSection() {
                     prefersReducedMotion
                       ? undefined
                       : {
-                          rotateY: frontRotateY,
-                          rotateX: frontRotateX,
-                          x: frontX,
-                          scale: frontScale,
+                          rotateY: isMobile ? 0 : frontRotateY,
+                          rotateX: isMobile ? 0 : frontRotateX,
+                          x: isMobile ? 0 : frontX,
+                          scale: isMobile ? 0.76 : frontScale,
                         }
                   }
-                  className="relative z-10 w-full max-w-2xl space-y-3 will-change-transform"
+                  className="relative z-10 w-full max-w-2xl space-y-3 will-change-transform origin-top"
                 >
                   {/* Search Box */}
                   <form

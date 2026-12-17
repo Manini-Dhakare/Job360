@@ -53,6 +53,9 @@ async def register(
     """Register candidate user account and grant 5 free credits."""
     data = await AuthService.register_user(db, payload)
     _set_auth_cookies(response, data["access_token"], data["refresh_token"])
+    from app.modules.lwd.service import notify_lwd_candidate_updated
+
+    await notify_lwd_candidate_updated(db, data["user"]["user_id"])
     return standard_success_response(data)
 
 
