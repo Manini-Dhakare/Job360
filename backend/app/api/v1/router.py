@@ -20,6 +20,7 @@ from app.modules.coaching.router import router as coaching_router
 from app.modules.interview.router import router as interview_router
 from app.modules.mock_interview.router import router as mock_interview_router
 from app.modules.admin.router import auth_router as admin_auth_router, router as admin_router
+from app.modules.lwd.router import router as lwd_router
 
 api_v1_router = APIRouter()
 
