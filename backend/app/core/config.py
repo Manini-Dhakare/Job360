@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     LWD_API_BASE_URL: str = ""
+    LWD_API_KEY: str = ""
+    LWD_WEBHOOK_SECRET: str = ""
     AUTO_INIT_DB: bool = True
 
     # CORS
