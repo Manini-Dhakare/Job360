@@ -43,7 +43,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
   }, []);
 
   const indicatorHref = hoveredHref ?? activeHref;
-  const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173";
+  const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "https://lwday.vercel.app";
 
   return (
     <header className="w-full bg-black sticky top-0 z-40 overflow-hidden after:content-[''] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-1/3 after:-translate-x-[180%] after:skew-x-[-22deg] after:bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.06)_25%,rgba(226,232,240,0.22)_50%,rgba(255,255,255,0.06)_75%,transparent_100%)] hover:after:translate-x-[420%] hover:after:transition-transform hover:after:duration-[2500ms] hover:after:ease-[cubic-bezier(0.22,1,0.36,1)]">
