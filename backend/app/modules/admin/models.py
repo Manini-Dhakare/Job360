@@ -56,6 +56,9 @@ class LwdSyncLog(Base):
     created_count = Column(Integer, default=0, nullable=False)
     updated_count = Column(Integer, default=0, nullable=False)
     duration_ms = Column(Integer, default=0, nullable=False)
+<<<<<<< HEAD
     direction = Column(String(30), default="CANDIDATE_PUSH", nullable=False)
     error_summary = Column(String(500), nullable=True)
+=======
+>>>>>>> bf9e0eb (conflicts2)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False, index=True)
