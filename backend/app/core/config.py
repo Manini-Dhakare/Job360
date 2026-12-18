@@ -13,6 +13,8 @@ class Settings(BaseSettings):
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
     LWD_API_BASE_URL: str = ""
+    LWD_API_KEY: str = ""
+    LWD_WEBHOOK_SECRET: str = ""
     AUTO_INIT_DB: bool = True
 
     # CORS
@@ -63,6 +65,11 @@ class Settings(BaseSettings):
     # Stripe
     STRIPE_SECRET_KEY: str = ""
     STRIPE_WEBHOOK_SECRET: str = ""
+
+    # Razorpay
+    RAZORPAY_KEY_ID: str = ""
+    RAZORPAY_KEY_SECRET: str = ""
+    RAZORPAY_WEBHOOK_SECRET: str = ""
 
     # External Job Providers (India Aggregation)
     ADZUNA_APP_ID: str = ""

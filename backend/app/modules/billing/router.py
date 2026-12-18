@@ -1,5 +1,6 @@
 """Billing & Credit Ledger Router (Developer Squad 1)"""
-from fastapi import APIRouter, Depends
+from typing import Optional
+from fastapi import APIRouter, Depends, Header, HTTPException, Request, status
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
@@ -7,22 +8,70 @@ from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.billing.service import BillingService
+from app.modules.billing.schemas import RazorpayCheckoutRequest, RazorpayVerifyRequest
+from app.modules.billing.service import (
+    BillingService,
+    create_razorpay_order,
+    verify_razorpay_payment,
+)
 
 router = APIRouter()
 
 
 @router.post("/checkout")
-async def create_checkout_session(current_user: User = Depends(get_current_user)):
-    """Create Stripe Checkout session for Pro/Unlimited subscription or credit pack."""
-    _ = current_user
-    return {"message": "Endpoint stub - ready for implementation"}
+async def create_checkout_session(
+    payload: RazorpayCheckoutRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Create a Razorpay order for the selected subscription plan."""
+    try:
+        data = await create_razorpay_order(db, current_user.user_id, payload.plan_slug)
+        return standard_success_response(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
+
+
+@router.post("/verify")
+async def verify_checkout_payment(
+    payload: RazorpayVerifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Verify Razorpay payment signature and credit the user's account."""
+    try:
+        data = await verify_razorpay_payment(
+            db,
+            current_user.user_id,
+            payload.razorpay_order_id,
+            payload.razorpay_payment_id,
+            payload.razorpay_signature,
+            payload.plan_slug,
+        )
+        return standard_success_response(data)
+    except ValueError as exc:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
 
 
 @router.post("/webhook")
-async def stripe_webhook():
-    """Handle Stripe webhooks with cryptographic signature verification."""
-    return {"message": "Endpoint stub - ready for implementation"}
+async def razorpay_webhook(
+    request: Request,
+    x_razorpay_signature: Optional[str] = Header(default=None),
+):
+    """Handle Razorpay webhooks with HMAC-SHA256 signature verification."""
+    import hashlib
+    import hmac
+
+    raw_body = await request.body()
+    if settings.RAZORPAY_WEBHOOK_SECRET:
+        expected = hmac.new(
+            settings.RAZORPAY_WEBHOOK_SECRET.encode("utf-8"),
+            raw_body,
+            hashlib.sha256,
+        ).hexdigest()
+        if not x_razorpay_signature or not hmac.compare_digest(expected, x_razorpay_signature):
+            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Razorpay webhook signature")
+    return standard_success_response({"received": True})
 
 
 @router.get("/balance")
