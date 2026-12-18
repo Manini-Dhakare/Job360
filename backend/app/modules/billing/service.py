@@ -132,7 +132,32 @@ class BillingService:
         ]
 
 
-async def create_razorpay_order(db, user_id, plan_slug: str):
+async def apply_coupon_discount(db, price_inr: float, coupon_code: str | None) -> tuple[float, float, str | None]:
+    """Validate an active Coupon and return (discount_inr, final_inr, normalized_code)."""
+    if not coupon_code or not coupon_code.strip():
+        return 0.0, float(price_inr), None
+    from sqlalchemy import select
+    from app.modules.billing.models import Coupon
+
+    code = coupon_code.strip().upper()
+    coupon = (
+        await db.execute(select(Coupon).where(Coupon.code == code, Coupon.is_active.is_(True)))
+    ).scalar_one_or_none()
+    if not coupon:
+        raise ValueError(f"Invalid or inactive promotion code '{code}'")
+    if coupon.max_uses and coupon.used_count >= coupon.max_uses:
+        raise ValueError(f"Promotion code '{code}' has reached its usage limit")
+
+    if (coupon.discount_type or "").upper() == "PERCENT":
+        discount = round(float(price_inr) * (float(coupon.discount_value) / 100.0), 2)
+    else:
+        discount = round(float(coupon.discount_value), 2)
+    discount = min(discount, max(0.0, float(price_inr) - 1.0))
+    final_inr = round(max(1.0, float(price_inr) - discount), 2)
+    return discount, final_inr, code
+
+
+async def create_razorpay_order(db, user_id, plan_slug: str, coupon_code: str | None = None):
     """Create a Razorpay order in INR paise for the requested SubscriptionPlan."""
     import httpx
     from sqlalchemy import select
@@ -147,7 +172,8 @@ async def create_razorpay_order(db, user_id, plan_slug: str):
     if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         raise ValueError("Razorpay credentials are not configured")
 
-    amount_paise = int(plan.price_inr) * 100
+    discount_inr, final_inr, normalized_code = await apply_coupon_discount(db, float(plan.price_inr), coupon_code)
+    amount_paise = max(100, int(round(final_inr * 100)))
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
             "https://api.razorpay.com/v1/orders",

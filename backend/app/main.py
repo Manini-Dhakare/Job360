@@ -189,6 +189,15 @@ async def lifespan(app: FastAPI):
                         text("ALTER TABLE profiles ALTER COLUMN target_role TYPE VARCHAR(500)")
                     )
                     await conn.execute(
+                        text("UPDATE subscription_plans SET price_inr = 199 WHERE slug = 'starter'")
+                    )
+                    await conn.execute(
+                        text("UPDATE subscription_plans SET price_inr = 499 WHERE slug = 'pro'")
+                    )
+                    await conn.execute(
+                        text("UPDATE subscription_plans SET price_inr = 999 WHERE slug = 'executive'")
+                    )
+                    await conn.execute(
                         text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
                     )
                     await conn.execute(

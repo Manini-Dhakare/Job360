@@ -8,14 +8,44 @@ from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.billing.schemas import RazorpayCheckoutRequest, RazorpayVerifyRequest
+from app.modules.billing.schemas import CouponValidateRequest, RazorpayCheckoutRequest, RazorpayVerifyRequest
 from app.modules.billing.service import (
     BillingService,
+    apply_coupon_discount,
     create_razorpay_order,
     verify_razorpay_payment,
 )
 
 router = APIRouter()
+
+
+@router.post("/validate-coupon")
+async def validate_coupon(
+    payload: CouponValidateRequest,
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Validate a promotion code and return the discounted amount."""
+    from sqlalchemy import select
+    from app.modules.billing.models import SubscriptionPlan
+
+    plan = (
+        await db.execute(select(SubscriptionPlan).where(SubscriptionPlan.slug == payload.plan_slug))
+    ).scalar_one_or_none()
+    if not plan:
+        raise HTTPException(status_code=404, detail=f"Plan '{payload.plan_slug}' not found")
+    try:
+        discount_inr, final_inr, code = await apply_coupon_discount(db, float(plan.price_inr), payload.coupon_code)
+    except ValueError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    return standard_success_response(
+        {
+            "coupon_code": code,
+            "subtotal_inr": float(plan.price_inr),
+            "discount_inr": discount_inr,
+            "final_inr": final_inr,
+        }
+    )
 
 
 @router.post("/checkout")
@@ -26,7 +56,7 @@ async def create_checkout_session(
 ):
     """Create a Razorpay order for the selected subscription plan."""
     try:
-        data = await create_razorpay_order(db, current_user.user_id, payload.plan_slug)
+        data = await create_razorpay_order(db, current_user.user_id, payload.plan_slug, payload.coupon_code)
         return standard_success_response(data)
     except ValueError as exc:
         raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail=str(exc))
