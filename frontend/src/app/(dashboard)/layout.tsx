@@ -7,6 +7,7 @@ import { Header } from "@/components/common/Header";
 import { Sidebar } from "@/components/common/Sidebar";
 import { apiClient, getStoredToken, setStoredToken } from "@/lib/api";
 import { useUserStore } from "@/stores/user-store";
+import { useUIStore, type ThemeMode } from "@/stores/ui-store";
 
 export default function DashboardLayout({
   children,
@@ -18,7 +19,15 @@ export default function DashboardLayout({
   const setUser = useUserStore((s) => s.setUser);
   const setCredits = useUserStore((s) => s.setCredits);
   const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
+  const setTheme = useUIStore((s) => s.setTheme);
   const [checking, setChecking] = useState(true);
+
+  useEffect(() => {
+    const saved = localStorage.getItem("job360-theme") as ThemeMode | null;
+    if (saved === "dark" || saved === "light") {
+      setTheme(saved);
+    }
+  }, [setTheme]);
 
   useEffect(() => {
     let active = true;
