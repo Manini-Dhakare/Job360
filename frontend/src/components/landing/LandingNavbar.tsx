@@ -43,10 +43,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
   }, []);
 
   const indicatorHref = hoveredHref ?? activeHref;
-<<<<<<< HEAD
-=======
   const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173";
->>>>>>> 8feb77d146ce4091b1cca016e7e2fd9e0407058a
 
   return (
     <header className="w-full bg-black sticky top-0 z-40 overflow-hidden after:content-[''] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-1/3 after:-translate-x-[180%] after:skew-x-[-22deg] after:bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.06)_25%,rgba(226,232,240,0.22)_50%,rgba(255,255,255,0.06)_75%,transparent_100%)] hover:after:translate-x-[420%] hover:after:transition-transform hover:after:duration-[2500ms] hover:after:ease-[cubic-bezier(0.22,1,0.36,1)]">
@@ -119,41 +116,31 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
         </nav>
 
         <div className="hidden md:flex items-center gap-3 shrink-0 ml-auto mr-3 lg:ml-0 lg:mr-0">
-          {hasSession ? (
-            <button
-              onClick={() => router.push("/explore")}
-              className="group relative overflow-hidden inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-brand-indigo text-white text-sm font-semibold border border-indigo-950 shadow-[0_4px_0_0_#312e81] hover:-translate-y-[1px] hover:shadow-[0_5px_0_0_#312e81] active:translate-y-[3px] active:shadow-[0_1px_0_0_#312e81] transition-all duration-150 cursor-pointer"
-            >
-              <span className="pointer-events-none absolute inset-y-0 left-5 w-4 -skew-x-12 bg-white/25" />
-              <span className="pointer-events-none absolute inset-y-0 left-10 w-1.5 -skew-x-12 bg-white/20" />
-              <span className="relative z-10 inline-flex items-center gap-2">
-                Open Workspace
-                <ArrowRight className="w-4 h-4" />
-              </span>
-            </button>
-          ) : (
-            <>
-              <Link
-                href="/login"
-                className="group relative overflow-hidden inline-flex items-center px-4 py-2 rounded-lg bg-white text-brand-slate text-sm font-semibold border border-slate-800 shadow-[0_4px_0_0_#334155] hover:-translate-y-[1px] hover:shadow-[0_5px_0_0_#334155] active:translate-y-[3px] active:shadow-[0_1px_0_0_#334155] transition-all duration-150"
-              >
-                <span className="pointer-events-none absolute inset-y-0 left-3 w-3 -skew-x-12 bg-slate-200/70" />
-                <span className="pointer-events-none absolute inset-y-0 left-7 w-1 -skew-x-12 bg-slate-200/50" />
-                <span className="relative z-10">Log In</span>
-              </Link>
-              <Link
-                href="/register"
-                className="group relative overflow-hidden inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-brand-indigo text-white text-sm font-semibold border border-indigo-950 shadow-[0_4px_0_0_#312e81] hover:-translate-y-[1px] hover:shadow-[0_5px_0_0_#312e81] active:translate-y-[3px] active:shadow-[0_1px_0_0_#312e81] transition-all duration-150"
-              >
-                <span className="pointer-events-none absolute inset-y-0 left-5 w-4 -skew-x-12 bg-white/25" />
-                <span className="pointer-events-none absolute inset-y-0 left-10 w-1.5 -skew-x-12 bg-white/20" />
-                <span className="relative z-10 inline-flex items-center gap-1.5">
-                  Get Started
-                  <ArrowRight className="w-4 h-4" />
-                </span>
-              </Link>
-            </>
-          )}
+          <Link
+            href="/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
+          >
+            Student Login
+          </Link>
+          <Link
+            href="/employer/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white text-sm font-semibold text-brand-slate hover:bg-slate-50 hover:border-indigo-200 transition"
+          >
+            Employer Login
+          </Link>
+          <Link
+            href="/admin/login"
+            className="px-3.5 py-2 rounded-xl border border-slate-700 bg-slate-900 text-sm font-semibold text-slate-200 hover:bg-slate-800 hover:border-slate-500 transition"
+          >
+            Master Login
+          </Link>
+          <Link
+            href="/register"
+            className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-brand-indigo text-white text-sm font-semibold hover:bg-indigo-700 transition shadow-sm shadow-indigo-500/20"
+          >
+            Sign Up
+            <ArrowRight className="w-4 h-4" />
+          </Link>
         </div>
 
         <button

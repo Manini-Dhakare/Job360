@@ -23,9 +23,17 @@ from app.modules.lwd.service import (
 router = APIRouter()
 
 
-def require_lwd_api_key(x_lwd_api_key: Optional[str] = Header(default=None)) -> None:
+def require_lwd_api_key(
+    x_lwd_api_key: Optional[str] = Header(default=None),
+    x_api_key: Optional[str] = Header(default=None),
+    authorization: Optional[str] = Header(default=None),
+) -> None:
     """Authenticate service-to-service requests from LWD."""
-    if settings.LWD_API_KEY and x_lwd_api_key != settings.LWD_API_KEY:
+    if not settings.LWD_API_KEY:
+        return
+    bearer = authorization.replace("Bearer ", "").strip() if authorization and authorization.startswith("Bearer ") else None
+    provided = x_lwd_api_key or x_api_key or bearer
+    if provided != settings.LWD_API_KEY:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid LWD API key",
@@ -119,3 +127,67 @@ async def delete_lwd_job(
     job.status = "CLOSED"
     await db.commit()
     return standard_success_response(data={"deleted": True, "job360JobId": job360_job_id})
+
+
+@router.get("/plans", dependencies=[Depends(require_lwd_api_key)])
+async def list_lwd_plans(db: AsyncSession = Depends(get_db_session)):
+    """Return active SubscriptionPlans managed by Master Admin for LWD."""
+    from sqlalchemy import select
+    from app.modules.billing.models import SubscriptionPlan
+
+    plans = (
+        await db.execute(
+            select(SubscriptionPlan)
+            .where(SubscriptionPlan.is_active.is_(True))
+            .order_by(SubscriptionPlan.price_inr.asc())
+        )
+    ).scalars().all()
+    return standard_success_response(
+        data={
+            "plans": [
+                {
+                    "plan_id": str(p.plan_id),
+                    "name": p.name,
+                    "slug": p.slug,
+                    "price_inr": p.price_inr,
+                    "duration_label": p.duration_label,
+                    "duration_days": p.duration_days,
+                    "credits_quota": p.credits_quota,
+                    "features": p.features or [],
+                }
+                for p in plans
+            ]
+        }
+    )
+
+
+@router.post("/payments/record", dependencies=[Depends(require_lwd_api_key)])
+async def record_lwd_employer_payment(
+    payload: dict,
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Record an LWD employer Razorpay payment into Master Admin's unified ledger."""
+    from sqlalchemy import select
+    from app.modules.billing.models import CreditTransaction
+
+    payment_id = payload.get("razorpay_payment_id") or payload.get("payment_id")
+    if not payment_id:
+        raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="payment_id is required")
+
+    existing = (
+        await db.execute(select(CreditTransaction).where(CreditTransaction.reference_id == payment_id))
+    ).scalar_one_or_none()
+    if existing:
+        return standard_success_response(data={"recorded": True, "already_processed": True, "payment_id": payment_id})
+
+    db.add(
+        CreditTransaction(
+            user_id=None,
+            amount=int(payload.get("amount_inr", 0)),
+            transaction_type="LWD_EMPLOYER_PAYMENT",
+            reference_id=payment_id,
+            description=f"LWD Employer ({payload.get('company_name', 'Company')}) - {payload.get('plan_slug', 'plan')}",
+        )
+    )
+    await db.commit()
+    return standard_success_response(data={"recorded": True, "payment_id": payment_id})

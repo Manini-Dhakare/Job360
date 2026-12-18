@@ -177,6 +177,18 @@ async def lifespan(app: FastAPI):
                         text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_contact_unlock BOOLEAN NOT NULL DEFAULT FALSE")
                     )
                     await conn.execute(
+                        text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS privacy_policy_accepted BOOLEAN NOT NULL DEFAULT FALSE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS privacy_policy_accepted_at TIMESTAMP")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS employer_discoverable BOOLEAN NOT NULL DEFAULT FALSE")
+                    )
+                    await conn.execute(
+                        text("ALTER TABLE profiles ALTER COLUMN target_role TYPE VARCHAR(500)")
+                    )
+                    await conn.execute(
                         text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
                     )
                     await conn.execute(
