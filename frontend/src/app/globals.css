@@ -8,6 +8,13 @@
   --background-end-rgb: 255, 255, 255;
 }
 
+.dark {
+  --foreground-rgb: 244, 244, 245;
+  --background-start-rgb: 0, 0, 0;
+  --background-end-rgb: 9, 9, 11;
+  color-scheme: dark;
+}
+
 html {
   scroll-behavior: smooth;
 }
@@ -135,6 +142,55 @@ body {
   background-size: 24px 24px;
   min-height: 100vh;
   font-feature-settings: "cv02", "cv03", "cv04", "cv11";
+}
+
+.dark body {
+  background-color: #000000;
+  background-image: radial-gradient(rgba(255, 255, 255, 0.08) 1.2px, transparent 1.2px);
+  color: #f4f4f5;
+}
+
+/* Global dark-mode surface & contrast overrides for existing dashboard pages */
+.dark .bg-white {
+  background-color: #09090b !important;
+}
+.dark .bg-white\/95 {
+  background-color: rgba(9, 9, 11, 0.95) !important;
+}
+.dark .bg-slate-50,
+.dark .bg-slate-50\/70 {
+  background-color: #000000 !important;
+}
+.dark .bg-slate-100 {
+  background-color: #18181b !important;
+}
+.dark .text-brand-slate,
+.dark .text-slate-900,
+.dark .text-slate-800 {
+  color: #f4f4f5 !important;
+}
+.dark .text-slate-700,
+.dark .text-slate-600 {
+  color: #d4d4d8 !important;
+}
+.dark .text-slate-500,
+.dark .text-brand-muted {
+  color: #a1a1aa !important;
+}
+.dark .text-slate-400 {
+  color: #71717a !important;
+}
+.dark .border-slate-200,
+.dark .border-slate-200\/80,
+.dark .border-slate-100 {
+  border-color: #27272a !important;
+}
+.dark input,
+.dark textarea,
+.dark select {
+  background-color: #18181b;
+  color: #f4f4f5;
+  border-color: #27272a;
 }
 
 @layer utilities {
