@@ -21,6 +21,7 @@ import {
   LayoutGrid,
   List as ListIcon,
   MapPin,
+  Plus,
   RefreshCw,
   Rows3,
   Search,
@@ -94,6 +95,9 @@ export default function ExplorePage() {
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(true);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
+  const [customSkills, setCustomSkills] = useState<string[]>([]);
+  const [showSkillInput, setShowSkillInput] = useState(false);
+  const [skillInput, setSkillInput] = useState("");
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
@@ -645,9 +649,97 @@ export default function ExplorePage() {
                   </span>
                   {targetRoles.map((role) => (
                     <Badge key={role} variant={myRolesOnly ? "indigo" : "default"}>
-                      {role}
+                      <span className="inline-flex items-center gap-1">
+                        {role}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${role}`}
+                          onClick={() => {
+                            const next = targetRoles.filter((r) => r !== role);
+                            setTargetRoles(next);
+                            if (next.length === 0) setMyRolesOnly(false);
+                          }}
+                          className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 transition cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
                     </Badge>
                   ))}
+                  {customSkills.map((skill) => (
+                    <Badge key={skill} variant="indigo">
+                      <span className="inline-flex items-center gap-1">
+                        {skill}
+                        <button
+                          type="button"
+                          aria-label={`Remove ${skill}`}
+                          onClick={() => setCustomSkills((prev) => prev.filter((s) => s !== skill))}
+                          className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 transition cursor-pointer"
+                        >
+                          <X className="w-3 h-3" />
+                        </button>
+                      </span>
+                    </Badge>
+                  ))}
+                  {showSkillInput ? (
+                    <span className="inline-flex items-center gap-1">
+                      <input
+                        type="text"
+                        value={skillInput}
+                        onChange={(e) => setSkillInput(e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === "Enter") {
+                            e.preventDefault();
+                            const trimmed = skillInput.trim();
+                            if (trimmed && !customSkills.includes(trimmed)) {
+                              setCustomSkills((prev) => [...prev, trimmed]);
+                              setQuery((prev) => (prev ? `${prev} ${trimmed}` : trimmed));
+                            }
+                            setSkillInput("");
+                            setShowSkillInput(false);
+                          }
+                        }}
+                        placeholder="e.g. Software Engineer"
+                        autoFocus
+                        className="h-6 w-32 rounded-lg border border-indigo-300 bg-white px-2 text-xs text-brand-slate focus:outline-none focus:ring-1 focus:ring-brand-indigo"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const trimmed = skillInput.trim();
+                          if (trimmed && !customSkills.includes(trimmed)) {
+                            setCustomSkills((prev) => [...prev, trimmed]);
+                            setQuery((prev) => (prev ? `${prev} ${trimmed}` : trimmed));
+                          }
+                          setSkillInput("");
+                          setShowSkillInput(false);
+                        }}
+                        className="h-6 px-2 rounded-lg bg-brand-indigo text-white text-xs font-semibold hover:bg-indigo-700 cursor-pointer"
+                      >
+                        Add
+                      </button>
+                      <button
+                        type="button"
+                        aria-label="Cancel add skill"
+                        onClick={() => {
+                          setSkillInput("");
+                          setShowSkillInput(false);
+                        }}
+                        className="p-0.5 text-slate-400 hover:text-slate-600 cursor-pointer"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                      </button>
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => setShowSkillInput(true)}
+                      className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full border border-dashed border-indigo-300 text-xs font-semibold text-brand-indigo hover:bg-indigo-50 transition cursor-pointer"
+                    >
+                      <Plus className="w-3 h-3" />
+                      Add job
+                    </button>
+                  )}
                 </div>
                 <button
                   type="button"
