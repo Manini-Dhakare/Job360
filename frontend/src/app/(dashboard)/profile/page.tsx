@@ -1229,6 +1229,19 @@ export default function ProfilePage() {
                     </div>
                   )}
                 </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {["Bengaluru", "Hyderabad", "Pune", "Mumbai", "Delhi NCR"].map((city) => (
+                    <button
+                      key={city}
+                      type="button"
+                      onClick={() => addLocation(city)}
+                      className="px-2.5 py-1 rounded-full text-[11px] font-semibold bg-slate-50 hover:bg-indigo-50 text-slate-600 hover:text-brand-indigo border border-slate-200/80 hover:border-indigo-200 transition cursor-pointer"
+                    >
+                      + {city}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {/* Experience & Remote Preference */}
@@ -1610,7 +1623,7 @@ export default function ProfilePage() {
         </div>
 
         {/* Right Rail (1/3) */}
-        <div className="space-y-4">
+        <div className="space-y-4 lg:sticky lg:top-20 self-start">
           <Card className="p-5 space-y-4 bg-white border border-slate-200/90">
             <div className="flex items-start gap-3">
               <div
@@ -1626,10 +1639,20 @@ export default function ProfilePage() {
                   <AlertCircle className="w-4 h-4" />
                 )}
               </div>
-              <div className="space-y-1">
-                <p className="text-xs font-bold text-brand-slate">
+              <div className="space-y-1.5 flex-1">
+                <p className="text-xs font-bold text-brand-slate tabular-nums">
                   Profile Strength: {profile?.completeness ?? 0}%
                 </p>
+                <div className="w-full h-1.5 rounded-full bg-slate-100 overflow-hidden">
+                  <div
+                    className={`h-full rounded-full transition-all duration-300 ${
+                      (profile?.completeness ?? 0) >= 100
+                        ? "bg-emerald-500"
+                        : "bg-brand-indigo"
+                    }`}
+                    style={{ width: `${Math.min(100, Math.max(0, profile?.completeness ?? 0))}%` }}
+                  />
+                </div>
                 <p className="text-xs text-slate-600 leading-relaxed">
                   {(profile?.completeness ?? 0) >= 100
                     ? "Your profile is complete! Explore Jobs is tailored to your roles and background."

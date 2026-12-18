@@ -326,8 +326,11 @@ function LoginForm() {
 
       <div className="sm:mx-auto sm:w-full sm:max-w-md text-center">
         <Link href="/" className="inline-flex items-center gap-2.5 group">
-          <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-indigo to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform">
-            <Sparkles className="w-5 h-5" />
+          <div className="relative w-10 h-10">
+            <div className="absolute -inset-1.5 rounded-2xl bg-indigo-400/30 blur-lg pointer-events-none" />
+            <div className="relative w-10 h-10 rounded-xl bg-gradient-to-tr from-brand-indigo to-indigo-500 flex items-center justify-center text-white shadow-md shadow-indigo-500/20 group-hover:scale-105 transition-transform">
+              <Sparkles className="w-5 h-5" />
+            </div>
           </div>
           <span className="font-extrabold text-2xl tracking-tight text-brand-slate">
             Job<span className="text-brand-indigo">360</span>

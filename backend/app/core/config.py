@@ -17,6 +17,7 @@ class Settings(BaseSettings):
     LWD_API_KEY: str = ""
     LWD_WEBHOOK_SECRET: str = ""
     SEARCHAPI_KEY: str = ""
+    APIFY_INDEED_ACTOR_ID: str = "misceres/indeed-scraper"
     AUTO_INIT_DB: bool = True
 
     # CORS & Frontend

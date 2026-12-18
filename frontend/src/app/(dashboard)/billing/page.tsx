@@ -545,17 +545,13 @@ export default function BillingPage() {
       )}
 
       {/* Main Studio & Refill Card */}
-      <Card className="p-6 sm:p-8 bg-gradient-to-br from-slate-950 via-indigo-950 to-slate-900 text-white border border-indigo-400/35 space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-white/10 pb-5">
+      <Card className="p-6 sm:p-8 bg-white text-brand-slate border border-slate-200/90 space-y-6">
+        <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
           <div className="space-y-1.5">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-emerald-500/20 border border-emerald-400/40 text-emerald-200 text-[11px] font-bold uppercase tracking-wider">
-              <Zap className="w-3 h-3" />
-              Unified Candidate Studio
-            </span>
-            <h2 className="text-xl sm:text-2xl font-extrabold">
+            <h2 className="text-xl sm:text-2xl font-extrabold text-slate-900">
               Full Resume Optimization Suite + Free Daily Refills
             </h2>
-            <p className="text-xs sm:text-sm text-slate-300 max-w-2xl">
+            <p className="text-xs sm:text-sm text-slate-600 max-w-2xl">
               Generate tailored resumes with 5 daily starter credits. All in-session AI prompts,
               section edits, Split Diff inspections, and PDF/DOCX exports cost zero extra credits.
             </p>
@@ -580,10 +576,10 @@ export default function BillingPage() {
           {INCLUDED_CAPABILITIES.map((cap) => (
             <div
               key={cap}
-              className="flex items-start gap-2.5 p-3 rounded-xl bg-white/5 border border-white/10"
+              className="flex items-start gap-2.5 p-3 rounded-xl bg-slate-50 border border-slate-200/80"
             >
-              <CheckCircle2 className="w-4 h-4 text-brand-emerald shrink-0 mt-0.5" />
-              <span className="text-slate-100">{cap}</span>
+              <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <span className="text-slate-700">{cap}</span>
             </div>
           ))}
         </div>

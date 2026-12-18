@@ -964,7 +964,13 @@ function AssessmentsContent() {
       ) : (
         <>
           {/* Step 2: My Verified Badges & Attempt History Strip */}
-          <Card className="p-5 space-y-4">
+          <Card
+            className={
+              badges.length === 0 && attempts.length === 0
+                ? "px-4 py-3"
+                : "p-5 space-y-4"
+            }
+          >
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <Award className="w-5 h-5 text-emerald-600" />
@@ -1228,7 +1234,10 @@ function AssessmentsContent() {
                       </div>
                       <button
                         type="button"
-                        onClick={() => handleLaunchRecommendation(rec)}
+                        onClick={() => {
+                          handleLaunchRecommendation(rec);
+                          window.scrollTo({ top: 520, behavior: "smooth" });
+                        }}
                         className="w-full py-2 px-3 rounded-lg bg-brand-indigo text-white text-xs font-semibold hover:bg-indigo-700 transition cursor-pointer"
                       >
                         {rec.verified
@@ -1260,7 +1269,7 @@ function AssessmentsContent() {
                     onClick={() => handleSelectStreamTab(tab.key)}
                     className={`px-3.5 py-2 rounded-xl text-xs sm:text-sm font-semibold border transition cursor-pointer inline-flex items-center gap-1.5 ${
                       isSelected
-                        ? "bg-slate-900 text-white border-slate-900 shadow-sm"
+                        ? "bg-brand-indigo text-white border-brand-indigo shadow-sm"
                         : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                     }`}
                   >
@@ -1419,7 +1428,7 @@ function AssessmentsContent() {
                         onClick={() => setSelectedTimerMinutes(opt.minutes)}
                         className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                           selectedTimerMinutes === opt.minutes
-                            ? "bg-slate-900 text-white border-slate-900"
+                            ? "bg-brand-indigo text-white border-brand-indigo"
                             : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
                         }`}
                       >
@@ -1508,7 +1517,7 @@ function AssessmentsContent() {
                             onClick={() => setSourceChoice("bank")}
                             className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                               sourceChoice === "bank"
-                                ? "bg-slate-900 text-white border-slate-900"
+                                ? "bg-brand-indigo text-white border-brand-indigo"
                                 : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
                             }`}
                           >
@@ -1547,7 +1556,7 @@ function AssessmentsContent() {
                               onClick={() => setSelectedTimerMinutes(opt.minutes)}
                               className={`px-3 py-1.5 rounded-lg text-xs font-semibold border transition cursor-pointer ${
                                 selectedTimerMinutes === opt.minutes
-                                  ? "bg-slate-900 text-white border-slate-900"
+                                  ? "bg-brand-indigo text-white border-brand-indigo"
                                   : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
                               }`}
                             >

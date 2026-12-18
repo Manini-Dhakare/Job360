@@ -605,6 +605,7 @@ class JobService:
         apify_token = (settings.APIFY_API_TOKEN or os.getenv("APIFY_API_TOKEN", "")).strip()
         apify_naukri_actor_id = (settings.APIFY_NAUKRI_ACTOR_ID or os.getenv("APIFY_NAUKRI_ACTOR_ID", "")).strip()
         apify_linkedin_actor_id = (settings.APIFY_LINKEDIN_ACTOR_ID or os.getenv("APIFY_LINKEDIN_ACTOR_ID", "")).strip()
+        apify_indeed_actor_id = (settings.APIFY_INDEED_ACTOR_ID or os.getenv("APIFY_INDEED_ACTOR_ID", "misceres/indeed-scraper")).strip()
         searchapi_key = (settings.SEARCHAPI_KEY or os.getenv("SEARCHAPI_KEY", "")).strip()
 
         queries_to_run: List[str] = []
@@ -630,6 +631,7 @@ class JobService:
                 apify_token=apify_token,
                 apify_naukri_actor_id=apify_naukri_actor_id,
                 apify_linkedin_actor_id=apify_linkedin_actor_id,
+                apify_indeed_actor_id=apify_indeed_actor_id,
                 searchapi_key=searchapi_key,
                 include_static_sources=(idx == 0),
             )

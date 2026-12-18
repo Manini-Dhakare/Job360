@@ -1,5 +1,6 @@
 """India-Only Multi-Portal Job Aggregators & Timestamp Parsers."""
 import asyncio
+import hashlib
 import html
 import re
 import xml.etree.ElementTree as ET
@@ -1299,6 +1300,75 @@ async def fetch_apify_linkedin_jobs(
     return items
 
 
+async def fetch_apify_indeed_jobs(
+    client: httpx.AsyncClient,
+    query: str,
+    apify_token: str,
+    actor_id: str = "misceres/indeed-scraper",
+    max_items: int = 200,
+) -> List[Dict[str, Any]]:
+    """Fetch India Indeed jobs via Apify Indeed Scraper actor."""
+    if not apify_token:
+        return []
+    actor_slug = (actor_id or "misceres/indeed-scraper").strip().replace("/", "~")
+    try:
+        resp = await client.post(
+            f"https://api.apify.com/v2/acts/{actor_slug}/run-sync-get-dataset-items",
+            params={"token": apify_token, "timeout": 45},
+            json={
+                "position": query,
+                "country": "IN",
+                "location": "India",
+                "maxItems": max_items,
+                "parseCompanyDetails": False,
+                "saveOnlyUniqueItems": True,
+            },
+            timeout=50.0,
+        )
+        if resp.status_code not in (200, 201):
+            logger.warning(f"Apify Indeed HTTP {resp.status_code}: {resp.text[:200]}")
+            return []
+        items = resp.json()
+        if not isinstance(items, list):
+            return []
+        results: List[Dict[str, Any]] = []
+        seen_urls: set[str] = set()
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            title = (item.get("positionName") or item.get("title") or "").strip()
+            company = (item.get("company") or "Company").strip()
+            loc = (item.get("location") or "India").strip()
+            link = (item.get("url") or item.get("externalApplyLink") or "").strip()
+            if not title or not link or link in seen_urls:
+                continue
+            seen_urls.add(link)
+            desc = (item.get("description") or "").strip()
+            results.append(
+                {
+                    "title": title,
+                    "company": company,
+                    "location": loc,
+                    "source_name": "Indeed",
+                    "source_url": link,
+                    "description": desc,
+                    "is_remote": "remote" in f"{title} {loc}".lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "min_yoe": 0,
+                    "posted_at": datetime.utcnow(),
+                    "content_hash": hashlib.sha256(
+                        f"{title.lower()}|{company.lower()}|{loc.lower()}".encode("utf-8")
+                    ).hexdigest(),
+                }
+            )
+        logger.info(f"Apify Indeed summary: query={query!r} fetched={len(items)} unique={len(results)}")
+        return results
+    except Exception as exc:
+        logger.warning(f"Apify Indeed error ({query}): {exc}")
+        return []
+
+
 async def fetch_searchapi_indeed_india(
     client: httpx.AsyncClient,
     query: str,
@@ -1400,6 +1470,7 @@ async def collect_all_india_jobs(
     apify_token: str = "",
     apify_naukri_actor_id: str = "",
     apify_linkedin_actor_id: str = "",
+    apify_indeed_actor_id: str = "misceres/indeed-scraper",
     searchapi_key: str = "",
     include_global_remote: bool = True,
     include_static_sources: bool = True,
@@ -1411,6 +1482,7 @@ async def collect_all_india_jobs(
             fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
             fetch_jooble_india(client, query, jooble_key),
             fetch_searchapi_indeed_india(client, query, searchapi_key),
+            fetch_apify_indeed_jobs(client, query, apify_token, apify_indeed_actor_id),
             fetch_careerjet_india(
                 client,
                 query,

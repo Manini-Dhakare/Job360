@@ -88,6 +88,9 @@ function MockInterviewSetupContent() {
   // Resume & JD context
   const [storedResumes, setStoredResumes] = useState<StoredResumeOption[]>([]);
   const [selectedStoredId, setSelectedStoredId] = useState<string>("");
+  const [showCustomQuestions, setShowCustomQuestions] = useState(false);
+  const [showCustomInstructions, setShowCustomInstructions] = useState(false);
+  const [showProjectDiscussion, setShowProjectDiscussion] = useState(false);
   const [resumeFilename, setResumeFilename] = useState<string>("");
   const [resumeText, setResumeText] = useState<string>("");
   const [resumeSkills, setResumeSkills] = useState<string[]>([]);
@@ -324,24 +327,15 @@ function MockInterviewSetupContent() {
       {/* Studio Hero Banner inspired by Mock Interview Studio reference */}
       <div className="relative overflow-hidden rounded-3xl border border-indigo-200/80 bg-gradient-to-r from-indigo-50 via-white to-sky-50 px-6 py-6 sm:px-8 sm:py-7 shadow-saas">
         <div className="grid grid-cols-1 lg:grid-cols-12 items-center gap-6">
-          <div className="lg:col-span-8 space-y-3">
-            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-indigo-100/90 border border-indigo-200 text-brand-indigo text-xs font-bold">
-              <Sparkles className="w-3.5 h-3.5" />
-              AI Powered · Student Practice Mode
-            </div>
+          <div className="lg:col-span-12 space-y-3">
             <h1 className="text-2xl sm:text-4xl font-extrabold tracking-tight text-brand-slate">
               Mock Interview{" "}
               <span className="bg-gradient-to-r from-brand-indigo to-violet-600 bg-clip-text text-transparent">
                 Studio
               </span>
             </h1>
-            <p className="text-sm sm:text-base text-brand-muted max-w-2xl leading-relaxed">
-              Practice realistic AI interviews tailored to your resume and target job
-              description. Choose standard text, voice AI, coding challenges, or case
-              studies and receive instant question-by-question feedback.
-            </p>
 
-            <div className="flex flex-wrap items-center gap-2.5 pt-1">
+            <div className="flex flex-wrap items-center gap-2.5">
               <button
                 type="button"
                 onClick={() => setActiveTab("setup")}
@@ -370,7 +364,7 @@ function MockInterviewSetupContent() {
           </div>
 
           {/* Friendly AI Companion Illustration */}
-          <div className="hidden lg:flex lg:col-span-4 justify-end">
+          <div className="hidden">
             <div className="relative flex items-center gap-3">
               <div className="px-3.5 py-2 rounded-2xl rounded-br-sm bg-white border border-indigo-100 shadow-sm text-xs font-bold text-brand-indigo -mt-12">
                 You&apos;ve got this!
@@ -734,28 +728,50 @@ function MockInterviewSetupContent() {
             </Card>
 
             {/* 2. Custom Practice Questions (Optional) */}
-            <Card className="p-6 space-y-3">
-              <div className="flex items-center gap-2">
-                <MessageSquarePlus className="w-4 h-4 text-brand-indigo" />
-                <h2 className="text-base font-bold text-brand-slate">
-                  Custom Practice Questions{" "}
-                  <span className="text-xs font-medium text-brand-muted">(Optional)</span>
-                </h2>
-              </div>
-              <EditableQuestionList
-                items={customQuestions}
-                onChange={setCustomQuestions}
-                placeholder="Add a specific question you want the AI interviewer to ask..."
-                emptyHint="Add specific behavioral or technical questions you want included in your session."
-              />
+            <Card className="p-5 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowCustomQuestions((p) => !p)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <div className="flex items-center gap-2">
+                  <MessageSquarePlus className="w-4 h-4 text-brand-indigo" />
+                  <h2 className="text-base font-bold text-brand-slate">
+                    Custom Practice Questions{" "}
+                    <span className="text-xs font-medium text-brand-muted">(Optional)</span>
+                  </h2>
+                </div>
+                <span className="text-xs font-semibold text-brand-indigo">
+                  {showCustomQuestions ? "Hide" : "+ Add"}
+                </span>
+              </button>
+              {showCustomQuestions && (
+                <EditableQuestionList
+                  items={customQuestions}
+                  onChange={setCustomQuestions}
+                  placeholder="Add a specific question you want the AI interviewer to ask..."
+                  emptyHint="Add specific behavioral or technical questions you want included in your session."
+                />
+              )}
             </Card>
 
             {/* 3. Custom AI Interviewer Instructions (Optional) */}
-            <Card className="p-6 space-y-3">
-              <h2 className="text-base font-bold text-brand-slate">
-                Custom AI Interviewer Instructions{" "}
-                <span className="text-xs font-medium text-brand-muted">(Optional)</span>
-              </h2>
+            <Card className="p-5 space-y-3">
+              <button
+                type="button"
+                onClick={() => setShowCustomInstructions((p) => !p)}
+                className="w-full flex items-center justify-between gap-2 text-left cursor-pointer"
+              >
+                <h2 className="text-base font-bold text-brand-slate">
+                  Custom AI Interviewer Instructions{" "}
+                  <span className="text-xs font-medium text-brand-muted">(Optional)</span>
+                </h2>
+                <span className="text-xs font-semibold text-brand-indigo">
+                  {showCustomInstructions ? "Hide" : "+ Add"}
+                </span>
+              </button>
+              {showCustomInstructions && (
+                <>
               <div className="flex flex-wrap gap-1.5">
                 {INSTRUCTION_CHIPS.map((chip) => (
                   <button
@@ -778,6 +794,8 @@ function MockInterviewSetupContent() {
                 placeholder='e.g. "Focus on React hooks and SQL joins"'
                 emptyHint="Guide the interviewer style, difficulty depth, or priority topics."
               />
+                </>
+              )}
             </Card>
           </div>
 
