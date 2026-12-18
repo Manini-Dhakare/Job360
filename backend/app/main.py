@@ -177,6 +177,7 @@ async def lifespan(app: FastAPI):
                         text("ALTER TABLE candidate_privacy ADD COLUMN IF NOT EXISTS allow_contact_unlock BOOLEAN NOT NULL DEFAULT FALSE")
                     )
                     await conn.execute(
+<<<<<<< HEAD
                         text("ALTER TABLE profiles ADD COLUMN IF NOT EXISTS privacy_policy_accepted BOOLEAN NOT NULL DEFAULT FALSE")
                     )
                     await conn.execute(
@@ -198,6 +199,8 @@ async def lifespan(app: FastAPI):
                         text("UPDATE subscription_plans SET price_inr = 999 WHERE slug = 'executive'")
                     )
                     await conn.execute(
+=======
+>>>>>>> bf9e0eb (conflicts2)
                         text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
                     )
                     await conn.execute(

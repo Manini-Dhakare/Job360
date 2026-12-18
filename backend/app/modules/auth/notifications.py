@@ -179,6 +179,11 @@ async def send_otp_sms(to_phone: str, otp: str) -> None:
                 detail="Failed to send SMS OTP via Fast2SMS. Please verify FAST2SMS_API_KEY.",
             )
 
-    logger.warning(
-        f"[OTP FALLBACK - NO SMS PROVIDER CONFIGURED] OTP for {to_phone}: {otp}"
+    logger.error("SMS OTP delivery skipped: neither Twilio nor FAST2SMS_API_KEY is configured.")
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            "SMS OTP service is not configured on the server. "
+            "Configure TWILIO_* or FAST2SMS_API_KEY, or use email OTP instead."
+        ),
     )

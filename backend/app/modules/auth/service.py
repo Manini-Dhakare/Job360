@@ -79,9 +79,12 @@ class AuthService:
         phone = (payload.phone or "").strip() or None
         profile = Profile(
             user_id=user.user_id,
-            full_name=payload.full_name.strip() if payload.full_name else None,
-            phone=payload.phone.strip() if payload.phone and payload.phone.strip() else None,
-            headline=payload.full_name or payload.email.split("@")[0],
+            full_name=full_name,
+            phone=phone,
+            headline=full_name or payload.email.split("@")[0],
+            privacy_policy_accepted=bool(payload.privacy_policy_accepted),
+            privacy_policy_accepted_at=datetime.utcnow() if payload.privacy_policy_accepted else None,
+            employer_discoverable=bool(payload.employer_discoverable),
         )
         credit = Credit(
             user_id=user.user_id,
@@ -132,8 +135,11 @@ class AuthService:
         cred_res = await db.execute(select(Credit).where(Credit.user_id == user.user_id))
         credit = cred_res.scalar_one_or_none()
 
-        access_token = create_access_token(str(user.user_id), token_version=user.token_version)
-        refresh_token = create_refresh_token(str(user.user_id), token_version=user.token_version)
+        credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
+
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "access_token": access_token,
@@ -442,6 +448,7 @@ class AuthService:
                 detail="Passwords do not match.",
             )
         user.password_hash = get_password_hash(payload.new_password)
+        user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
         await db.commit()
         logger.info(f"Password updated via reset-password for user={user.user_id}")
         return {"password_updated": True}
