@@ -44,6 +44,7 @@ class OtpVerifyLoginRequest(BaseModel):
 
 
 class ResetPasswordRequest(BaseModel):
+    current_password: Optional[str] = Field(default=None, min_length=1, max_length=128)
     new_password: str = Field(..., min_length=8, max_length=128)
     confirm_password: str = Field(..., min_length=8, max_length=128)
 
@@ -51,7 +52,7 @@ class ResetPasswordRequest(BaseModel):
 class OnboardingCompleteRequest(BaseModel):
     headline: Optional[str] = None
     target_role: str
-    yoe: float = 0.0
+    yoe: float = Field(default=0.0, ge=0.0, le=60.0)
     location: str
     remote_pref: str = "REMOTE"
     resume_id: Optional[str] = None

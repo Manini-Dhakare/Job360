@@ -6,6 +6,7 @@ from urllib.parse import urlparse
 
 from fastapi import HTTPException, UploadFile, status
 
+UPLOAD_ROOT = Path("uploads")
 UPLOAD_CHUNK_BYTES = 64 * 1024  # 64 KB incremental read buffer
 ALLOWED_AUDIO_EXTENSIONS = {".webm", ".wav", ".mp3", ".m4a", ".ogg", ".flac", ".mp4", ".mpeg", ".mpga"}
 

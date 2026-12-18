@@ -9,11 +9,11 @@ DifficultyLevel = Literal["easy", "medium", "hard"]
 
 
 class GenerateProjectQuestionsRequest(BaseModel):
-    resume_text: str = ""
-    job_description: str = ""
-    difficulty: str = "medium"
-    industry: str = "Software Engineering"
-    ai_instructions: List[str] = Field(default_factory=list)
+    resume_text: str = Field(default="", max_length=60000)
+    job_description: str = Field(default="", max_length=30000)
+    difficulty: str = Field(default="medium", max_length=20)
+    industry: str = Field(default="Software Engineering", max_length=120)
+    ai_instructions: List[str] = Field(default_factory=list, max_length=15)
 
     @field_validator("difficulty")
     @classmethod
@@ -23,18 +23,18 @@ class GenerateProjectQuestionsRequest(BaseModel):
 
 
 class CreateMockSessionRequest(BaseModel):
-    resume_text: str = ""
-    resume_filename: Optional[str] = None
-    job_description: str = ""
+    resume_text: str = Field(default="", max_length=60000)
+    resume_filename: Optional[str] = Field(default=None, max_length=255)
+    job_description: str = Field(default="", max_length=30000)
     interview_format: InterviewFormatType = "standard"
     interview_type: InterviewCategoryType = "technical_coding"
-    language: str = "English"
+    language: str = Field(default="English", max_length=40)
     duration_minutes: int = Field(default=30, ge=0, le=120)
-    industry: str = "Software Engineering"
-    custom_questions: List[str] = Field(default_factory=list)
-    ai_instructions: List[str] = Field(default_factory=list)
-    project_difficulty: str = "medium"
-    project_questions: List[str] = Field(default_factory=list)
+    industry: str = Field(default="Software Engineering", max_length=120)
+    custom_questions: List[str] = Field(default_factory=list, max_length=20)
+    ai_instructions: List[str] = Field(default_factory=list, max_length=15)
+    project_difficulty: str = Field(default="medium", max_length=20)
+    project_questions: List[str] = Field(default_factory=list, max_length=15)
 
     @field_validator("project_difficulty")
     @classmethod
@@ -44,13 +44,13 @@ class CreateMockSessionRequest(BaseModel):
 
 
 class SubmitAnswerRequest(BaseModel):
-    question_id: str
-    answer_text: str = ""
-    elapsed_seconds: Optional[int] = None
+    question_id: str = Field(..., min_length=1, max_length=64)
+    answer_text: str = Field(default="", max_length=12000)
+    elapsed_seconds: Optional[int] = Field(default=None, ge=0, le=14400)
 
 
 class NextQuestionRequest(BaseModel):
-    current_question_id: Optional[str] = None
+    current_question_id: Optional[str] = Field(default=None, max_length=64)
 
 
 class CodingSubmitRequest(BaseModel):
@@ -66,5 +66,5 @@ class CompleteSessionRequest(BaseModel):
 
 
 class TTSRequest(BaseModel):
-    text: str
-    language: str = "English"
+    text: str = Field(..., min_length=1, max_length=5000)
+    language: str = Field(default="English", max_length=40)

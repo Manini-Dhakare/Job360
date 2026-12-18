@@ -277,7 +277,9 @@ def _extract_resume_links(raw_text: str, parsed_links: Sequence[str] = ()) -> Di
         if not is_valid_http_url(cleaned):
             return
         candidate = cleaned if cleaned.lower().startswith(("http://", "https://")) else f"https://{cleaned}"
-        host = urlparse(candidate).netloc.lower().lstrip("www.")
+        host = urlparse(candidate).netloc.lower()
+        if host.startswith("www."):
+            host = host[4:]
         if host in _NON_PORTFOLIO_DOMAINS or any(host.endswith(f".{d}") for d in _NON_PORTFOLIO_DOMAINS):
             return
         norm_key = candidate.lower().rstrip("/")

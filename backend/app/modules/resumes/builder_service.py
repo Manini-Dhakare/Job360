@@ -1,5 +1,6 @@
 """AI-Powered Resume Builder Service & 5-Template Vector PDF Generator."""
 from datetime import datetime
+import asyncio
 import html
 import io
 import json
@@ -710,7 +711,7 @@ def _build_template_html(content: GeneratedResumeContent, template_id: str) -> s
         if is_classic:
             header_html = f"""
             <div style="text-align:center;padding-bottom:7pt;border-bottom:1.5pt solid #0f172a;margin-bottom:6pt;">
-              <div style="font-size:19pt;font-weight:bold;color:#0f172a;letter-spacing:0.6pt;">{_esc(p.full_name).upper()}</div>
+              <div style="font-size:19pt;font-weight:bold;color:#0f172a;letter-spacing:0.6pt;">{_esc(p.full_name.upper())}</div>
               {f'<div style="font-size:10pt;color:#334155;margin-top:2pt;font-weight:bold;">{_esc(p.target_role)}</div>' if p.target_role.strip() else ''}
               <div style="font-size:8.4pt;color:#475569;margin-top:3pt;">{contact_line}</div>
             </div>
@@ -775,7 +776,7 @@ def _build_template_html(content: GeneratedResumeContent, template_id: str) -> s
 
 
 def render_template_pdf(content: GeneratedResumeContent, template_id: str) -> bytes:
-    """Render a print-ready A4 PDF document via PyMuPDF Story."""
+    """Render a print-ready A4 PDF document via PyMuPDF Story (page-capped)."""
     full_html = _build_template_html(content, template_id)
     story = pymupdf.Story(html=full_html)
     mediabox = pymupdf.paper_rect("a4")
@@ -784,13 +785,17 @@ def render_template_pdf(content: GeneratedResumeContent, template_id: str) -> by
 
     buf = io.BytesIO()
     doc_writer = pymupdf.DocumentWriter(buf)
-    more = True
-    while more:
-        dev = doc_writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(dev, None)
-        doc_writer.end_page()
-    doc_writer.close()
+    try:
+        more = True
+        page_count = 0
+        while more and page_count < 20:
+            dev = doc_writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev, None)
+            doc_writer.end_page()
+            page_count += 1
+    finally:
+        doc_writer.close()
     return buf.getvalue()
 
 
@@ -851,12 +856,12 @@ class ResumeBuilderService:
         exp_info = extract_experience_from_text(raw_text)
         job_title = target_role or extract_job_title_from_text(raw_text, title)
 
-        pdf_bytes = render_template_pdf(generated, template_id)
+        pdf_bytes = await asyncio.to_thread(render_template_pdf, generated, template_id)
         upload_dir = Path("uploads") / str(user.user_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
         safe_title = re.sub(r"[^A-Za-z0-9._-]+", "_", title).strip("_") or "AI_Resume"
         file_path = upload_dir / f"{uuid.uuid4().hex}_{safe_title}.pdf"
-        file_path.write_bytes(pdf_bytes)
+        await asyncio.to_thread(file_path.write_bytes, pdf_bytes)
 
         parsed_json = {
             "skills": all_skills,

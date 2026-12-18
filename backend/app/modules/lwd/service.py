@@ -1,17 +1,19 @@
 """Service Layer for LWD Integration Bridge"""
 import hashlib
 import hmac
+import uuid
 from datetime import datetime
 from typing import List, Optional, Tuple
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.common.validators import validate_http_url
 from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.jobs.models import Job
 from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
-from app.modules.admin.models import AuditLog, CandidatePrivacy, LwdSyncLog
+from app.modules.admin.models import AuditLog, CandidatePrivacy, LwdCompany, LwdSyncLog
 from app.modules.lwd.schemas import (
     LwdCandidateStatusWebhook,
     LwdConsentPayload,
@@ -21,13 +23,12 @@ from app.modules.lwd.schemas import (
 
 
 def verify_lwd_signature(raw_body: bytes, signature_header: Optional[str]) -> bool:
-    """Verify HMAC-SHA256 signature from LWD using LWD_WEBHOOK_SECRET."""
-    if not settings.LWD_WEBHOOK_SECRET:
-        return True  # Allow in local dev when secret is not configured
-    if not signature_header:
+    """Verify HMAC-SHA256 signature from LWD using LWD_WEBHOOK_SECRET (fail-closed)."""
+    secret = (settings.LWD_WEBHOOK_SECRET or "").strip()
+    if not secret or not signature_header:
         return False
     expected = hmac.new(
-        settings.LWD_WEBHOOK_SECRET.encode("utf-8"),
+        secret.encode("utf-8"),
         raw_body,
         hashlib.sha256,
     ).hexdigest()
@@ -103,20 +104,45 @@ async def get_authorized_resume(
     resume_id: str,
     company_id: Optional[str] = None,
 ) -> Tuple[Optional[Resume], Optional[str]]:
-    """Verify consent and company authorization before returning resume metadata."""
+    """Verify consent and approved company authorization before returning resume metadata."""
+    try:
+        res_uuid = uuid.UUID(str(resume_id))
+    except ValueError:
+        return None, "Resume not found"
+
+    if not company_id or not company_id.strip():
+        return None, "Approved company_id is required to access candidate resumes"
+
+    try:
+        comp_uuid = uuid.UUID(company_id.strip())
+    except ValueError:
+        return None, "Invalid company_id"
+
+    company = (
+        await db.execute(
+            select(LwdCompany).where(
+                LwdCompany.company_id == comp_uuid,
+                LwdCompany.verification_status == "APPROVED",
+            )
+        )
+    ).scalar_one_or_none()
+    if not company:
+        return None, "Company is not verified or authorized to view resumes"
+
     stmt = (
         select(Resume, Profile, CandidatePrivacy)
         .join(Profile, Profile.profile_id == Resume.profile_id)
         .join(CandidatePrivacy, CandidatePrivacy.user_id == Profile.user_id)
-        .where(Resume.resume_id == resume_id)
+        .where(Resume.resume_id == res_uuid)
     )
     row = (await db.execute(stmt)).first()
     if not row:
         return None, "Resume not found"
 
-    resume, _profile, privacy = row
+    resume, profile, privacy = row
     if not (
-        privacy.discoverable_by_employers
+        profile.employer_discoverable
+        and privacy.discoverable_by_employers
         and privacy.visibility_consent_given
         and privacy.allow_resume_view
         and privacy.opted_out_at is None
@@ -124,15 +150,15 @@ async def get_authorized_resume(
         return None, "Candidate has not consented to resume viewing"
 
     authorized_ids = privacy.authorized_company_ids or []
-    if authorized_ids and company_id not in authorized_ids:
+    if authorized_ids and str(comp_uuid) not in {str(x) for x in authorized_ids}:
         return None, "Company is not authorized to view this resume"
 
     db.add(
         AuditLog(
             user_id=privacy.user_id,
             action="LWD_RESUME_ACCESS",
-            resource=f"resume:{resume_id}",
-            details={"company_id": company_id},
+            resource=f"resume:{res_uuid}",
+            details={"company_id": str(comp_uuid)},
         )
     )
     await db.commit()
@@ -144,10 +170,15 @@ async def apply_candidate_status_webhook(
     payload: LwdCandidateStatusWebhook,
 ) -> bool:
     """Apply status/notice-period updates from LWD webhook."""
+    try:
+        candidate_uuid = uuid.UUID(str(payload.job360CandidateId))
+    except ValueError:
+        return False
+
     privacy = (
         await db.execute(
             select(CandidatePrivacy).where(
-                CandidatePrivacy.user_id == payload.job360CandidateId
+                CandidatePrivacy.user_id == candidate_uuid
             )
         )
     ).scalar_one_or_none()
@@ -185,7 +216,11 @@ async def upsert_lwd_jobs(
 
         is_remote = (item.workMode or "").upper() == "REMOTE"
         job_status = "ACTIVE" if item.status.upper() in ("ACTIVE", "PUBLISHED") else "CLOSED"
-        source_url = item.applyUrl or f"{base_url}/jobs/{item.lwdJobId}"
+        fallback_url = f"{base_url}/jobs/{item.lwdJobId}"
+        try:
+            source_url = validate_http_url(item.applyUrl) or fallback_url
+        except ValueError:
+            source_url = fallback_url
 
         if existing:
             existing.title = item.title
@@ -245,8 +280,55 @@ async def notify_lwd_candidate_updated(db: AsyncSession, user_id: str) -> None:
         import json
         import httpx
 
-        candidates = await fetch_eligible_candidates(db, limit=100)
-        match = next((c for c in candidates if c.job360CandidateId == str(user_id)), None)
+        target_uuid = uuid.UUID(str(user_id))
+        stmt = (
+            select(User, Profile, CandidatePrivacy)
+            .join(Profile, Profile.user_id == User.user_id)
+            .outerjoin(CandidatePrivacy, CandidatePrivacy.user_id == User.user_id)
+            .where(
+                User.user_id == target_uuid,
+                User.status == "ACTIVE",
+                Profile.employer_discoverable.is_(True),
+                or_(
+                    CandidatePrivacy.user_id.is_(None),
+                    (
+                        CandidatePrivacy.discoverable_by_employers.is_(True)
+                        & CandidatePrivacy.visibility_consent_given.is_(True)
+                        & CandidatePrivacy.opted_out_at.is_(None)
+                    ),
+                ),
+            )
+        )
+        row = (await db.execute(stmt)).first()
+        match = None
+        if row:
+            user_obj, profile, privacy = row
+            resume_stmt = (
+                select(Resume.resume_id)
+                .where(Resume.profile_id == profile.profile_id)
+                .order_by(Resume.is_primary.desc(), Resume.created_at.desc())
+                .limit(1)
+            )
+            primary_resume_id = (await db.execute(resume_stmt)).scalar_one_or_none()
+            match = LwdEligibleCandidate(
+                job360CandidateId=str(user_obj.user_id),
+                studentRegId=user_obj.student_reg_id,
+                fullName=profile.full_name,
+                headline=profile.headline,
+                targetRole=profile.target_role,
+                yoe=float(profile.yoe) if profile.yoe is not None else None,
+                location=profile.location,
+                remotePref=profile.remote_pref,
+                skills=profile.skills or [],
+                noticePeriodDays=privacy.notice_period_days if privacy else 0,
+                primaryResumeId=str(primary_resume_id) if primary_resume_id else None,
+                consent=LwdConsentPayload(
+                    discoverableInLwd=privacy.discoverable_by_employers if privacy else True,
+                    allowResumeView=privacy.allow_resume_view if privacy else True,
+                    allowContactUnlock=privacy.allow_contact_unlock if privacy else False,
+                ),
+                updatedAt=profile.updated_at,
+            )
         payload = (
             {"event": "candidate.updated", "candidate": match.model_dump(mode="json")}
             if match

@@ -6,6 +6,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from app.common.responses import standard_success_response
 from app.core.config import settings
 from app.core.database import get_db_session
+from app.core.redis import check_rate_limit
 from app.core.security import decode_token, get_current_user
 from app.modules.auth.models import User
 from app.modules.auth.schemas import (
@@ -47,10 +48,17 @@ def _set_auth_cookies(response: Response, access_token: str, refresh_token: str 
 @router.post("/register", status_code=status.HTTP_201_CREATED)
 async def register(
     payload: UserRegisterRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Register candidate user account and grant 5 free credits."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not await check_rate_limit(f"auth_register:{client_ip}", max_attempts=20, window_seconds=900):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many registration attempts. Please try again later.",
+        )
     data = await AuthService.register_user(db, payload)
     _set_auth_cookies(response, data["access_token"], data["refresh_token"])
     from app.modules.lwd.service import notify_lwd_candidate_updated
@@ -62,10 +70,17 @@ async def register(
 @router.post("/login")
 async def login(
     payload: UserLoginRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Authenticate user and issue JWT token pair."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not await check_rate_limit(f"auth_login:{client_ip}:{payload.email.lower()}", max_attempts=25, window_seconds=900):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many login attempts. Please wait a few minutes and try again.",
+        )
     data = await AuthService.authenticate_user(db, payload)
     _set_auth_cookies(response, data["access_token"], data["refresh_token"])
     return standard_success_response(data)
@@ -74,9 +89,19 @@ async def login(
 @router.post("/forgot-password/send-otp")
 async def send_forgot_password_otp(
     payload: OtpSendRequest,
+    request: Request,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Send a 6-digit one-time sign-in OTP via email or contact number."""
+    client_ip = request.client.host if request.client else "unknown"
+    ident_key = payload.identifier.strip().lower()
+    if not await check_rate_limit(f"otp_send_ip:{client_ip}", max_attempts=20, window_seconds=900) or not await check_rate_limit(
+        f"otp_send_id:{payload.channel}:{ident_key}", max_attempts=5, window_seconds=900
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many OTP requests. Please wait before requesting another code.",
+        )
     data = await AuthService.send_login_otp(db, payload)
     return standard_success_response(data)
 
@@ -84,10 +109,17 @@ async def send_forgot_password_otp(
 @router.post("/forgot-password/verify-otp")
 async def verify_forgot_password_otp(
     payload: OtpVerifyLoginRequest,
+    request: Request,
     response: Response,
     db: AsyncSession = Depends(get_db_session),
 ):
     """Verify OTP and sign the user in directly with JWT token pair."""
+    client_ip = request.client.host if request.client else "unknown"
+    if not await check_rate_limit(f"otp_verify_ip:{client_ip}", max_attempts=20, window_seconds=900):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Too many OTP verification attempts. Please try again later.",
+        )
     data = await AuthService.verify_otp_and_login(db, payload)
     _set_auth_cookies(response, data["access_token"], data["refresh_token"])
     return standard_success_response(data)
@@ -96,11 +128,13 @@ async def verify_forgot_password_otp(
 @router.post("/reset-password")
 async def reset_password(
     payload: ResetPasswordRequest,
+    request: Request,
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Update password for the authenticated user after OTP verification."""
-    data = await AuthService.reset_password(db, current_user, payload)
+    """Update password for the authenticated user (requires current password unless session used OTP)."""
+    token_amr = getattr(request.state, "token_amr", "pwd")
+    data = await AuthService.reset_password(db, current_user, payload, token_amr=token_amr)
     return standard_success_response(data)
 
 

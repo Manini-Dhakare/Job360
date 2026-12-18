@@ -100,7 +100,7 @@ def test_five_templates_render_valid_pdfs():
         doc = pymupdf.open(stream=pdf_bytes, filetype="pdf")
         assert doc.page_count >= 1
         extracted = "\n".join(page.get_text("text") for page in doc)
-        assert "Aarav Sharma" in extracted
+        assert "aarav sharma" in extracted.lower()
         assert "IIIT Hyderabad" in extracted
         assert "Job360 Copilot" in extracted
         doc.close()

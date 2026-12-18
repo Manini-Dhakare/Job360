@@ -35,7 +35,9 @@ async def validate_coupon(
     if not plan:
         raise HTTPException(status_code=404, detail=f"Plan '{payload.plan_slug}' not found")
     try:
-        discount_inr, final_inr, code = await apply_coupon_discount(db, float(plan.price_inr), payload.coupon_code)
+        discount_inr, final_inr, code = await apply_coupon_discount(
+            db, float(plan.price_inr), payload.coupon_code, plan_slug=plan.slug
+        )
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return standard_success_response(
@@ -88,19 +90,24 @@ async def razorpay_webhook(
     request: Request,
     x_razorpay_signature: Optional[str] = Header(default=None),
 ):
-    """Handle Razorpay webhooks with HMAC-SHA256 signature verification."""
+    """Handle Razorpay webhooks with fail-closed HMAC-SHA256 signature verification."""
     import hashlib
     import hmac
 
+    secret = (settings.RAZORPAY_WEBHOOK_SECRET or "").strip()
+    if not secret:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail="Razorpay webhook secret is not configured.",
+        )
     raw_body = await request.body()
-    if settings.RAZORPAY_WEBHOOK_SECRET:
-        expected = hmac.new(
-            settings.RAZORPAY_WEBHOOK_SECRET.encode("utf-8"),
-            raw_body,
-            hashlib.sha256,
-        ).hexdigest()
-        if not x_razorpay_signature or not hmac.compare_digest(expected, x_razorpay_signature):
-            raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Razorpay webhook signature")
+    expected = hmac.new(
+        secret.encode("utf-8"),
+        raw_body,
+        hashlib.sha256,
+    ).hexdigest()
+    if not x_razorpay_signature or not hmac.compare_digest(expected, x_razorpay_signature):
+        raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Invalid Razorpay webhook signature")
     return standard_success_response({"received": True})
 
 
@@ -130,7 +137,7 @@ async def refill_free_credits(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Refresh free starter credits up to daily allowance."""
-    allow_dev_topup = settings.ENVIRONMENT.lower() != "production"
+    allow_dev_topup = bool(settings.ALLOW_DEV_CREDIT_TOPUP) and settings.ENVIRONMENT.lower() != "production"
     data = await BillingService.refill_free_credits(
         db,
         current_user.user_id,

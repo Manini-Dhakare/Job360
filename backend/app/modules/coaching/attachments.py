@@ -1,5 +1,7 @@
 """Attachment parsing helpers for Career Copilot (PDF, DOCX, TXT/MD, and Audio)."""
+import asyncio
 import io
+import zipfile
 from pathlib import Path
 from typing import Any, Dict
 
@@ -17,13 +19,26 @@ from app.common.validators import (
 
 MAX_ATTACHMENT_BYTES = 10 * 1024 * 1024  # 10 MB
 MAX_EXTRACTED_CHARS = 6000
+MAX_PDF_PAGES = 25
+MAX_DOCX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
+MAX_DOCX_ARCHIVE_ENTRIES = 200
 
 DOC_EXTENSIONS = {".pdf", ".docx", ".txt", ".md"}
 AUDIO_EXTENSIONS = {".mp3", ".wav", ".m4a", ".webm", ".ogg", ".flac"}
 
 
+def _validate_docx_bytes(content: bytes) -> None:
+    with zipfile.ZipFile(io.BytesIO(content)) as zf:
+        infos = zf.infolist()
+        if len(infos) > MAX_DOCX_ARCHIVE_ENTRIES:
+            raise ValueError("Too many archive entries")
+        if sum(max(0, i.file_size) for i in infos) > MAX_DOCX_UNCOMPRESSED_BYTES:
+            raise ValueError("Archive uncompressed size limit exceeded")
+
+
 def _extract_docx_text(content: bytes) -> str:
     """Extract text from both paragraphs and tables in a DOCX file."""
+    _validate_docx_bytes(content)
     doc = Document(io.BytesIO(content))
     parts = [p.text.strip() for p in doc.paragraphs if p.text.strip()]
     for table in doc.tables:
@@ -35,9 +50,16 @@ def _extract_docx_text(content: bytes) -> str:
 
 
 def _extract_pdf_text(content: bytes) -> str:
-    """Extract clean text from a text-based PDF."""
+    """Extract bounded text from a text-based PDF."""
+    pages = []
+    char_count = 0
     with fitz.open(stream=content, filetype="pdf") as doc:
-        pages = [page.get_text("text", flags=fitz.TEXTFLAGS_SEARCH) for page in doc]
+        for p_idx, page in enumerate(doc):
+            if p_idx >= MAX_PDF_PAGES or char_count >= MAX_EXTRACTED_CHARS * 2:
+                break
+            txt = page.get_text("text", flags=fitz.TEXTFLAGS_SEARCH)
+            pages.append(txt)
+            char_count += len(txt)
     return "\n".join(pages).strip()
 
 
@@ -84,9 +106,9 @@ async def parse_coaching_attachment(file: UploadFile) -> Dict[str, Any]:
             validate_document_magic_bytes(ext, content)
         try:
             if ext == ".pdf":
-                raw = _extract_pdf_text(content)
+                raw = await asyncio.to_thread(_extract_pdf_text, content)
             elif ext == ".docx":
-                raw = _extract_docx_text(content)
+                raw = await asyncio.to_thread(_extract_docx_text, content)
             else:
                 raw = _decode_plain_text(content)
         except Exception as exc:

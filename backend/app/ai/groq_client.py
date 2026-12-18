@@ -133,7 +133,7 @@ async def generate_groq_completion(
 ) -> Optional[str]:
     """Send a single-prompt or multi-turn chat completion request to Groq."""
     api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
-    if not api_key or not chat_messages:
+    if not _is_usable_api_key(api_key) or not chat_messages:
         return None
 
     cache_key: Optional[str] = None
@@ -162,7 +162,6 @@ async def generate_groq_completion(
                     json=_build_chat_payload(
                         active_model, chat_messages, max_tokens, temperature
                     ),
-                    timeout=timeout,
                 )
                 if resp.status_code in (429, 500, 502, 503):
                     if attempt == 0 and not (
@@ -194,7 +193,7 @@ async def generate_groq_completion(
                     break
                 content = ((choices[0].get("message") or {}).get("content") or "").strip()
                 if content:
-                    if cache_key:
+                    if cache_key and active_model == primary_model:
                         await cache_set_json(cache_key, content, ttl_seconds=1800)
                     return content
                 break
@@ -217,7 +216,7 @@ async def stream_groq_completion(
 ) -> AsyncIterator[str]:
     """Stream text delta chunks from Groq's chat completions SSE endpoint."""
     api_key, chat_messages, primary_model = _resolve_groq_credentials(prompt, messages)
-    if not api_key or not chat_messages:
+    if not _is_usable_api_key(api_key) or not chat_messages:
         return
 
     for active_model in _build_model_candidates(primary_model):
@@ -303,7 +302,7 @@ async def transcribe_groq_audio(
 ) -> Optional[str]:
     """Transcribe an uploaded audio file using Groq's free Whisper model."""
     api_key = (settings.GROQ_API_KEY or os.getenv("GROQ_API_KEY", "")).strip()
-    if not api_key or not content:
+    if not _is_usable_api_key(api_key) or not content:
         return None
 
     mime = content_type or "application/octet-stream"

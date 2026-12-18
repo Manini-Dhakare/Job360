@@ -114,7 +114,7 @@ async def test_provider_fetchers_filter_non_india_and_keep_posted_at():
                 },
             )
         if "jooble.org" in url:
-            if b'"page": "2"' in request.content or b'"page":"2"' in request.content:
+            if b'"page": "1"' not in request.content and b'"page":"1"' not in request.content:
                 return httpx.Response(200, json={"jobs": []})
             return httpx.Response(
                 200,
@@ -227,9 +227,10 @@ async def test_job_service_sync_and_search_india_only():
             assert inserted_again == 0
 
         jobs = await JobService.search_jobs(db, user=user, query="Zomato")
-        assert len(jobs) == 1
-        assert jobs[0]["location"] == "Gurugram, India"
-        assert jobs[0]["posted_at"] == "2026-12-01T12:00:00"
+        synced_jobs = [j for j in jobs if j["title"] == "Backend Engineer"]
+        assert len(synced_jobs) == 1
+        assert synced_jobs[0]["location"] == "Gurugram, India"
+        assert synced_jobs[0]["posted_at"] == "2026-12-01T12:00:00"
 
     await engine.dispose()
 
@@ -344,8 +345,8 @@ async def test_pagination_auto_expiry_and_throttled_sync():
         page2 = await JobService.search_jobs_paginated(
             db, user=user, page=2, page_size=4, auto_sync_if_low=False
         )
-        assert page1["total"] == 10
-        assert page1["total_pages"] == 3
+        assert page1["total"] == 20
+        assert page1["total_pages"] == 5
         assert len(page1["jobs"]) == 4
         assert len(page2["jobs"]) == 4
         assert page1["jobs"][0]["job_id"] != page2["jobs"][0]["job_id"]

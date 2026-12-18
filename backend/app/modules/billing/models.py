@@ -104,3 +104,18 @@ class Coupon(Base):
     expires_at = Column(DateTime, nullable=True)
     is_active = Column(Boolean, default=True, nullable=False)
     created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+
+
+class RazorpayOrder(Base):
+    __tablename__ = "razorpay_orders"
+
+    order_id = Column(String(120), primary_key=True)
+    user_id = Column(GUID(), ForeignKey("users.user_id"), nullable=False, index=True)
+    plan_slug = Column(String(80), nullable=False)
+    coupon_code = Column(String(40), nullable=True)
+    discount_inr = Column(Integer, default=0, nullable=False)
+    expected_amount_paise = Column(Integer, nullable=False)
+    status = Column(String(20), default="CREATED", nullable=False)  # CREATED | PAID
+    razorpay_payment_id = Column(String(120), unique=True, nullable=True)
+    created_at = Column(DateTime, default=datetime.utcnow, nullable=False)
+    paid_at = Column(DateTime, nullable=True)

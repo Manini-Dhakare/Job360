@@ -5,6 +5,7 @@ PyTorch Bi-Encoder Dense Vector Embeddings Engine (BAAI/bge-large-en-v1.5)
 import hashlib
 import math
 import re
+import threading
 from collections import Counter, OrderedDict
 from typing import Dict, List, Optional, Tuple
 
@@ -21,20 +22,22 @@ class BiEncoderEmbeddingEngine:
         self._torch_available: Optional[bool] = None
         self._max_cache_size = max_cache_size
         self._vec_cache: "OrderedDict[str, List[float]]" = OrderedDict()
+        self._lock = threading.Lock()
 
     def _load_model(self) -> bool:
-        if self._torch_available is not None:
-            return self._torch_available
-        try:
-            from sentence_transformers import SentenceTransformer
+        with self._lock:
+            if self._torch_available is not None:
+                return self._torch_available
+            try:
+                from sentence_transformers import SentenceTransformer
 
-            self._model = SentenceTransformer(self.model_name, device=settings.TORCH_DEVICE)
-            self._torch_available = True
-            logger.info(f"Loaded PyTorch embedding model: {self.model_name}")
-        except Exception as exc:
-            self._torch_available = False
-            logger.warning(f"PyTorch/SentenceTransformer unavailable, using lexical cosine fallback: {exc}")
-        return self._torch_available
+                self._model = SentenceTransformer(self.model_name, device=settings.TORCH_DEVICE)
+                self._torch_available = True
+                logger.info(f"Loaded PyTorch embedding model: {self.model_name}")
+            except Exception as exc:
+                self._torch_available = False
+                logger.warning(f"PyTorch/SentenceTransformer unavailable, using lexical cosine fallback: {exc}")
+            return self._torch_available
 
     @property
     def is_neural(self) -> bool:
@@ -59,19 +62,21 @@ class BiEncoderEmbeddingEngine:
         return pooled
 
     def _cache_put(self, key: str, vec: List[float]) -> None:
-        self._vec_cache[key] = vec
-        self._vec_cache.move_to_end(key)
-        while len(self._vec_cache) > self._max_cache_size:
-            self._vec_cache.popitem(last=False)
+        with self._lock:
+            self._vec_cache[key] = vec
+            self._vec_cache.move_to_end(key)
+            while len(self._vec_cache) > self._max_cache_size:
+                self._vec_cache.popitem(last=False)
 
     def _get_cached_or_encode(self, text: str) -> Optional[List[float]]:
         clean = (text or "").strip()
         if not clean:
             return None
-        key = hashlib.md5(clean.encode("utf-8", errors="replace")).hexdigest()
-        if key in self._vec_cache:
-            self._vec_cache.move_to_end(key)
-            return self._vec_cache[key]
+        key = "chunked:" + hashlib.md5(clean.encode("utf-8", errors="replace")).hexdigest()
+        with self._lock:
+            if key in self._vec_cache:
+                self._vec_cache.move_to_end(key)
+                return self._vec_cache[key]
         if self._load_model() and self._model is not None:
             limit = self._CHUNK_CHARS * self._MAX_CHUNKS
             capped = clean[:limit]
@@ -98,17 +103,18 @@ class BiEncoderEmbeddingEngine:
         missing_snippets: List[str] = []
         missing_keys: List[str] = []
 
-        for idx, text in enumerate(texts):
-            snippet = text[:1500]
-            key = hashlib.md5(snippet.encode("utf-8")).hexdigest()
-            cached = self._vec_cache.get(key)
-            if cached is not None:
-                self._vec_cache.move_to_end(key)
-                results[idx] = cached
-            else:
-                missing_indices.append(idx)
-                missing_snippets.append(snippet)
-                missing_keys.append(key)
+        with self._lock:
+            for idx, text in enumerate(texts):
+                snippet = (text or "")[:1500]
+                key = "snip:" + hashlib.md5(snippet.encode("utf-8", errors="replace")).hexdigest()
+                cached = self._vec_cache.get(key)
+                if cached is not None:
+                    self._vec_cache.move_to_end(key)
+                    results[idx] = cached
+                else:
+                    missing_indices.append(idx)
+                    missing_snippets.append(snippet)
+                    missing_keys.append(key)
 
         if missing_snippets:
             vectors = self._model.encode(missing_snippets, normalize_embeddings=True)

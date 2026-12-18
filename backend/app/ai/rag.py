@@ -51,15 +51,18 @@ class InterviewRAGEngine:
         has_action = any(w in lower for w in ("built", "designed", "implemented", "led", "created", "fixed", "i "))
         has_result = any(w in lower for w in ("%", "reduced", "improved", "increased", "result", "achieved", "latency", "saved"))
 
-        score = 40
-        if words >= 25:
-            score += 20
-        if has_situation:
-            score += 12
-        if has_action:
-            score += 14
-        if has_result:
-            score += 14
+        if not text:
+            score = 0
+        else:
+            score = 25 if words < 10 else 40
+            if words >= 25:
+                score += 20
+            if has_situation:
+                score += 12
+            if has_action:
+                score += 14
+            if has_result:
+                score += 14
         score = min(98, score)
 
         feedback: List[str] = []

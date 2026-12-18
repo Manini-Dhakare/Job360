@@ -10,6 +10,7 @@ from sqlalchemy import select
 from sqlalchemy.ext.asyncio import AsyncEngine, AsyncSession, async_sessionmaker
 
 from app.ai.groq_client import generate_groq_completion, stream_groq_completion
+from app.core.database import AsyncSessionLocal
 from app.modules.auth.models import User
 from app.modules.coaching.models import CoachingSession
 from app.modules.matching.service import MatchingService
@@ -911,6 +912,12 @@ class CoachingService:
             )
             session = res.scalar_one_or_none()
 
+        if session is None and not prepared["is_new_session"]:
+            raise HTTPException(
+                status_code=status.HTTP_404_NOT_FOUND,
+                detail="Coaching session was deleted before message completion.",
+            )
+
         if session is None:
             session = CoachingSession(
                 session_id=prepared["session_id"],
@@ -1084,56 +1091,57 @@ class CoachingService:
         }
         yield f"data: {json.dumps(meta_event)}\n\n"
 
-        chunks: List[str] = []
-        if prepared.get("is_courtesy") or prepared.get("is_offtopic_def"):
-            reply, provider = await CoachingService._run_courtesy_reply(
-                prepared, timeout=15.0
-            )
-            yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
-        elif prepared.get("is_resume_diagnosis"):
-            reply, provider = await CoachingService._run_resume_diagnosis(
-                prepared, timeout=25.0
-            )
-            yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
-        else:
-            async for chunk in stream_groq_completion(
-                messages=prepared["groq_messages"],
-                max_tokens=1100,
-                temperature=prepared["temperature"],
-                timeout=30.0,
-            ):
-                chunks.append(chunk)
-                yield f"data: {json.dumps({'type': 'delta', 'content': chunk})}\n\n"
-
-            if chunks:
-                raw_streamed = "".join(chunks).strip()
-                reply = _RESUME_CLOSING_LINE_RE.sub("", raw_streamed).strip() or raw_streamed
-                provider = "groq-free"
+        try:
+            chunks: List[str] = []
+            if prepared.get("is_courtesy") or prepared.get("is_offtopic_def"):
+                reply, provider = await CoachingService._run_courtesy_reply(
+                    prepared, timeout=15.0
+                )
+                yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
+            elif prepared.get("is_resume_diagnosis"):
+                reply, provider = await CoachingService._run_resume_diagnosis(
+                    prepared, timeout=25.0
+                )
+                yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
             else:
-                recovered_reply = await generate_groq_completion(
+                async for chunk in stream_groq_completion(
                     messages=prepared["groq_messages"],
                     max_tokens=1100,
                     temperature=prepared["temperature"],
-                    timeout=20.0,
-                )
-                if recovered_reply:
-                    reply = _RESUME_CLOSING_LINE_RE.sub("", recovered_reply).strip() or recovered_reply
+                    timeout=30.0,
+                ):
+                    chunks.append(chunk)
+                    yield f"data: {json.dumps({'type': 'delta', 'content': chunk})}\n\n"
+
+                if chunks:
+                    raw_streamed = "".join(chunks).strip()
+                    reply = _RESUME_CLOSING_LINE_RE.sub("", raw_streamed).strip() or raw_streamed
                     provider = "groq-free"
                 else:
-                    reply = prepared["fallback_reply"]
-                    provider = "grounded-local"
-                yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
+                    recovered_reply = await generate_groq_completion(
+                        messages=prepared["groq_messages"],
+                        max_tokens=1100,
+                        temperature=prepared["temperature"],
+                        timeout=20.0,
+                    )
+                    if recovered_reply:
+                        reply = _RESUME_CLOSING_LINE_RE.sub("", recovered_reply).strip() or recovered_reply
+                        provider = "groq-free"
+                    else:
+                        reply = prepared["fallback_reply"]
+                        provider = "grounded-local"
+                    yield f"data: {json.dumps({'type': 'delta', 'content': reply})}\n\n"
 
-        raw_bind = prepared["bind"]
-        async_bind = raw_bind if isinstance(raw_bind, AsyncEngine) else AsyncEngine(raw_bind)
-        stream_maker = async_sessionmaker(
-            bind=async_bind,
-            class_=AsyncSession,
-            expire_on_commit=False,
-        )
-        async with stream_maker() as stream_db:
-            result = await CoachingService.finalize_turn(stream_db, prepared, reply, provider)
-        yield f"data: {json.dumps({'type': 'done', **result})}\n\n"
+            raw_bind = prepared["bind"]
+            async_bind = raw_bind if isinstance(raw_bind, AsyncEngine) else AsyncEngine(raw_bind)
+            stream_maker = async_sessionmaker(
+                bind=async_bind, class_=AsyncSession, expire_on_commit=False
+            )
+            async with stream_maker() as stream_db:
+                result = await CoachingService.finalize_turn(stream_db, prepared, reply, provider)
+            yield f"data: {json.dumps({'type': 'done', **result})}\n\n"
+        except Exception as exc:
+            yield f"data: {json.dumps({'type': 'error', 'message': str(exc)[:200]})}\n\n"
 
     @staticmethod
     async def rename_session(

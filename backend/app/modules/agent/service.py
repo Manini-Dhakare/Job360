@@ -2,6 +2,7 @@
 import json
 import os
 import re
+import uuid
 from datetime import datetime
 from typing import Any, Dict, List, Optional
 
@@ -215,7 +216,10 @@ class GrowthOutreachService:
             select(Application, Job, Company)
             .join(Job, Application.job_id == Job.job_id)
             .outerjoin(Company, Job.company_id == Company.company_id)
-            .where(Application.user_id == user.user_id)
+            .where(
+                Application.user_id == user.user_id,
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+            )
             .order_by(Application.applied_at.desc())
             .limit(25)
         )
@@ -381,14 +385,24 @@ class GrowthOutreachService:
     ) -> Dict[str, Any]:
         facts = await GrowthOutreachService._collect_candidate_facts(db, user)
 
-        # Load Job description if job_id provided
+        # Load Job description if job_id provided (enforce visibility/ownership)
         jd_text = (payload.job_description or "").strip()
         matched_skills: List[str] = []
         if payload.job_id:
-            j_res = await db.execute(select(Job).where(Job.job_id == payload.job_id))
+            try:
+                job_uuid = uuid.UUID(str(payload.job_id))
+            except ValueError as exc:
+                raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.") from exc
+            j_res = await db.execute(
+                select(Job).where(
+                    Job.job_id == job_uuid,
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+                )
+            )
             job_obj = j_res.scalar_one_or_none()
-            if job_obj:
-                jd_text = jd_text or strip_html(job_obj.description or "")
+            if not job_obj:
+                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+            jd_text = jd_text or strip_html(job_obj.description or "")
 
         if jd_text:
             jd_skills = extract_skills_from_text(f"{payload.role}\n{jd_text}")

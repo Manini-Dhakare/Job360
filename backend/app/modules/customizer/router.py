@@ -20,7 +20,7 @@ from docx.shared import Inches, Pt, RGBColor
 from fastapi import APIRouter, Depends, HTTPException, status
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel, field_validator
-from sqlalchemy import or_, select
+from sqlalchemy import and_, or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.groq_client import _is_usable_api_key
@@ -953,16 +953,15 @@ async def customize_resume(
     if payload.resume_id and profile:
         try:
             res_uuid = uuid.UUID(payload.resume_id)
-        except ValueError:
-            res_uuid = None
-        if res_uuid:
-            r_res = await db.execute(
-                select(Resume).where(Resume.resume_id == res_uuid, Resume.profile_id == profile.profile_id)
-            )
-            chosen = r_res.scalar_one_or_none()
-            if not chosen:
-                raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected resume not found.")
-            resume = chosen
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid resume ID.") from exc
+        r_res = await db.execute(
+            select(Resume).where(Resume.resume_id == res_uuid, Resume.profile_id == profile.profile_id)
+        )
+        chosen = r_res.scalar_one_or_none()
+        if not chosen:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Selected resume not found.")
+        resume = chosen
 
     if not resume:
         raise HTTPException(
@@ -981,25 +980,26 @@ async def customize_resume(
     if payload.job_id:
         try:
             job_uuid = uuid.UUID(payload.job_id)
-            j_res = await db.execute(
-                select(Job, Company)
-                .outerjoin(Company, Job.company_id == Company.company_id)
-                .where(
-                    Job.job_id == job_uuid,
-                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
-                )
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.") from exc
+        j_res = await db.execute(
+            select(Job, Company)
+            .outerjoin(Company, Job.company_id == Company.company_id)
+            .where(
+                Job.job_id == job_uuid,
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
             )
-            row = j_res.first()
-            if row:
-                job_obj, company_obj = row
-                job_title = job_obj.title
-                company_name = (company_obj.name if company_obj else None) or job_obj.company_name
-                job_description = strip_html(job_obj.description or "")
-                job_location = job_obj.location
-                job_is_remote = bool(job_obj.is_remote)
-                job_min_yoe = job_obj.min_yoe or 0
-        except ValueError:
-            pass
+        )
+        row = j_res.first()
+        if not row:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+        job_obj, company_obj = row
+        job_title = job_obj.title
+        company_name = (company_obj.name if company_obj else None) or job_obj.company_name
+        job_description = strip_html(job_obj.description or "")
+        job_location = job_obj.location
+        job_is_remote = bool(job_obj.is_remote)
+        job_min_yoe = job_obj.min_yoe or 0
 
     parsed = resume.parsed_json or {}
     verified_skills: List[str] = list(parsed.get("skills", []))
@@ -1193,7 +1193,13 @@ async def list_customized_resumes(
     q = await db.execute(
         select(CustomizedResume, Resume, Job, Company)
         .join(Resume, CustomizedResume.resume_id == Resume.resume_id)
-        .outerjoin(Job, CustomizedResume.job_id == Job.job_id)
+        .outerjoin(
+            Job,
+            and_(
+                CustomizedResume.job_id == Job.job_id,
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == current_user.user_id),
+            ),
+        )
         .outerjoin(Company, Job.company_id == Company.company_id)
         .where(Resume.profile_id == profile.profile_id)
         .order_by(CustomizedResume.created_at.desc())
@@ -1685,7 +1691,7 @@ def _replace_bullets_in_raw_and_layout(
             next_raw = next_raw.replace(old_clean, new_clean, 1)
         elif old_clean[:36] in next_raw:
             pattern = re.escape(old_clean[:36]) + r"[^\n]*"
-            next_raw = re.sub(pattern, new_clean, next_raw, count=1)
+            next_raw = re.sub(pattern, lambda _m: new_clean, next_raw, count=1)
 
         if next_layout:
             prefix = re.sub(r"\s+", " ", old_clean[:36]).strip().lower()
@@ -1860,11 +1866,11 @@ async def _try_llm_tweak(
     """Use free Groq or configured OpenAI endpoint when available; return None otherwise."""
     groq_key = (getattr(settings, "GROQ_API_KEY", "") or os.getenv("GROQ_API_KEY", "")).strip()
     openai_key = (getattr(settings, "OPENAI_API_KEY", "") or os.getenv("OPENAI_API_KEY", "")).strip()
-    if groq_key:
+    if groq_key and _is_usable_api_key(groq_key):
         url = "https://api.groq.com/openai/v1/chat/completions"
         key = groq_key
         model = (getattr(settings, "GROQ_MODEL", "") or os.getenv("GROQ_MODEL", "llama-3.1-8b-instant")).strip()
-    elif openai_key:
+    elif openai_key and _is_usable_api_key(openai_key):
         url = "https://api.openai.com/v1/chat/completions"
         key = openai_key
         model = "gpt-4o-mini"
@@ -2306,15 +2312,15 @@ def _apply_custom_tweak_logic(
         elif old_clean and old_clean.lower() not in {"professional summary", "summary", "profile"}:
             in_summary_scope = "summary" in prompt_low
             if in_summary_scope and re.search(re.escape(old_clean), full_summary, re.I):
-                next_summary = re.sub(re.escape(old_clean), new_phrase, full_summary, flags=re.I)
+                next_summary = re.sub(re.escape(old_clean), lambda _m: new_phrase, full_summary, flags=re.I)
                 next_raw, next_layout = _replace_summary_in_raw_and_layout(next_raw, next_layout, next_summary)
                 notes.append(f"Updated '{old_clean}' to '{new_phrase}' in your Professional Summary.")
                 handled_direct = True
             elif old_clean and re.search(re.escape(old_clean), next_raw, re.I):
-                next_raw = re.sub(re.escape(old_clean), new_phrase, next_raw, flags=re.I)
+                next_raw = re.sub(re.escape(old_clean), lambda _m: new_phrase, next_raw, flags=re.I)
                 if next_summary and re.search(re.escape(old_clean), next_summary, re.I):
-                    next_summary = re.sub(re.escape(old_clean), new_phrase, next_summary, flags=re.I)
-                next_bullets = [re.sub(re.escape(old_clean), new_phrase, b, flags=re.I) for b in next_bullets]
+                    next_summary = re.sub(re.escape(old_clean), lambda _m: new_phrase, next_summary, flags=re.I)
+                next_bullets = [re.sub(re.escape(old_clean), lambda _m: new_phrase, b, flags=re.I) for b in next_bullets]
                 if next_layout:
                     next_layout, _ = _replace_text_globally_in_layout(next_layout, old_clean, new_phrase)
                 notes.append(f"Replaced '{old_clean}' with '{new_phrase}' in your resume.")
@@ -2680,10 +2686,22 @@ async def tweak_customized_resume(
             job_skills=list(payload.job_skills),
         )
         if llm_out:
-            next_summary = (llm_out.get("tailored_summary") or payload.summary).strip()
-            next_skills = list(llm_out.get("tailored_skills") or payload.skills)
-            next_bullets = list(llm_out.get("customized_bullets") or payload.bullets)
-            next_headline = llm_out.get("headline") or payload.headline
+            raw_sum = llm_out.get("tailored_summary")
+            next_summary = (raw_sum if isinstance(raw_sum, str) and raw_sum.strip() else payload.summary).strip()
+            raw_sk = llm_out.get("tailored_skills")
+            next_skills = (
+                [str(x).strip() for x in raw_sk if isinstance(x, (str, int, float)) and str(x).strip()]
+                if isinstance(raw_sk, list)
+                else list(payload.skills)
+            )
+            raw_bul = llm_out.get("customized_bullets")
+            next_bullets = (
+                [str(x).strip() for x in raw_bul if isinstance(x, (str, int, float)) and str(x).strip()]
+                if isinstance(raw_bul, list)
+                else list(payload.bullets)
+            )
+            raw_hl = llm_out.get("headline")
+            next_headline = raw_hl.strip() if isinstance(raw_hl, str) and raw_hl.strip() else payload.headline
             next_raw = payload.raw_text or ""
             next_layout = [dict(r) for r in payload.layout_rows] if payload.layout_rows else []
             if next_summary:
@@ -2968,24 +2986,27 @@ def _hex_to_rgb(hex_str: Optional[str]) -> Optional[RGBColor]:
 
 
 def _add_bottom_border(paragraph, color_hex: str = "1F3A5F") -> None:
+    safe_hex = _safe_css_color(color_hex).lstrip("#").upper()
     p_pr = paragraph._p.get_or_add_pPr()
     p_bdr = OxmlElement("w:pBdr")
     bottom = OxmlElement("w:bottom")
     bottom.set(qn("w:val"), "single")
     bottom.set(qn("w:sz"), "6")
     bottom.set(qn("w:space"), "2")
-    bottom.set(qn("w:color"), color_hex.lstrip("#").upper())
+    bottom.set(qn("w:color"), safe_hex)
     p_bdr.append(bottom)
     p_pr.append(p_bdr)
 
 
 def _append_spans_to_paragraph(paragraph, spans: List[Dict[str, Any]]) -> None:
     for sp in spans:
-        run = paragraph.add_run(sp.get("text", ""))
+        run = paragraph.add_run(str(sp.get("text", "")))
         run.bold = bool(sp.get("bold"))
         run.italic = bool(sp.get("italic"))
-        if sp.get("size"):
-            run.font.size = Pt(float(sp["size"]))
+        if sp.get("size") is not None:
+            safe_size = _safe_css_pt(sp.get("size"), 9.5, min_val=5.0, max_val=48.0)
+            if safe_size:
+                run.font.size = Pt(safe_size)
         rgb = _hex_to_rgb(sp.get("color"))
         if rgb:
             run.font.color.rgb = rgb
@@ -3000,8 +3021,19 @@ def _render_preserved_raw_docx(
     filename: Optional[str] = None,
 ) -> StreamingResponse:
     """Export the candidate's full preserved resume (reusing original DOCX or layout_rows)."""
-    if source_docx_path and Path(source_docx_path).exists() and source_docx_path.lower().endswith(".docx"):
-        doc = Document(source_docx_path)
+    from app.common.validators import UPLOAD_ROOT
+
+    safe_docx: Optional[Path] = None
+    if source_docx_path and source_docx_path.lower().endswith(".docx"):
+        cand = Path(source_docx_path)
+        if not cand.is_absolute():
+            cand = (Path.cwd() / source_docx_path.lstrip("/\\")).resolve()
+        else:
+            cand = cand.resolve()
+        if cand.is_relative_to(UPLOAD_ROOT.resolve()) and cand.exists():
+            safe_docx = cand
+    if safe_docx is not None:
+        doc = Document(str(safe_docx))
         if added_skills:
             inserted = False
             for idx, para in enumerate(doc.paragraphs):
@@ -3022,7 +3054,8 @@ def _render_preserved_raw_docx(
             sec.right_margin = Inches(0.55)
         for row in _group_paragraph_rows(layout_rows):
             p = doc.add_paragraph()
-            p.paragraph_format.space_before = Pt(min(6.0, float(row.get("gap_top", 1.5)) * 0.6))
+            safe_gap = _safe_css_pt(row.get("gap_top", 1.5), 1.5, min_val=0.0, max_val=24.0) or 1.5
+            p.paragraph_format.space_before = Pt(min(6.0, safe_gap * 0.6))
             p.paragraph_format.space_after = Pt(1.5)
             align = row.get("align", "left")
             if row.get("is_heading"):
@@ -3042,7 +3075,7 @@ def _render_preserved_raw_docx(
                 p.add_run("\t")
                 _append_spans_to_paragraph(p, row.get("right_spans", []))
             else:
-                indent_pt = float(row.get("indent", 0.0))
+                indent_pt = _safe_css_pt(row.get("indent", 0.0), 0.0, min_val=0.0, max_val=120.0) or 0.0
                 if indent_pt > 2:
                     p.paragraph_format.left_indent = Pt(indent_pt)
                 _append_spans_to_paragraph(p, row.get("spans", []))
@@ -3176,13 +3209,17 @@ def _render_layout_pdf_response(
     where = mediabox + (34, 28, -34, -28)
     buf = io.BytesIO()
     writer = pymupdf.DocumentWriter(buf)
-    more = True
-    while more:
-        dev = writer.begin_page(mediabox)
-        more, _ = story.place(where)
-        story.draw(dev, None)
-        writer.end_page()
-    writer.close()
+    try:
+        more = True
+        page_count = 0
+        while more and page_count < 20:
+            dev = writer.begin_page(mediabox)
+            more, _ = story.place(where)
+            story.draw(dev, None)
+            writer.end_page()
+            page_count += 1
+    finally:
+        writer.close()
     buf.seek(0)
 
     safe_name = re.sub(r"[^A-Za-z0-9_.-]+", "_", (filename or f"job360_tailored_{cust_id[:8]}").strip())

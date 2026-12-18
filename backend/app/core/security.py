@@ -2,6 +2,8 @@
 Security, Password Hashing & JWT Token Utilities
 Adheres to Phase 1: Bcrypt work factor 12, 15-min access token, 7-day refresh token.
 """
+import asyncio
+import uuid
 from datetime import datetime, timedelta, timezone
 from typing import Any, Dict, Optional
 from fastapi import Depends, HTTPException, Request, status
@@ -23,15 +25,26 @@ def verify_password(plain_password: str, hashed_password: str) -> bool:
     return pwd_context.verify(plain_password, hashed_password)
 
 
+async def verify_password_async(plain_password: str, hashed_password: str) -> bool:
+    """Run bcrypt verification off the asyncio event loop."""
+    return await asyncio.to_thread(pwd_context.verify, plain_password, hashed_password)
+
+
 def get_password_hash(password: str) -> str:
     """Hash password with bcrypt (work factor 12)."""
     return pwd_context.hash(password)
+
+
+async def get_password_hash_async(password: str) -> str:
+    """Run bcrypt hashing off the asyncio event loop."""
+    return await asyncio.to_thread(pwd_context.hash, password)
 
 
 def create_access_token(
     subject: str | Any,
     expires_delta: Optional[timedelta] = None,
     token_version: int = 1,
+    amr: str = "pwd",
 ) -> str:
     """Generate JWT Access Token."""
     if expires_delta:
@@ -43,6 +56,7 @@ def create_access_token(
         "sub": str(subject),
         "type": "access",
         "ver": int(token_version),
+        "amr": amr,
     }
     return jwt.encode(to_encode, settings.JWT_SECRET_KEY, algorithm=settings.JWT_ALGORITHM)
 
@@ -80,6 +94,14 @@ def decode_token(token: str, expected_type: str = "access") -> Dict[str, Any]:
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Invalid token type or subject.",
         )
+    try:
+        uuid.UUID(str(payload["sub"]))
+        int(payload.get("ver", 1))
+    except (ValueError, TypeError) as exc:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Malformed authentication token claims.",
+        ) from exc
     return payload
 
 
@@ -99,7 +121,7 @@ async def get_current_user(
         )
 
     payload = decode_token(token, expected_type="access")
-    user_id = payload["sub"]
+    user_id = uuid.UUID(str(payload["sub"]))
 
     result = await db.execute(select(User).where(User.user_id == user_id))
     user = result.scalar_one_or_none()
@@ -113,6 +135,7 @@ async def get_current_user(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Session has been revoked. Please sign in again.",
         )
+    request.state.token_amr = str(payload.get("amr", "pwd"))
     return user
 
 

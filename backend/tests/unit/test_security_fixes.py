@@ -363,7 +363,11 @@ async def test_token_revocation_on_logout_and_password_reset_and_refresh_rotatio
 
             rst = await client.post(
                 "/api/v1/auth/reset-password",
-                json={"new_password": "NewPassword456!", "confirm_password": "NewPassword456!"},
+                json={
+                    "current_password": "Password123!",
+                    "new_password": "NewPassword456!",
+                    "confirm_password": "NewPassword456!",
+                },
                 headers={"Authorization": f"Bearer {access_2}"},
             )
             assert rst.status_code == 200

@@ -1,73 +1,97 @@
 """Pydantic v2 Schemas for the AI Resume Builder."""
 from typing import List, Optional
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
+
+from app.common.validators import validate_http_url
 
 
 class EducationEntry(BaseModel):
-    institution: str = ""
-    degree: str = ""
-    field_of_study: str = ""
-    location: str = ""
-    start_date: str = ""
-    end_date: str = ""
-    score: str = ""
-    highlights: str = ""
+    institution: str = Field(default="", max_length=255)
+    degree: str = Field(default="", max_length=255)
+    field_of_study: str = Field(default="", max_length=255)
+    location: str = Field(default="", max_length=255)
+    start_date: str = Field(default="", max_length=50)
+    end_date: str = Field(default="", max_length=50)
+    score: str = Field(default="", max_length=50)
+    highlights: str = Field(default="", max_length=1500)
 
 
 class ExperienceEntry(BaseModel):
-    company: str = ""
-    role: str = ""
-    location: str = ""
-    start_date: str = ""
-    end_date: str = ""
-    details: str = ""
-    bullets: List[str] = Field(default_factory=list)
+    company: str = Field(default="", max_length=255)
+    role: str = Field(default="", max_length=255)
+    location: str = Field(default="", max_length=255)
+    start_date: str = Field(default="", max_length=50)
+    end_date: str = Field(default="", max_length=50)
+    details: str = Field(default="", max_length=2500)
+    bullets: List[str] = Field(default_factory=list, max_length=25)
 
 
 class InternshipEntry(BaseModel):
-    company: str = ""
-    role: str = ""
-    location: str = ""
-    duration: str = ""
-    details: str = ""
-    bullets: List[str] = Field(default_factory=list)
+    company: str = Field(default="", max_length=255)
+    role: str = Field(default="", max_length=255)
+    location: str = Field(default="", max_length=255)
+    duration: str = Field(default="", max_length=100)
+    details: str = Field(default="", max_length=2500)
+    bullets: List[str] = Field(default_factory=list, max_length=20)
+
+
+def _normalize_safe_web_url(v: str) -> str:
+    cleaned = (v or "").strip()
+    if not cleaned:
+        return ""
+    # Allow scheme-less domain inputs like "linkedin.com/in/aarav" while blocking
+    # dangerous schemes (javascript:, data:, vbscript:, file:) via validate_http_url.
+    first_part = cleaned.split("/", 1)[0]
+    if "://" not in cleaned and ":" not in first_part and not cleaned.startswith("/") and "." in first_part:
+        cleaned = f"https://{cleaned}"
+    return validate_http_url(cleaned) or ""
 
 
 class ProjectEntry(BaseModel):
-    name: str = ""
-    tech_stack: str = ""
-    link: str = ""
-    duration: str = ""
-    details: str = ""
-    bullets: List[str] = Field(default_factory=list)
+    name: str = Field(default="", max_length=255)
+    tech_stack: str = Field(default="", max_length=500)
+    link: str = Field(default="", max_length=500)
+    duration: str = Field(default="", max_length=100)
+    details: str = Field(default="", max_length=2500)
+    bullets: List[str] = Field(default_factory=list, max_length=20)
+
+    @field_validator("link")
+    @classmethod
+    def check_link_url(cls, v: str) -> str:
+        return _normalize_safe_web_url(v)
 
 
 class CertificationEntry(BaseModel):
-    name: str = ""
-    issuer: str = ""
-    year: str = ""
+    name: str = Field(default="", max_length=255)
+    issuer: str = Field(default="", max_length=255)
+    year: str = Field(default="", max_length=40)
 
 
 class AchievementEntry(BaseModel):
-    title: str = ""
-    description: str = ""
+    title: str = Field(default="", max_length=255)
+    description: str = Field(default="", max_length=1500)
 
 
 class SkillGroup(BaseModel):
-    category: str
-    items: List[str] = Field(default_factory=list)
+    category: str = Field(..., max_length=120)
+    items: List[str] = Field(default_factory=list, max_length=80)
 
 
 class BuilderPersonalInfo(BaseModel):
     full_name: str = Field(..., min_length=1, max_length=160)
-    target_role: str = ""
+    target_role: str = Field(default="", max_length=255)
     email: str = Field(..., min_length=3, max_length=200)
-    phone: str = ""
-    location: str = ""
-    linkedin_url: str = ""
-    github_url: str = ""
-    portfolio_url: str = ""
-    summary_notes: str = ""
+    phone: str = Field(default="", max_length=60)
+    location: str = Field(default="", max_length=255)
+    linkedin_url: str = Field(default="", max_length=500)
+    github_url: str = Field(default="", max_length=500)
+    portfolio_url: str = Field(default="", max_length=500)
+    summary_notes: str = Field(default="", max_length=4000)
+
+    @field_validator("linkedin_url", "github_url", "portfolio_url")
+    @classmethod
+    def check_profile_urls(cls, v: str) -> str:
+        return _normalize_safe_web_url(v)
 
 
 class ResumeBuilderGenerateRequest(BaseModel):

@@ -33,7 +33,7 @@ function OnboardingWizard() {
   const [locationInput, setLocationInput] = useState("");
   const [showLocationDropdown, setShowLocationDropdown] = useState(false);
   const [openToRemote, setOpenToRemote] = useState(true);
-  const [yoe, setYoe] = useState("2");
+  const [yoe, setYoe] = useState("0");
   const [needsSponsorship, setNeedsSponsorship] = useState(false);
 
   const [showRoleModal, setShowRoleModal] = useState(false);

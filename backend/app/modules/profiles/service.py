@@ -1,4 +1,5 @@
 """Profile Domain Service Layer"""
+import asyncio
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -6,9 +7,10 @@ from typing import Any, Dict, List, Optional
 
 from fastapi import HTTPException, UploadFile, status
 from sqlalchemy import delete, select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.common.validators import read_upload_bounded, sanitize_upload_filename
+from app.common.validators import read_upload_bounded, sanitize_upload_filename, validate_http_url
 from app.modules.auth.models import User
 from app.modules.profiles.health_score import compute_resume_health_score
 from app.modules.profiles.models import Education, Experience, Profile
@@ -51,18 +53,23 @@ class ProfileService:
         res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = res.scalar_one_or_none()
         if not profile:
-            profile = Profile(
-                user_id=user.user_id,
-                target_role="Software Engineer",
-                yoe=2.0,
-                location="India",
-                remote_pref="REMOTE",
-                skills=[],
-                equal_employment={},
-            )
-            db.add(profile)
-            await db.commit()
-            await db.refresh(profile)
+            try:
+                async with db.begin_nested():
+                    profile = Profile(
+                        user_id=user.user_id,
+                        target_role="Software Engineer",
+                        yoe=0.0,
+                        location="India",
+                        remote_pref="REMOTE",
+                        skills=[],
+                        equal_employment={},
+                    )
+                    db.add(profile)
+                await db.commit()
+                await db.refresh(profile)
+            except IntegrityError:
+                await db.rollback()
+                profile = (await db.execute(select(Profile).where(Profile.user_id == user.user_id))).scalar_one()
         return profile
 
     @staticmethod
@@ -222,6 +229,7 @@ class ProfileService:
             gpa=payload.gpa,
         )
         db.add(edu)
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -229,10 +237,14 @@ class ProfileService:
     async def update_education(
         db: AsyncSession, user: User, edu_id: str, payload: EducationPayload
     ) -> Dict[str, Any]:
+        try:
+            edu_uuid = uuid.UUID(str(edu_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid education ID.") from exc
         profile = await ProfileService.get_or_create_profile(db, user)
         res = await db.execute(
             select(Education).where(
-                Education.edu_id == edu_id, Education.profile_id == profile.profile_id
+                Education.edu_id == edu_uuid, Education.profile_id == profile.profile_id
             )
         )
         edu = res.scalar_one_or_none()
@@ -246,6 +258,7 @@ class ProfileService:
         edu.start_date = _parse_optional_date(payload.start_date)
         edu.end_date = _parse_optional_date(payload.end_date)
         edu.gpa = payload.gpa
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -253,15 +266,20 @@ class ProfileService:
     async def delete_education(
         db: AsyncSession, user: User, edu_id: str
     ) -> Dict[str, Any]:
+        try:
+            edu_uuid = uuid.UUID(str(edu_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid education ID.") from exc
         profile = await ProfileService.get_or_create_profile(db, user)
         res = await db.execute(
             select(Education).where(
-                Education.edu_id == edu_id, Education.profile_id == profile.profile_id
+                Education.edu_id == edu_uuid, Education.profile_id == profile.profile_id
             )
         )
         edu = res.scalar_one_or_none()
         if edu:
             await db.delete(edu)
+            profile.updated_at = datetime.utcnow()
             await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -281,6 +299,7 @@ class ProfileService:
             bullets=[b.strip() for b in (payload.bullets or []) if b.strip()],
         )
         db.add(exp)
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -288,10 +307,14 @@ class ProfileService:
     async def update_experience(
         db: AsyncSession, user: User, exp_id: str, payload: ExperiencePayload
     ) -> Dict[str, Any]:
+        try:
+            exp_uuid = uuid.UUID(str(exp_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid experience ID.") from exc
         profile = await ProfileService.get_or_create_profile(db, user)
         res = await db.execute(
             select(Experience).where(
-                Experience.exp_id == exp_id, Experience.profile_id == profile.profile_id
+                Experience.exp_id == exp_uuid, Experience.profile_id == profile.profile_id
             )
         )
         exp = res.scalar_one_or_none()
@@ -306,6 +329,7 @@ class ProfileService:
         exp.end_date = None if payload.is_current else _parse_optional_date(payload.end_date)
         exp.is_current = payload.is_current
         exp.bullets = [b.strip() for b in (payload.bullets or []) if b.strip()]
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -313,15 +337,20 @@ class ProfileService:
     async def delete_experience(
         db: AsyncSession, user: User, exp_id: str
     ) -> Dict[str, Any]:
+        try:
+            exp_uuid = uuid.UUID(str(exp_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid experience ID.") from exc
         profile = await ProfileService.get_or_create_profile(db, user)
         res = await db.execute(
             select(Experience).where(
-                Experience.exp_id == exp_id, Experience.profile_id == profile.profile_id
+                Experience.exp_id == exp_uuid, Experience.profile_id == profile.profile_id
             )
         )
         exp = res.scalar_one_or_none()
         if exp:
             await db.delete(exp)
+            profile.updated_at = datetime.utcnow()
             await db.commit()
         return await ProfileService.get_full_profile(db, user)
 
@@ -349,7 +378,7 @@ class ProfileService:
         content = await read_upload_bounded(file, MAX_RESUME_BYTES, label="Resume file")
 
         filename = sanitize_upload_filename(file.filename, default="resume.pdf")
-        parsed = parse_resume_bytes(filename, content)
+        parsed = await asyncio.to_thread(parse_resume_bytes, filename, content)
         extracted = await extract_profile_from_resume_text(
             parsed["raw_text"],
             parsed.get("parsed_json", {}).get("skills", []),
@@ -372,7 +401,13 @@ class ProfileService:
             "target_role": 500,
         }
         for field, max_len in scalar_limits.items():
-            val = (extracted.get(field) or "").strip()
+            raw_val = extracted.get(field)
+            val = raw_val.strip() if isinstance(raw_val, str) else ""
+            if field == "linkedin_url" and val:
+                try:
+                    val = validate_http_url(val) or ""
+                except ValueError:
+                    val = ""
             if replace:
                 setattr(profile, field, val[:max_len] if val else None)
             elif val:
@@ -392,7 +427,10 @@ class ProfileService:
         # Replace or merge skills case-insensitively
         extracted_skills: List[str] = []
         seen_extracted = set()
-        for s in extracted.get("skills") or []:
+        raw_skills_list = extracted.get("skills")
+        for s in (raw_skills_list if isinstance(raw_skills_list, list) else []):
+            if isinstance(s, (dict, list)):
+                continue
             val = str(s).strip()
             if val and val.lower() not in seen_extracted:
                 seen_extracted.add(val.lower())
@@ -428,27 +466,31 @@ class ProfileService:
                 for ex in existing_exp_res.scalars().all()
             }
         # Insert Education entries
-        for item in extracted.get("education") or []:
-            inst = (item.get("institution") or "").strip()[:255]
-            deg = (item.get("degree") or "").strip()[:255]
+        raw_edu_list = extracted.get("education")
+        for item in (raw_edu_list if isinstance(raw_edu_list, list) else []):
+            if not isinstance(item, dict):
+                continue
+            inst = (str(item.get("institution") or "")).strip()[:255]
+            deg = (str(item.get("degree") or "")).strip()[:255]
             if not inst or (inst.lower(), deg.lower()) in existing_edu_keys:
                 continue
             gpa_val: Optional[float] = None
             if item.get("gpa") is not None:
                 try:
                     raw_gpa = float(item["gpa"])
-                    if 0.0 <= raw_gpa < 10.0:
+                    if 0.0 <= raw_gpa <= 100.0:
                         gpa_val = round(raw_gpa, 2)
                 except (TypeError, ValueError):
                     pass
+            fos = item.get("field_of_study")
             db.add(
                 Education(
                     profile_id=profile.profile_id,
                     institution=inst,
                     degree=deg or None,
-                    field_of_study=(item.get("field_of_study") or "").strip()[:255] or None,
-                    start_date=_parse_optional_date(item.get("start_date")),
-                    end_date=_parse_optional_date(item.get("end_date")),
+                    field_of_study=str(fos).strip()[:255] if isinstance(fos, str) and fos.strip() else None,
+                    start_date=_parse_optional_date(str(item["start_date"]) if item.get("start_date") is not None else None),
+                    end_date=_parse_optional_date(str(item["end_date"]) if item.get("end_date") is not None else None),
                     gpa=gpa_val,
                 )
             )

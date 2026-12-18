@@ -13,6 +13,7 @@ class Settings(BaseSettings):
     API_V1_STR: str = "/api/v1"
     ENVIRONMENT: str = "development"
     DEBUG: bool = True
+    ALLOW_DEV_CREDIT_TOPUP: bool = False
     LWD_API_BASE_URL: str = ""
     LWD_API_KEY: str = ""
     LWD_WEBHOOK_SECRET: str = ""

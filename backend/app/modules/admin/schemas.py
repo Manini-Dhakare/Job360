@@ -1,6 +1,8 @@
 """Admin Schemas (Phase 1 & 3 RBAC, Login, Students, Credits & Subscription Plans)"""
 from typing import List, Literal, Optional
-from pydantic import BaseModel, EmailStr, Field, UUID4
+from pydantic import BaseModel, EmailStr, Field, UUID4, field_validator, model_validator
+
+from app.common.validators import validate_http_url
 
 
 class AdminLoginRequest(BaseModel):
@@ -22,8 +24,15 @@ class StudentProfileUpdateRequest(BaseModel):
 
 class AdminCreditGrantRequest(BaseModel):
     user_id: UUID4
-    amount: int = Field(..., ne=0, ge=-10000, le=10000)
+    amount: int = Field(..., ge=-10000, le=10000)
     reason: str = Field(default="Administrative credit adjustment", min_length=3, max_length=255)
+
+    @field_validator("amount")
+    @classmethod
+    def check_nonzero_amount(cls, v: int) -> int:
+        if v == 0:
+            raise ValueError("amount must be non-zero")
+        return v
 
 
 class SubscriptionPlanCreateRequest(BaseModel):
@@ -73,6 +82,12 @@ class CouponCreateRequest(BaseModel):
     max_uses: int = Field(default=100, ge=1)
     expires_at: Optional[str] = None
 
+    @model_validator(mode="after")
+    def validate_discount_bounds(self) -> "CouponCreateRequest":
+        if self.discount_type == "PERCENT" and self.discount_value > 100:
+            raise ValueError("Percentage discount cannot exceed 100%.")
+        return self
+
 
 class PaymentRecordRequest(BaseModel):
     student_identifier: str = Field(..., min_length=2, description="Student Reg ID, email, or LWD Company name")
@@ -91,6 +106,14 @@ class AdminJobCreateRequest(BaseModel):
     description: str = Field(default="Posted via Job360 Admin Portal.", min_length=5)
     source_url: str = Field(default="https://job360.in/jobs", max_length=1000)
     is_remote: bool = True
+
+    @field_validator("source_url")
+    @classmethod
+    def check_source_url(cls, v: str) -> str:
+        validated = validate_http_url(v)
+        if not validated:
+            raise ValueError("source_url must be a valid http:// or https:// URL")
+        return validated
 
 
 class AdminJobStatusRequest(BaseModel):

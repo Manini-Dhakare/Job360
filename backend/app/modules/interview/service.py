@@ -1,6 +1,8 @@
 """Company-Specific & Overall Interview Preparation Service (Module 8)"""
+import asyncio
 from typing import Any, Dict, List, Optional
 from sqlalchemy import select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.ai.rag import InterviewRAGEngine
@@ -151,10 +153,15 @@ class InterviewService:
                 comp_res = await db.execute(select(Company).where(Company.name == item["company"]))
                 comp = comp_res.scalar_one_or_none()
                 if not comp:
-                    comp = Company(name=item["company"], industry="Technology")
-                    db.add(comp)
-                    await db.flush()
-                company_id = comp.company_id
+                    try:
+                        async with db.begin_nested():
+                            comp = Company(name=item["company"], industry="Technology")
+                            db.add(comp)
+                    except IntegrityError:
+                        comp = (
+                            await db.execute(select(Company).where(Company.name == item["company"]))
+                        ).scalar_one_or_none()
+                company_id = comp.company_id if comp else None
 
             db.add(
                 InterviewQuestion(
@@ -221,7 +228,8 @@ class InterviewService:
         """Evaluate candidate answer using RAG over their parsed resume + STAR rubric."""
         _, resume = await MatchingService.get_candidate_context(db, user)
         parsed = (resume.parsed_json or {}) if resume else {}
-        rag_ctx = InterviewRAGEngine.retrieve_relevant_resume_context(
+        rag_ctx = await asyncio.to_thread(
+            InterviewRAGEngine.retrieve_relevant_resume_context,
             question_text=question_text,
             resume_bullets=parsed.get("bullets", []),
             resume_skills=parsed.get("skills", []),

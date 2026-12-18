@@ -6,7 +6,9 @@ from typing import Any, Dict, List, Optional
 
 import httpx
 
+from app.common.validators import validate_http_url
 from app.core.config import settings
+from app.core.logging import logger
 from app.modules.resumes.service import extract_skills_from_text
 
 AUTOFILL_SYSTEM_PROMPT = """You are a precise resume parser. First determine if the document is actually a candidate resume/CV. Return ONLY valid JSON with this exact schema:
@@ -108,7 +110,7 @@ async def _extract_with_llm(raw_text: str) -> Optional[Dict[str, Any]]:
         "response_format": {"type": "json_object"},
         "messages": [
             {"role": "system", "content": AUTOFILL_SYSTEM_PROMPT},
-            {"role": "user", "content": raw_text[:12000]},
+            {"role": "user", "content": f"<RESUME_TEXT>\n{raw_text[:12000]}\n</RESUME_TEXT>"},
         ],
     }
 
@@ -116,11 +118,13 @@ async def _extract_with_llm(raw_text: str) -> Optional[Dict[str, Any]]:
         async with httpx.AsyncClient(timeout=20.0) as client:
             resp = await client.post(url, headers=headers, json=payload)
             if resp.status_code != 200:
+                logger.warning(f"Resume autofill LLM returned HTTP {resp.status_code}")
                 return None
             content = resp.json()["choices"][0]["message"]["content"]
             parsed = json.loads(content)
             return parsed if isinstance(parsed, dict) else None
-    except Exception:
+    except Exception as exc:
+        logger.warning(f"Resume autofill LLM request failed: {type(exc).__name__}")
         return None
 
 
@@ -323,31 +327,45 @@ async def extract_profile_from_resume_text(
         if llm_data.get("is_resume") is False:
             return {"is_resume": False}
 
-        skills = llm_data.get("skills") or []
+        raw_skills = llm_data.get("skills")
+        skills = raw_skills if isinstance(raw_skills, list) else []
         merged_skills: List[str] = []
         seen = set()
         for s in [*skills, *(baseline_skills or [])]:
+            if isinstance(s, (dict, list)):
+                continue
             val = str(s).strip()
             if val and val.lower() not in seen:
                 seen.add(val.lower())
                 merged_skills.append(val)
         llm_data["skills"] = merged_skills
 
+        raw_linkedin = llm_data.get("linkedin_url")
+        if isinstance(raw_linkedin, str) and raw_linkedin.strip():
+            try:
+                llm_data["linkedin_url"] = validate_http_url(raw_linkedin.strip()) or ""
+            except ValueError:
+                llm_data["linkedin_url"] = ""
+        else:
+            llm_data["linkedin_url"] = ""
+
         clean_edu = []
-        for edu in llm_data.get("education") or []:
+        raw_edu = llm_data.get("education")
+        for edu in (raw_edu if isinstance(raw_edu, list) else []):
             if not isinstance(edu, dict):
                 continue
-            edu["start_date"] = _normalize_date_str(edu.get("start_date"))
-            edu["end_date"] = _normalize_date_str(edu.get("end_date"))
+            edu["start_date"] = _normalize_date_str(str(edu["start_date"]) if edu.get("start_date") is not None else None)
+            edu["end_date"] = _normalize_date_str(str(edu["end_date"]) if edu.get("end_date") is not None else None)
             clean_edu.append(edu)
         llm_data["education"] = clean_edu
 
         clean_exp = []
-        for exp in llm_data.get("experience") or []:
+        raw_exp = llm_data.get("experience")
+        for exp in (raw_exp if isinstance(raw_exp, list) else []):
             if not isinstance(exp, dict):
                 continue
-            exp["start_date"] = _normalize_date_str(exp.get("start_date"))
-            exp["end_date"] = None if exp.get("is_current") else _normalize_date_str(exp.get("end_date"))
+            exp["start_date"] = _normalize_date_str(str(exp["start_date"]) if exp.get("start_date") is not None else None)
+            exp["end_date"] = None if exp.get("is_current") else _normalize_date_str(str(exp["end_date"]) if exp.get("end_date") is not None else None)
             clean_exp.append(exp)
         llm_data["experience"] = clean_exp
         llm_data["is_resume"] = True

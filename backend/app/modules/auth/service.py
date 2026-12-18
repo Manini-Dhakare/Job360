@@ -7,6 +7,7 @@ import uuid
 from datetime import datetime, timedelta
 from fastapi import HTTPException, status
 from sqlalchemy import select, update
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -16,7 +17,9 @@ from app.core.security import (
     create_refresh_token,
     decode_token,
     get_password_hash,
+    get_password_hash_async,
     verify_password,
+    verify_password_async,
 )
 from app.modules.auth.models import OtpCode, User
 from app.modules.auth.notifications import send_otp_email, send_otp_sms
@@ -57,6 +60,12 @@ class AuthService:
 
     @staticmethod
     async def register_user(db: AsyncSession, payload: UserRegisterRequest) -> dict:
+        if payload.confirm_password is not None and payload.confirm_password != payload.password:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Passwords do not match.",
+            )
+
         existing = await db.execute(select(User).where(User.email == payload.email.lower()))
         if existing.scalar_one_or_none():
             raise HTTPException(
@@ -64,47 +73,68 @@ class AuthService:
                 detail="An account with this email already exists.",
             )
 
-        student_reg_id = await AuthService.generate_student_reg_id(db)
-        user = User(
-            student_reg_id=student_reg_id,
-            email=payload.email.lower(),
-            password_hash=get_password_hash(payload.password),
-            role="CANDIDATE",
-            status="ACTIVE",
-        )
-        db.add(user)
-        await db.flush()
-
+        pw_hash = await get_password_hash_async(payload.password)
         full_name = (payload.full_name or "").strip() or None
         phone = (payload.phone or "").strip() or None
-        profile = Profile(
-            user_id=user.user_id,
-            full_name=full_name,
-            phone=phone,
-            headline=full_name or payload.email.split("@")[0],
-            privacy_policy_accepted=bool(payload.privacy_policy_accepted),
-            privacy_policy_accepted_at=datetime.utcnow() if payload.privacy_policy_accepted else None,
-            employer_discoverable=bool(payload.employer_discoverable),
-        )
-        credit = Credit(
-            user_id=user.user_id,
-            balance=5,
-            lifetime_granted=5,
-            lifetime_consumed=0,
-        )
-        tx = CreditTransaction(
-            user_id=user.user_id,
-            amount=5,
-            tx_type="BONUS",
-            reason="Welcome signup bonus (5 free credits)",
-            idempotency_key=f"signup_bonus_{user.user_id}",
-        )
-        db.add_all([profile, credit, tx])
+        user = None
+        for attempt in range(4):
+            student_reg_id = await AuthService.generate_student_reg_id(db)
+            candidate_user = User(
+                student_reg_id=student_reg_id,
+                email=payload.email.lower(),
+                password_hash=pw_hash,
+                role="CANDIDATE",
+                status="ACTIVE",
+            )
+            try:
+                async with db.begin_nested():
+                    db.add(candidate_user)
+                    await db.flush()
+                    profile = Profile(
+                        user_id=candidate_user.user_id,
+                        full_name=full_name,
+                        phone=phone,
+                        headline=full_name or payload.email.split("@")[0],
+                        yoe=0.0,
+                        privacy_policy_accepted=bool(payload.privacy_policy_accepted),
+                        privacy_policy_accepted_at=datetime.utcnow() if payload.privacy_policy_accepted else None,
+                        employer_discoverable=bool(payload.employer_discoverable),
+                    )
+                    credit = Credit(
+                        user_id=candidate_user.user_id,
+                        balance=5,
+                        lifetime_granted=5,
+                        lifetime_consumed=0,
+                    )
+                    tx = CreditTransaction(
+                        user_id=candidate_user.user_id,
+                        amount=5,
+                        tx_type="BONUS",
+                        reason="Welcome signup bonus (5 free credits)",
+                        idempotency_key=f"signup_bonus_{candidate_user.user_id}",
+                    )
+                    db.add_all([profile, credit, tx])
+                user = candidate_user
+                break
+            except IntegrityError:
+                await db.rollback()
+                dup = await db.execute(select(User).where(User.email == payload.email.lower()))
+                if dup.scalar_one_or_none():
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="An account with this email already exists.",
+                    )
+                if attempt == 3:
+                    raise HTTPException(
+                        status_code=status.HTTP_409_CONFLICT,
+                        detail="Registration conflict, please retry.",
+                    )
+
         await db.commit()
         await db.refresh(user)
 
         ver = int(getattr(user, "token_version", 1) or 1)
-        access_token = create_access_token(str(user.user_id), token_version=ver)
+        access_token = create_access_token(str(user.user_id), token_version=ver, amr="pwd")
         refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
@@ -116,6 +146,7 @@ class AuthService:
                 "phone": profile.phone,
                 "role": user.role,
                 "headline": profile.headline,
+                "yoe": 0.0,
                 "privacy_policy_accepted": bool(profile.privacy_policy_accepted),
                 "employer_discoverable": bool(profile.employer_discoverable),
                 "onboarding_completed": False,
@@ -128,16 +159,13 @@ class AuthService:
         }
 
     @staticmethod
-    async def _build_auth_response(db: AsyncSession, user: User) -> dict:
+    async def _build_auth_response(db: AsyncSession, user: User, amr: str = "pwd") -> dict:
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
-        cred_res = await db.execute(select(Credit).where(Credit.user_id == user.user_id))
-        credit = cred_res.scalar_one_or_none()
-
         credit = await BillingService.ensure_daily_free_credits(db, user.user_id)
 
         ver = int(getattr(user, "token_version", 1) or 1)
-        access_token = create_access_token(str(user.user_id), token_version=ver)
+        access_token = create_access_token(str(user.user_id), token_version=ver, amr=amr)
         refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
@@ -159,120 +187,10 @@ class AuthService:
         }
 
     @staticmethod
-    def _normalize_phone_digits(phone: str) -> str:
-        return re.sub(r"\D", "", phone or "")
-
-    @staticmethod
-    def _hash_otp(user_id: str, otp: str) -> str:
-        return hashlib.sha256(f"{user_id}:{otp}:{settings.JWT_SECRET_KEY}".encode("utf-8")).hexdigest()
-
-    @staticmethod
-    def _mask_destination(channel: str, destination: str) -> str:
-        if channel == "email" and "@" in destination:
-            local, domain = destination.split("@", 1)
-            prefix = local[:2] if len(local) >= 2 else local[:1]
-            return f"{prefix}***@{domain}"
-        digits = re.sub(r"\D", "", destination)
-        if len(digits) > 4:
-            return f"{'*' * (len(digits) - 4)}{digits[-4:]}"
-        return "****"
-
-    @staticmethod
-    async def _resolve_user_by_channel(db: AsyncSession, channel: str, identifier: str) -> tuple[User, str]:
-        if channel == "email":
-            normalized_email = identifier.strip().lower()
-            res = await db.execute(select(User).where(User.email == normalized_email))
-            user = res.scalar_one_or_none()
-            if not user:
-                raise HTTPException(
-                    status_code=status.HTTP_404_NOT_FOUND,
-                    detail="No account found with this email address.",
-                )
-            return user, normalized_email
-
-        target_digits = AuthService._normalize_phone_digits(identifier)
-        if len(target_digits) < 7:
-            raise HTTPException(
-                status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Please enter a valid contact number.",
-            )
-        prof_res = await db.execute(select(Profile).where(Profile.phone.isnot(None)))
-        profiles = prof_res.scalars().all()
-        matched_profile = None
-        for prof in profiles:
-            prof_digits = AuthService._normalize_phone_digits(prof.phone or "")
-            if not prof_digits:
-                continue
-            if prof_digits == target_digits or (
-                len(prof_digits) >= 10 and len(target_digits) >= 10 and prof_digits[-10:] == target_digits[-10:]
-            ):
-                matched_profile = prof
-                break
-        if not matched_profile:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No account found with this contact number. Please try Email or add your contact number in Profile.",
-            )
-        user_res = await db.execute(select(User).where(User.user_id == matched_profile.user_id))
-        user = user_res.scalar_one_or_none()
-        if not user:
-            raise HTTPException(
-                status_code=status.HTTP_404_NOT_FOUND,
-                detail="No account found with this contact number.",
-            )
-        return user, (matched_profile.phone or target_digits)
-
-    @staticmethod
-    async def send_login_otp(db: AsyncSession, payload: OtpSendRequest) -> dict:
-        user, destination = await AuthService._resolve_user_by_channel(db, payload.channel, payload.identifier)
-        if user.status != "ACTIVE":
-            raise HTTPException(
-                status_code=status.HTTP_403_FORBIDDEN,
-                detail="Account is inactive or suspended.",
-            )
-
-        await db.execute(
-            update(OtpCode)
-            .where(
-                OtpCode.user_id == user.user_id,
-                OtpCode.channel == payload.channel,
-                OtpCode.is_used == False,  # noqa: E712
-            )
-            .values(is_used=True)
-        )
-
-        otp = f"{secrets.randbelow(900000) + 100000}"
-        otp_record = OtpCode(
-            user_id=user.user_id,
-            channel=payload.channel,
-            destination=destination,
-            code_hash=AuthService._hash_otp(str(user.user_id), otp),
-            expires_at=datetime.utcnow() + timedelta(minutes=10),
-        )
-        db.add(otp_record)
-
-        if payload.channel == "email":
-            await send_otp_email(destination, otp)
-        else:
-            await send_otp_sms(destination, otp)
-
-        await db.commit()
-
-        masked = AuthService._mask_destination(payload.channel, destination)
-        logger.info(f"OTP sent to user={user.user_id} via {payload.channel} ({masked})")
-
-        return {
-            "sent": True,
-            "channel": payload.channel,
-            "masked_destination": masked,
-            "expires_in_seconds": 600,
-        }
-
-    @staticmethod
     async def authenticate_user(db: AsyncSession, payload: UserLoginRequest) -> dict:
         result = await db.execute(select(User).where(User.email == payload.email.lower()))
         user = result.scalar_one_or_none()
-        if not user or not verify_password(payload.password, user.password_hash):
+        if not user or not await verify_password_async(payload.password, user.password_hash):
             raise HTTPException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 detail="Invalid email or password.",
@@ -283,7 +201,7 @@ class AuthService:
                 detail="Account is inactive or suspended.",
             )
 
-        return await AuthService._build_auth_response(db, user)
+        return await AuthService._build_auth_response(db, user, amr="pwd")
 
     @staticmethod
     def _normalize_phone_digits(phone: str) -> str:
@@ -404,7 +322,7 @@ class AuthService:
                 detail="Account is inactive or suspended.",
             )
 
-        otp_res = await db.execute(
+        otp_stmt = (
             select(OtpCode)
             .where(
                 OtpCode.user_id == user.user_id,
@@ -414,6 +332,9 @@ class AuthService:
             .order_by(OtpCode.created_at.desc())
             .limit(1)
         )
+        if db.bind and db.bind.dialect.name != "sqlite":
+            otp_stmt = otp_stmt.with_for_update()
+        otp_res = await db.execute(otp_stmt)
         otp_record = otp_res.scalar_one_or_none()
         if not otp_record or otp_record.expires_at < datetime.utcnow():
             raise HTTPException(
@@ -428,25 +349,68 @@ class AuthService:
 
         expected_hash = AuthService._hash_otp(str(user.user_id), payload.otp.strip())
         if not hmac.compare_digest(otp_record.code_hash, expected_hash):
-            otp_record.attempts += 1
+            inc = await db.execute(
+                update(OtpCode)
+                .where(
+                    OtpCode.otp_id == otp_record.otp_id,
+                    OtpCode.is_used == False,  # noqa: E712
+                    OtpCode.attempts < 5,
+                )
+                .values(attempts=OtpCode.attempts + 1)
+            )
             await db.commit()
+            if inc.rowcount == 0:
+                raise HTTPException(
+                    status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+                    detail="Too many invalid OTP attempts. Please request a new OTP.",
+                )
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Invalid OTP. Please check and try again.",
             )
 
-        otp_record.is_used = True
+        claim = await db.execute(
+            update(OtpCode)
+            .where(
+                OtpCode.otp_id == otp_record.otp_id,
+                OtpCode.is_used == False,  # noqa: E712
+                OtpCode.attempts < 5,
+            )
+            .values(is_used=True)
+        )
+        if claim.rowcount != 1:
+            await db.rollback()
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="OTP has already been used or locked. Please request a new OTP.",
+            )
         await db.commit()
-        return await AuthService._build_auth_response(db, user)
+        return await AuthService._build_auth_response(db, user, amr="otp")
 
     @staticmethod
-    async def reset_password(db: AsyncSession, user: User, payload: ResetPasswordRequest) -> dict:
+    async def reset_password(
+        db: AsyncSession,
+        user: User,
+        payload: ResetPasswordRequest,
+        token_amr: str = "pwd",
+    ) -> dict:
+        if token_amr != "otp":
+            if not payload.current_password:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Current password is required to set a new password.",
+                )
+            if not await verify_password_async(payload.current_password, user.password_hash):
+                raise HTTPException(
+                    status_code=status.HTTP_401_UNAUTHORIZED,
+                    detail="Current password is incorrect.",
+                )
         if payload.new_password != payload.confirm_password:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail="Passwords do not match.",
             )
-        user.password_hash = get_password_hash(payload.new_password)
+        user.password_hash = await get_password_hash_async(payload.new_password)
         user.token_version = int(getattr(user, "token_version", 1) or 1) + 1
         await db.commit()
         logger.info(f"Password updated via reset-password for user={user.user_id}")
@@ -455,7 +419,7 @@ class AuthService:
     @staticmethod
     async def refresh_access_token(db: AsyncSession, refresh_token: str) -> dict:
         payload = decode_token(refresh_token, expected_type="refresh")
-        user_id = payload["sub"]
+        user_id = uuid.UUID(str(payload["sub"]))
         result = await db.execute(select(User).where(User.user_id == user_id))
         user = result.scalar_one_or_none()
         if not user or user.status != "ACTIVE":
@@ -467,14 +431,18 @@ class AuthService:
                 detail="Refresh token has been revoked. Please sign in again.",
             )
         return {
-            "access_token": create_access_token(str(user.user_id), token_version=ver),
+            "access_token": create_access_token(str(user.user_id), token_version=ver, amr="pwd"),
             "refresh_token": create_refresh_token(str(user.user_id), token_version=ver),
             "token_type": "bearer",
         }
 
     @staticmethod
     async def revoke_user_tokens(db: AsyncSession, user_id: str) -> None:
-        result = await db.execute(select(User).where(User.user_id == user_id))
+        try:
+            uid = uuid.UUID(str(user_id))
+        except ValueError:
+            return
+        result = await db.execute(select(User).where(User.user_id == uid))
         user = result.scalar_one_or_none()
         if user:
             user.token_version = int(getattr(user, "token_version", 1) or 1) + 1

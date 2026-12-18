@@ -1,8 +1,10 @@
 """Resume Parsing & Normalization Service (Module 2)"""
+import asyncio
 from datetime import datetime
 import io
 import re
 import uuid
+import zipfile
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
 
@@ -13,6 +15,7 @@ from sqlalchemy import delete, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.validators import (
+    UPLOAD_ROOT,
     read_upload_bounded,
     sanitize_upload_filename,
     validate_document_magic_bytes,
@@ -22,6 +25,35 @@ from app.modules.profiles.models import Profile
 from app.modules.resumes.models import Resume
 
 MAX_RESUME_BYTES = 10 * 1024 * 1024  # 10 MB
+MAX_PDF_PAGES = 25
+MAX_EXTRACTED_TEXT_CHARS = 200_000
+MAX_DOCX_UNCOMPRESSED_BYTES = 25 * 1024 * 1024
+MAX_DOCX_ARCHIVE_ENTRIES = 200
+
+
+def _validate_docx_archive(content: bytes) -> None:
+    """Reject ZIP-bomb / oversized DOCX archives before loading python-docx."""
+    try:
+        with zipfile.ZipFile(io.BytesIO(content)) as zf:
+            infos = zf.infolist()
+            if len(infos) > MAX_DOCX_ARCHIVE_ENTRIES:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="DOCX archive contains too many entries.",
+                )
+            total_uncompressed = sum(max(0, info.file_size) for info in infos)
+            if total_uncompressed > MAX_DOCX_UNCOMPRESSED_BYTES:
+                raise HTTPException(
+                    status_code=status.HTTP_413_REQUEST_ENTITY_TOO_LARGE,
+                    detail="DOCX uncompressed contents exceed maximum safe size limit.",
+                )
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail="Failed to read DOCX file. Ensure it is a valid DOCX archive.",
+        ) from exc
 
 # Canonical skill catalog used for deterministic skill extraction & matching across all domains
 CANONICAL_SKILLS: List[str] = [
@@ -913,8 +945,13 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
         seen_links: set[str] = set()
         try:
             with fitz.open(stream=content, filetype="pdf") as doc:
-                for page in doc:
-                    pages.append(page.get_text("text", sort=True))
+                char_count = 0
+                for p_idx, page in enumerate(doc):
+                    if p_idx >= MAX_PDF_PAGES or char_count >= MAX_EXTRACTED_TEXT_CHARS:
+                        break
+                    p_txt = page.get_text("text", sort=True)
+                    pages.append(p_txt)
+                    char_count += len(p_txt)
                     try:
                         for lnk in page.get_links() or []:
                             uri = str(lnk.get("uri") or "").strip()
@@ -932,10 +969,11 @@ def parse_resume_bytes(filename: str, content: bytes) -> Dict[str, Any]:
                 status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
                 detail="Failed to read PDF file. Ensure it is a valid, unencrypted PDF.",
             ) from exc
-        raw_text = "\n".join(pages).strip()
+        raw_text = "\n".join(pages).strip()[:MAX_EXTRACTED_TEXT_CHARS]
         raw_text = re.sub(r"[\uf020-\uf0ff]", "▪", raw_text)
     elif ext == ".docx":
         validate_document_magic_bytes(ext, content)
+        _validate_docx_archive(content)
         try:
             doc = Document(io.BytesIO(content))
         except Exception as exc:
@@ -1016,7 +1054,7 @@ class ResumeService:
         content = await read_upload_bounded(file, MAX_RESUME_BYTES, label="Resume file")
 
         filename = sanitize_upload_filename(file.filename, default="resume.pdf")
-        parsed = parse_resume_bytes(filename, content)
+        parsed = await asyncio.to_thread(parse_resume_bytes, filename, content)
 
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
@@ -1040,13 +1078,13 @@ class ResumeService:
             .values(is_primary=False)
         )
 
-        upload_dir = Path("uploads") / str(user.user_id)
+        upload_dir = UPLOAD_ROOT / str(user.user_id)
         upload_dir.mkdir(parents=True, exist_ok=True)
         stored_name = f"{uuid.uuid4().hex}_{filename}"
         file_path = upload_dir / stored_name
         if not file_path.resolve().is_relative_to(upload_dir.resolve()):
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
-        file_path.write_bytes(content)
+        await asyncio.to_thread(file_path.write_bytes, content)
 
         resume = Resume(
             profile_id=profile.profile_id,
@@ -1113,6 +1151,11 @@ class ResumeService:
 
     @staticmethod
     async def set_primary(db: AsyncSession, user: User, resume_id: str) -> dict:
+        try:
+            res_uuid = uuid.UUID(str(resume_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid resume ID.") from exc
+
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
         if not profile:
@@ -1124,7 +1167,7 @@ class ResumeService:
             .values(is_primary=False)
         )
         res = await db.execute(
-            select(Resume).where(Resume.resume_id == resume_id, Resume.profile_id == profile.profile_id)
+            select(Resume).where(Resume.resume_id == res_uuid, Resume.profile_id == profile.profile_id)
         )
         resume = res.scalar_one_or_none()
         if not resume:
@@ -1135,13 +1178,18 @@ class ResumeService:
 
     @staticmethod
     async def delete_resume(db: AsyncSession, user: User, resume_id: str) -> dict:
+        try:
+            res_uuid = uuid.UUID(str(resume_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid resume ID.") from exc
+
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))
         profile = prof_res.scalar_one_or_none()
         if not profile:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Profile not found.")
 
         res = await db.execute(
-            select(Resume).where(Resume.resume_id == resume_id, Resume.profile_id == profile.profile_id)
+            select(Resume).where(Resume.resume_id == res_uuid, Resume.profile_id == profile.profile_id)
         )
         resume = res.scalar_one_or_none()
         if not resume:
@@ -1175,12 +1223,6 @@ class ResumeService:
         await db.delete(resume)
         await db.flush()
 
-        if file_url:
-            try:
-                Path(file_url).unlink(missing_ok=True)
-            except OSError:
-                pass
-
         new_primary_id = None
         new_primary_ats_score = None
         if was_primary:
@@ -1196,8 +1238,15 @@ class ResumeService:
                 new_primary_ats_score = (next_resume.parsed_json or {}).get("ats", {}).get("ats_score")
 
         await db.commit()
+        if file_url:
+            try:
+                file_p = Path(file_url).resolve()
+                if file_p.is_relative_to(UPLOAD_ROOT.resolve()):
+                    file_p.unlink(missing_ok=True)
+            except OSError:
+                pass
         return {
-            "deleted_resume_id": str(resume_id),
+            "deleted_resume_id": str(res_uuid),
             "new_primary_id": new_primary_id,
             "new_primary_ats_score": new_primary_ats_score,
         }

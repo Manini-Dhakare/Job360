@@ -1,4 +1,5 @@
 """Skill Assessments Service Layer (Quiz Catalog, AI Sessions, Topic Breakdown, Badges & History)."""
+from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional
 import uuid
 
@@ -334,6 +335,8 @@ class AssessmentService:
                 AssessmentSession.session_id == parsed_sid,
                 AssessmentSession.user_id == user.user_id,
             )
+            if db.bind and db.bind.dialect.name != "sqlite":
+                stmt = stmt.with_for_update()
             session_row = (await db.execute(stmt)).scalar_one_or_none()
             if not session_row:
                 raise HTTPException(
@@ -348,12 +351,20 @@ class AssessmentService:
                     detail="This assessment session has already been submitted.",
                 )
 
+            eff_timer = int(session_row.timer_minutes or 0)
+            if eff_timer > 0 and session_row.created_at:
+                deadline = session_row.created_at + timedelta(minutes=eff_timer, seconds=60)
+                if datetime.utcnow() > deadline:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Assessment session timer has expired.",
+                    )
+
             target_quiz_id = session_row.quiz_id
             quiz_title = session_row.quiz_title
             skill = session_row.skill
             questions = list(raw_session_q or []) if isinstance(raw_session_q, list) else []
-            eff_difficulty = normalize_difficulty(difficulty or session_row.difficulty)
-            eff_timer = int(timer_minutes or session_row.timer_minutes or 0)
+            eff_difficulty = normalize_difficulty(session_row.difficulty)
             eff_source = session_row.source or "ai"
         else:
             quiz = resolve_quiz_by_id(quiz_id)

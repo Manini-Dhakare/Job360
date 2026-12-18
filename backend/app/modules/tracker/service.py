@@ -1,8 +1,10 @@
 """Kanban Job Application Tracker Service (Module 12)"""
+import uuid
 from datetime import datetime, timezone
 from typing import Dict, List, Optional
 from fastapi import HTTPException, status
-from sqlalchemy import select
+from sqlalchemy import or_, select
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.modules.auth.models import User
@@ -45,7 +47,10 @@ class TrackerService:
             .join(Job, Application.job_id == Job.job_id)
             .outerjoin(Company, Job.company_id == Company.company_id)
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
-            .where(Application.user_id == user.user_id)
+            .where(
+                Application.user_id == user.user_id,
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+            )
             .order_by(Application.applied_at.desc())
         )
         res = await db.execute(stmt)
@@ -92,14 +97,30 @@ class TrackerService:
         app_status: str = "WISHLIST",
         notes: Optional[str] = None,
     ) -> dict:
+        try:
+            job_uuid = uuid.UUID(str(job_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid job ID.") from exc
+
+        job_visible = (
+            await db.execute(
+                select(Job).where(
+                    Job.job_id == job_uuid,
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+                )
+            )
+        ).scalar_one_or_none()
+        if not job_visible:
+            raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
+
         norm_status = _normalize_status(app_status)
         if norm_status not in VALID_STATUSES:
             norm_status = "WISHLIST"
 
         existing_res = await db.execute(
-            select(Application).where(Application.user_id == user.user_id, Application.job_id == job_id)
+            select(Application).where(Application.user_id == user.user_id, Application.job_id == job_uuid)
         )
-        existing = existing_res.scalar_one_or_none()
+        existing = existing_res.scalars().first()
         if existing:
             existing.status = norm_status
             if notes:
@@ -108,16 +129,28 @@ class TrackerService:
             await db.refresh(existing)
             return {"app_id": str(existing.app_id), "status": existing.status}
 
-        app = Application(
-            user_id=user.user_id,
-            job_id=job_id,
-            status=norm_status,
-            notes=notes,
-        )
-        db.add(app)
-        await db.commit()
-        await db.refresh(app)
-        return {"app_id": str(app.app_id), "status": app.status}
+        try:
+            async with db.begin_nested():
+                app = Application(
+                    user_id=user.user_id,
+                    job_id=job_uuid,
+                    status=norm_status,
+                    notes=notes,
+                )
+                db.add(app)
+            await db.commit()
+            await db.refresh(app)
+            return {"app_id": str(app.app_id), "status": app.status}
+        except IntegrityError:
+            await db.rollback()
+            existing = (
+                await db.execute(
+                    select(Application).where(Application.user_id == user.user_id, Application.job_id == job_uuid)
+                )
+            ).scalars().first()
+            if existing:
+                return {"app_id": str(existing.app_id), "status": existing.status}
+            raise
 
     @staticmethod
     async def update_status(
@@ -128,8 +161,13 @@ class TrackerService:
         notes: Optional[str] = None,
         interview_date: Optional[str] = None,
     ) -> dict:
+        try:
+            app_uuid = uuid.UUID(str(app_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid application ID.") from exc
+
         res = await db.execute(
-            select(Application).where(Application.app_id == app_id, Application.user_id == user.user_id)
+            select(Application).where(Application.app_id == app_uuid, Application.user_id == user.user_id)
         )
         app = res.scalar_one_or_none()
         if not app:
@@ -144,20 +182,23 @@ class TrackerService:
         if notes is not None:
             app.notes = notes
 
-        if interview_date:
+        if interview_date is not None:
             raw_dt = interview_date.strip()
-            if raw_dt.endswith("Z"):
-                raw_dt = raw_dt[:-1] + "+00:00"
-            try:
-                parsed_dt = datetime.fromisoformat(raw_dt)
-            except ValueError as exc:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail="Invalid interview_date ISO format.",
-                ) from exc
-            if parsed_dt.tzinfo is not None:
-                parsed_dt = parsed_dt.astimezone(timezone.utc).replace(tzinfo=None)
-            app.interview_date = parsed_dt
+            if not raw_dt:
+                app.interview_date = None
+            else:
+                if raw_dt.endswith("Z"):
+                    raw_dt = raw_dt[:-1] + "+00:00"
+                try:
+                    parsed_dt = datetime.fromisoformat(raw_dt)
+                except ValueError as exc:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail="Invalid interview_date ISO format.",
+                    ) from exc
+                if parsed_dt.tzinfo is not None:
+                    parsed_dt = parsed_dt.astimezone(timezone.utc).replace(tzinfo=None)
+                app.interview_date = parsed_dt
 
         await db.commit()
         await db.refresh(app)
@@ -165,16 +206,22 @@ class TrackerService:
             "app_id": str(app.app_id),
             "status": app.status,
             "notes": app.notes,
+            "interview_date": app.interview_date.isoformat() if app.interview_date else None,
         }
 
     @staticmethod
     async def delete_application(db: AsyncSession, user: User, app_id: str) -> dict:
+        try:
+            app_uuid = uuid.UUID(str(app_id))
+        except ValueError as exc:
+            raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid application ID.") from exc
+
         res = await db.execute(
-            select(Application).where(Application.app_id == app_id, Application.user_id == user.user_id)
+            select(Application).where(Application.app_id == app_uuid, Application.user_id == user.user_id)
         )
         app = res.scalar_one_or_none()
         if not app:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Application not found.")
         await db.delete(app)
         await db.commit()
-        return {"deleted": True, "app_id": app_id}
+        return {"deleted": True, "app_id": str(app_uuid)}

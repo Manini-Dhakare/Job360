@@ -2,15 +2,32 @@
 import asyncio
 import html
 import re
-import xml.etree.ElementTree as ET
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    from defusedxml import ElementTree as ET  # type: ignore[import-untyped]
+except ImportError:  # pragma: no cover
+    import xml.etree.ElementTree as ET
+
 import httpx
 import pybreaker
 
+from app.common.validators import validate_http_url
 from app.core.logging import logger
+
+
+def _safe_job_url(candidate_url: Any, fallback_url: str) -> str:
+    """Ensure external job apply URLs use http(s) only."""
+    if isinstance(candidate_url, str) and candidate_url.strip():
+        try:
+            clean = validate_http_url(candidate_url.strip())
+            if clean:
+                return clean
+        except ValueError:
+            pass
+    return fallback_url
 
 # Circuit breakers prevent one failing external portal from blocking the sync pipeline
 _aggregator_breaker = pybreaker.CircuitBreaker(fail_max=5, reset_timeout=60)
@@ -165,7 +182,6 @@ def strip_html(raw: Optional[str]) -> str:
     text = _STYLE_SCRIPT_RE.sub(" ", text)
     text = _BLOCK_TAG_RE.sub("\n", text)
     text = _HTML_TAG_RE.sub(" ", text)
-    text = html.unescape(text)
     text = _WHITESPACE_RE.sub(" ", text)
     text = "\n".join(line.strip() for line in text.splitlines())
     text = _NEWLINE_RE.sub("\n\n", text)
@@ -420,7 +436,7 @@ def parse_posted_at(raw_value: Any) -> datetime:
     if not raw_str:
         return now
 
-    if raw_str.isdigit():
+    if raw_str.isascii() and raw_str.isdigit():
         return parse_posted_at(int(raw_str))
 
     # ISO-8601 (handles trailing Z or timezone offsets)
@@ -542,13 +558,13 @@ async def fetch_jsearch_india(
                     "min_yoe": extract_required_yoe(title, full_desc, explicit_months=exp_months),
                     "salary_min": j.get("job_min_salary"),
                     "salary_max": j.get("job_max_salary"),
-                    "source_url": j.get("job_apply_link") or j.get("job_google_link") or "https://www.linkedin.com/jobs",
+                    "source_url": _safe_job_url(j.get("job_apply_link") or j.get("job_google_link"), "https://www.linkedin.com/jobs"),
                     "description": full_desc,
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
     except Exception as exc:
-        logger.warning(f"JSearch India fetch error: {exc}")
+        logger.warning(f"JSearch India fetch error: {type(exc).__name__}")
     return items
 
 
@@ -598,13 +614,13 @@ async def fetch_adzuna_india(
                     "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": j.get("salary_min"),
                     "salary_max": j.get("salary_max"),
-                    "source_url": j.get("redirect_url") or "https://www.adzuna.in",
+                    "source_url": _safe_job_url(j.get("redirect_url"), "https://www.adzuna.in"),
                     "description": full_desc,
                     "posted_at": parse_posted_at(j.get("created")),
                 }
             )
     except Exception as exc:
-        logger.warning(f"Adzuna India fetch error: {exc}")
+        logger.warning(f"Adzuna India fetch error: {type(exc).__name__}")
     return items
 
 
@@ -651,13 +667,13 @@ async def fetch_jooble_india(
                         "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
-                        "source_url": j.get("link") or "https://in.jooble.org",
+                        "source_url": _safe_job_url(j.get("link"), "https://in.jooble.org"),
                         "description": full_desc,
                         "posted_at": parse_posted_at(j.get("updated")),
                     }
                 )
     except Exception as exc:
-        logger.warning(f"Jooble India fetch error: {exc}")
+        logger.warning(f"Jooble India fetch error: {type(exc).__name__}")
     return items
 
 
@@ -691,7 +707,7 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": None,
                     "salary_max": None,
-                    "source_url": j.get("absolute_url") or f"https://boards.greenhouse.io/{board}",
+                    "source_url": _safe_job_url(j.get("absolute_url"), f"https://boards.greenhouse.io/{board}"),
                     "description": full_desc,
                     "posted_at": parse_posted_at(posted_raw),
                 }
@@ -746,7 +762,7 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "min_yoe": extract_required_yoe(title, full_desc),
                     "salary_min": None,
                     "salary_max": None,
-                    "source_url": j.get("hostedUrl") or j.get("applyUrl") or f"https://jobs.lever.co/{board}",
+                    "source_url": _safe_job_url(j.get("hostedUrl") or j.get("applyUrl"), f"https://jobs.lever.co/{board}"),
                     "description": full_desc,
                     "posted_at": parse_posted_at(j.get("createdAt")),
                 }
@@ -799,7 +815,7 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                         "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
-                        "source_url": j.get("url") or "https://remotive.com",
+                        "source_url": _safe_job_url(j.get("url"), "https://remotive.com"),
                         "description": full_desc,
                         "posted_at": parse_posted_at(j.get("publication_date")),
                     }
@@ -829,7 +845,7 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                         "min_yoe": extract_required_yoe(title, full_desc),
                         "salary_min": None,
                         "salary_max": None,
-                        "source_url": j.get("url") or "https://www.arbeitnow.com",
+                        "source_url": _safe_job_url(j.get("url"), "https://www.arbeitnow.com"),
                         "description": full_desc,
                         "posted_at": parse_posted_at(j.get("created_at")),
                     }
@@ -843,7 +859,7 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
 def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Dict[str, Any]]:
     """Parse standard RSS 2.0 or Atom job feeds into normalized India job dicts."""
     items: List[Dict[str, Any]] = []
-    if not xml_text:
+    if not xml_text or "<!DOCTYPE" in xml_text.upper() or "<!ENTITY" in xml_text.upper():
         return items
     try:
         root = ET.fromstring(xml_text)
@@ -852,7 +868,7 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
 
     for elem in root.findall(".//item")[:15]:
         title = (elem.findtext("title") or "").strip()
-        link = (elem.findtext("link") or default_url).strip()
+        link = _safe_job_url((elem.findtext("link") or "").strip(), default_url)
         desc = strip_html(elem.findtext("description") or title)
         pub_date = elem.findtext("pubDate") or elem.findtext("dc:date")
         if not title:
@@ -886,7 +902,7 @@ async def collect_all_india_jobs(
     jooble_key: str = "",
 ) -> List[Dict[str, Any]]:
     """Concurrently collect and normalize India-only jobs across all configured providers."""
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
         tasks = [
             fetch_greenhouse_india(client),
             fetch_lever_india(client),

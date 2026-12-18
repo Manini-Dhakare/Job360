@@ -1,6 +1,7 @@
 """Email and SMS OTP Delivery Helpers"""
 import asyncio
 import smtplib
+import ssl
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
 import httpx
@@ -31,15 +32,16 @@ def _send_smtp_sync(
     if body_html:
         msg.add_alternative(body_html, subtype="html")
 
+    tls_context = ssl.create_default_context()
     if settings.SMTP_PORT == 465:
-        with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
+        with smtplib.SMTP_SSL(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15, context=tls_context) as server:
             if settings.SMTP_USER and settings.SMTP_PASSWORD:
                 server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.send_message(msg)
     else:
         with smtplib.SMTP(settings.SMTP_HOST, settings.SMTP_PORT, timeout=15) as server:
             if settings.SMTP_USE_TLS:
-                server.starttls()
+                server.starttls(context=tls_context)
             if settings.SMTP_USER and settings.SMTP_PASSWORD:
                 server.login(settings.SMTP_USER, settings.SMTP_PASSWORD)
             server.send_message(msg)
@@ -123,8 +125,13 @@ async def send_otp_email(to_email: str, otp: str) -> None:
                 detail="Failed to send OTP email via SendGrid. Please verify SENDGRID_API_KEY.",
             )
 
-    logger.warning(
-        f"[OTP FALLBACK - NO EMAIL PROVIDER CONFIGURED] OTP for {to_email}: {otp}"
+    logger.error("Email OTP delivery skipped: neither SMTP nor SENDGRID_API_KEY is configured.")
+    raise HTTPException(
+        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+        detail=(
+            "Email OTP service is not configured on the server. "
+            "Configure SMTP_* or SENDGRID_API_KEY."
+        ),
     )
 
 

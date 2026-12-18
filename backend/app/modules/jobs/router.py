@@ -58,6 +58,13 @@ async def sync_jobs(
     db: AsyncSession = Depends(get_db_session),
 ):
     """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
+    from app.core.redis import check_rate_limit
+
+    if not await check_rate_limit(f"jobs_sync:{current_user.user_id}", max_attempts=6, window_seconds=900):
+        raise HTTPException(
+            status_code=status.HTTP_429_TOO_MANY_REQUESTS,
+            detail="Job sync rate limit reached. Please wait a few minutes before syncing again.",
+        )
     target_roles = await JobService.get_user_target_roles(db, current_user)
     primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
     extra_queries = [] if (query and query.strip()) else target_roles[1:]

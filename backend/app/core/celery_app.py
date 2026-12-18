@@ -8,6 +8,12 @@ celery_app = Celery(
     "job360_tasks",
     broker=settings.CELERY_BROKER_URL,
     backend=settings.CELERY_RESULT_BACKEND,
+    include=[
+        "app.workers.ingestion_tasks",
+        "app.workers.agent_tasks",
+        "app.workers.matching_tasks",
+        "app.workers.parsing_tasks",
+    ],
 )
 
 celery_app.conf.update(

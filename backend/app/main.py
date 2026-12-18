@@ -9,6 +9,7 @@ from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import JSONResponse
 
 from app.core.config import settings
+from app.core.exceptions import AppException
 from app.core.logging import setup_logging, logger
 from app.common.responses import standard_error_response
 from app.api.v1.router import api_v1_router
@@ -36,6 +37,7 @@ async def lifespan(app: FastAPI):
             import app.modules.billing.models  # noqa: F401
             import app.modules.coaching.models  # noqa: F401
             import app.modules.assessments.attempt_models  # noqa: F401
+            import app.modules.skills.models  # noqa: F401
             import app.modules.admin.models  # noqa: F401
 
             if engine.dialect.name == "postgresql":
@@ -189,15 +191,6 @@ async def lifespan(app: FastAPI):
                         text("ALTER TABLE profiles ALTER COLUMN target_role TYPE VARCHAR(500)")
                     )
                     await conn.execute(
-                        text("UPDATE subscription_plans SET price_inr = 199 WHERE slug = 'starter'")
-                    )
-                    await conn.execute(
-                        text("UPDATE subscription_plans SET price_inr = 499 WHERE slug = 'pro'")
-                    )
-                    await conn.execute(
-                        text("UPDATE subscription_plans SET price_inr = 999 WHERE slug = 'executive'")
-                    )
-                    await conn.execute(
                         text("ALTER TABLE lwd_sync_logs ADD COLUMN IF NOT EXISTS direction VARCHAR(30) NOT NULL DEFAULT 'CANDIDATE_PUSH'")
                     )
                     await conn.execute(
@@ -214,27 +207,25 @@ async def lifespan(app: FastAPI):
                 from sqlalchemy import select, func
 
                 async with AsyncSessionLocal() as seed_db:
-                    default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "admin@job360.in").strip().lower()
-                    default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "Admin@123456")
-                    existing_admin = (
-                        await seed_db.execute(select(User).where(User.email == default_email))
-                    ).scalar_one_or_none()
-                    if existing_admin is None:
-                        admin_user = User(
-                            email=default_email,
-                            password_hash=get_password_hash(default_pass),
-                            role="ADMIN",
-                            status="ACTIVE",
-                        )
-                        seed_db.add(admin_user)
-                        await seed_db.flush()
-                        seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
-                        seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
-                        await seed_db.commit()
-                    elif existing_admin.role != "ADMIN" or existing_admin.status != "ACTIVE":
-                        existing_admin.role = "ADMIN"
-                        existing_admin.status = "ACTIVE"
-                        await seed_db.commit()
+                    is_prod = settings.ENVIRONMENT.strip().lower() == "production"
+                    default_email = os.getenv("DEFAULT_ADMIN_EMAIL", "" if is_prod else "admin@job360.in").strip().lower()
+                    default_pass = os.getenv("DEFAULT_ADMIN_PASSWORD", "" if is_prod else "Admin@123456").strip()
+                    if default_email and default_pass:
+                        existing_admin = (
+                            await seed_db.execute(select(User).where(User.email == default_email))
+                        ).scalar_one_or_none()
+                        if existing_admin is None:
+                            admin_user = User(
+                                email=default_email,
+                                password_hash=get_password_hash(default_pass),
+                                role="ADMIN",
+                                status="ACTIVE",
+                            )
+                            seed_db.add(admin_user)
+                            await seed_db.flush()
+                            seed_db.add(Profile(user_id=admin_user.user_id, full_name="Master Admin", headline="Master Admin"))
+                            seed_db.add(Credit(user_id=admin_user.user_id, balance=5, lifetime_granted=5, lifetime_consumed=0))
+                            await seed_db.commit()
 
                     existing_count = (
                         await seed_db.execute(select(func.count(SubscriptionPlan.plan_id)))
@@ -409,6 +400,19 @@ async def readiness_check():
             content={"status": "not_ready", "service": settings.PROJECT_NAME},
         )
     return {"status": "ready", "service": settings.PROJECT_NAME}
+
+
+@app.exception_handler(AppException)
+async def app_exception_handler(request: Request, exc: AppException):
+    """Preserve structured AppException codes and details."""
+    return JSONResponse(
+        status_code=exc.status_code,
+        content=standard_error_response(
+            code=exc.code,
+            message=exc.message,
+            details={**dict(exc.details or {}), "path": request.url.path},
+        ),
+    )
 
 
 @app.exception_handler(HTTPException)

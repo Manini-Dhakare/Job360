@@ -1,17 +1,20 @@
 """Admin Governance & Telemetry Router (Module 9)"""
-from collections import defaultdict, deque
-from datetime import datetime, timedelta
-import time
+import hashlib
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
 from typing import Optional
 import uuid
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response, status
-from sqlalchemy import func, select, text
+from fastapi.responses import FileResponse
+from sqlalchemy import func, or_, select, text
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.core.database import get_db_session
+from app.core.redis import check_rate_limit
 from app.common.responses import standard_success_response
+from app.common.validators import UPLOAD_ROOT
 from app.core.security import get_current_user, require_admin
 from app.modules.admin.models import AuditLog, CandidatePrivacy, LwdCompany, LwdSyncLog
 from app.modules.admin.schemas import (
@@ -44,32 +47,29 @@ from app.modules.tracker.models import Application
 auth_router = APIRouter()
 router = APIRouter(dependencies=[Depends(require_admin)])
 
-_ADMIN_LOGIN_ATTEMPTS: dict[str, deque[float]] = defaultdict(deque)
-_LOGIN_WINDOW_SECONDS = 15 * 60
-_LOGIN_MAX_ATTEMPTS = 20
-
-
-def _check_admin_login_rate_limit(client_ip: str) -> None:
-    now = time.time()
-    bucket = _ADMIN_LOGIN_ATTEMPTS[client_ip]
-    while bucket and now - bucket[0] > _LOGIN_WINDOW_SECONDS:
-        bucket.popleft()
-    if len(bucket) >= _LOGIN_MAX_ATTEMPTS:
+async def _check_admin_login_rate_limit(client_ip: str) -> None:
+    allowed = await check_rate_limit(f"admin_login:{client_ip}", max_attempts=20, window_seconds=900)
+    if not allowed:
         raise HTTPException(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Too many login attempts. Please wait 15 minutes and try again.",
         )
-    bucket.append(now)
 
 
-async def require_admin(current_user: User = Depends(get_current_user)) -> User:
-    """Enforce ADMIN role on all protected admin routes."""
-    if current_user.role != "ADMIN":
+def _parse_iso_naive(raw: str) -> datetime:
+    cleaned = (raw or "").strip()
+    if cleaned.endswith("Z"):
+        cleaned = cleaned[:-1] + "+00:00"
+    try:
+        dt = datetime.fromisoformat(cleaned)
+    except ValueError as exc:
         raise HTTPException(
-            status_code=status.HTTP_403_FORBIDDEN,
-            detail="Administrator privileges required.",
-        )
-    return current_user
+            status_code=status.HTTP_422_UNPROCESSABLE_ENTITY,
+            detail=f"Invalid ISO date format: '{raw}'",
+        ) from exc
+    if dt.tzinfo is not None:
+        dt = dt.astimezone(timezone.utc).replace(tzinfo=None)
+    return dt
 
 
 async def _record_audit(
@@ -120,8 +120,8 @@ def _resolve_date_window(
     if key == "this_year":
         return now.replace(month=1, day=1, hour=0, minute=0, second=0, microsecond=0), now
     if key == "custom" and from_date:
-        start = datetime.fromisoformat(from_date)
-        end = datetime.fromisoformat(to_date) if to_date else now
+        start = _parse_iso_naive(from_date)
+        end = _parse_iso_naive(to_date) if to_date else now
         return start, end
     if key == "all":
         return None, now
@@ -137,7 +137,7 @@ async def admin_login(
 ):
     """Authenticate administrator account and enforce ADMIN role + rate limit."""
     client_ip = request.client.host if request.client else "unknown"
-    _check_admin_login_rate_limit(client_ip)
+    await _check_admin_login_rate_limit(client_ip)
     data = await AuthService.authenticate_user(
         db, UserLoginRequest(email=payload.email, password=payload.password)
     )
@@ -169,8 +169,13 @@ async def admin_login(
 
 
 @router.post("/logout")
-async def admin_logout(response: Response):
-    """Clear admin auth cookies."""
+async def admin_logout(
+    response: Response,
+    admin: User = Depends(require_admin),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Revoke admin JWT tokens server-side and clear admin auth cookies."""
+    await AuthService.revoke_user_tokens(db, str(admin.user_id))
     is_prod = settings.ENVIRONMENT.lower() == "production"
     response.delete_cookie("access_token", httponly=True, samesite="lax", secure=is_prod)
     response.delete_cookie("refresh_token", httponly=True, samesite="lax", secure=is_prod)
@@ -1507,7 +1512,7 @@ async def create_coupon(
     if existing:
         raise HTTPException(status_code=status.HTTP_409_CONFLICT, detail=f"Coupon '{code}' already exists.")
 
-    exp_dt = datetime.fromisoformat(payload.expires_at) if payload.expires_at else None
+    exp_dt = _parse_iso_naive(payload.expires_at) if payload.expires_at else None
     coupon = Coupon(
         code=code,
         discount_type=payload.discount_type,
@@ -1885,13 +1890,20 @@ async def download_student_resume(
     if not resume:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
 
-    candidate_path = Path(resume.file_url)
-    if not candidate_path.is_absolute():
-        candidate_path = Path.cwd() / resume.file_url.lstrip("/\\")
-    if not candidate_path.exists():
-        # Fallback check under backend/uploads
-        alt = Path.cwd() / "uploads" / Path(resume.file_url).name
-        if alt.exists():
+    upload_root = UPLOAD_ROOT.resolve()
+    raw_url = (resume.file_url or "").strip()
+    if not raw_url:
+        raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume file not found on server disk.")
+    raw_path = Path(raw_url)
+    candidate_path = (raw_path if raw_path.is_absolute() else (Path.cwd() / raw_url.lstrip("/\\"))).resolve()
+    if not candidate_path.is_relative_to(upload_root):
+        alt = (upload_root / raw_path.name).resolve()
+        if not alt.is_relative_to(upload_root) or not alt.exists():
+            raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Invalid resume storage path.")
+        candidate_path = alt
+    elif not candidate_path.exists():
+        alt = (upload_root / raw_path.name).resolve()
+        if alt.is_relative_to(upload_root) and alt.exists():
             candidate_path = alt
         else:
             raise HTTPException(

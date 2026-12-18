@@ -23,16 +23,16 @@ def normalize_and_validate_phone(value: Optional[str]) -> Optional[str]:
 
 
 class ProfileUpdateRequest(BaseModel):
-    full_name: Optional[str] = None
+    full_name: Optional[str] = Field(default=None, max_length=255)
     phone: Optional[str] = None
-    linkedin_url: Optional[str] = None
-    headline: Optional[str] = None
-    bio: Optional[str] = None
-    target_role: Optional[str] = None
-    yoe: Optional[float] = None
-    location: Optional[str] = None
-    remote_pref: Optional[str] = None
-    skills: Optional[List[str]] = None
+    linkedin_url: Optional[str] = Field(default=None, max_length=500)
+    headline: Optional[str] = Field(default=None, max_length=255)
+    bio: Optional[str] = Field(default=None, max_length=4000)
+    target_role: Optional[str] = Field(default=None, max_length=500)
+    yoe: Optional[float] = Field(default=None, ge=0.0, le=60.0)
+    location: Optional[str] = Field(default=None, max_length=500)
+    remote_pref: Optional[str] = Field(default=None, max_length=20)
+    skills: Optional[List[str]] = Field(default=None, max_length=150)
     equal_employment: Optional[Dict[str, str]] = None
     employer_discoverable: Optional[bool] = None
 
@@ -48,23 +48,23 @@ class ProfileUpdateRequest(BaseModel):
 
 
 class EducationPayload(BaseModel):
-    institution: str
-    degree: Optional[str] = None
-    field_of_study: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
+    institution: str = Field(..., min_length=1, max_length=255)
+    degree: Optional[str] = Field(default=None, max_length=255)
+    field_of_study: Optional[str] = Field(default=None, max_length=255)
+    start_date: Optional[str] = Field(default=None, max_length=50)
+    end_date: Optional[str] = Field(default=None, max_length=50)
     gpa: Optional[float] = Field(default=None, ge=0.0, le=100.0)
 
 
 class ExperiencePayload(BaseModel):
-    company: str
-    title: str
-    location: Optional[str] = None
-    start_date: Optional[str] = None
-    end_date: Optional[str] = None
+    company: str = Field(..., min_length=1, max_length=255)
+    title: str = Field(..., min_length=1, max_length=255)
+    location: Optional[str] = Field(default=None, max_length=255)
+    start_date: Optional[str] = Field(default=None, max_length=50)
+    end_date: Optional[str] = Field(default=None, max_length=50)
     is_current: bool = False
-    bullets: Optional[List[str]] = None
+    bullets: Optional[List[str]] = Field(default=None, max_length=30)
 
 
 class ProfileSkillAddRequest(BaseModel):
-    skill_names: List[str]
+    skill_names: List[str] = Field(..., max_length=100)

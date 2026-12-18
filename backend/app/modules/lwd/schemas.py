@@ -52,3 +52,11 @@ class LwdPublishedJobPayload(BaseModel):
 
 class LwdJobSyncRequest(BaseModel):
     jobs: List[LwdPublishedJobPayload] = Field(default_factory=list)
+
+
+class LwdPaymentRecordRequest(BaseModel):
+    razorpay_payment_id: Optional[str] = Field(default=None, max_length=120)
+    payment_id: Optional[str] = Field(default=None, max_length=120)
+    amount_inr: int = Field(default=0, ge=0, le=10_000_000)
+    company_name: str = Field(default="Company", max_length=120)
+    plan_slug: str = Field(default="plan", max_length=80)

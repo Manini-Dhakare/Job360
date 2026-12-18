@@ -1,7 +1,7 @@
 """AI Mock Interview & Question Bank Router (Developer Squad 4)"""
 from typing import Optional
 from fastapi import APIRouter, Depends, Query
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.common.responses import standard_success_response
@@ -14,9 +14,9 @@ router = APIRouter()
 
 
 class EvaluateAnswerRequest(BaseModel):
-    question_text: str
-    answer: str
-    company_name: Optional[str] = None
+    question_text: str = Field(..., min_length=3, max_length=2000)
+    answer: str = Field(..., min_length=1, max_length=8000)
+    company_name: Optional[str] = Field(default=None, max_length=200)
 
 
 @router.get("/questions")

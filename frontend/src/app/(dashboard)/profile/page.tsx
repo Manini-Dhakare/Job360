@@ -173,7 +173,7 @@ export default function ProfilePage() {
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [locationInput, setLocationInput] = useState("");
   const [showLocationDropdown, setShowLocationDropdown] = useState(false);
-  const [yoe, setYoe] = useState("2");
+  const [yoe, setYoe] = useState("0");
   const [remotePref, setRemotePref] = useState<"REMOTE" | "HYBRID" | "ONSITE">("REMOTE");
   const [showRoleModal, setShowRoleModal] = useState(false);
   const [roleSearch, setRoleSearch] = useState("");

@@ -92,3 +92,30 @@ async def cache_delete_prefix(prefix: str) -> None:
             await redis_client.delete(*keys)
     except Exception:
         pass
+
+
+_LOCAL_RATE_BUCKETS: "OrderedDict[str, list[float]]" = OrderedDict()
+_LOCAL_RATE_MAX = 4096
+
+
+async def check_rate_limit(key: str, max_attempts: int, window_seconds: int) -> bool:
+    """Sliding/fixed-window rate limit check (Redis primary, bounded LRU memory fallback). Returns True if allowed."""
+    redis_key = f"rl:{key}"
+    try:
+        count = await redis_client.incr(redis_key)
+        if count == 1:
+            await redis_client.expire(redis_key, window_seconds)
+        return int(count) <= max_attempts
+    except Exception:
+        now = time.monotonic()
+        cutoff = now - window_seconds
+        bucket = _LOCAL_RATE_BUCKETS.get(redis_key, [])
+        bucket = [t for t in bucket if t > cutoff]
+        allowed = len(bucket) < max_attempts
+        if allowed:
+            bucket.append(now)
+        _LOCAL_RATE_BUCKETS[redis_key] = bucket
+        _LOCAL_RATE_BUCKETS.move_to_end(redis_key)
+        while len(_LOCAL_RATE_BUCKETS) > _LOCAL_RATE_MAX:
+            _LOCAL_RATE_BUCKETS.popitem(last=False)
+        return allowed
