@@ -8,8 +8,16 @@ class CheckoutSessionRequest(BaseModel):
     mode: Literal["payment", "subscription"]
 
 
+from typing import Optional
+
 class RazorpayCheckoutRequest(BaseModel):
     plan_slug: str = "premium"
+    coupon_code: Optional[str] = None
+
+
+class CouponValidateRequest(BaseModel):
+    plan_slug: str = "premium"
+    coupon_code: str
 
 
 class RazorpayVerifyRequest(BaseModel):
