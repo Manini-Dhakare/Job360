@@ -209,8 +209,11 @@ export default function ResumesPage() {
     return (
       <div className="min-h-[76vh] flex items-center justify-center px-4">
         <div className="w-full max-w-2xl rounded-3xl bg-white border border-slate-200/90 shadow-xl p-8 sm:p-12 text-center space-y-6">
-          <div className="w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-indigo to-violet-600 text-white flex items-center justify-center mx-auto shadow-lg shadow-indigo-500/25">
-            <FileText className="w-8 h-8" />
+          <div className="relative w-16 h-16 mx-auto">
+            <div className="absolute -inset-3 rounded-full bg-indigo-400/25 blur-xl pointer-events-none" />
+            <div className="relative w-16 h-16 rounded-2xl bg-gradient-to-br from-brand-indigo to-violet-600 text-white flex items-center justify-center shadow-lg shadow-indigo-500/25">
+              <FileText className="w-8 h-8" />
+            </div>
           </div>
 
           <div className="space-y-2.5">
@@ -223,17 +226,37 @@ export default function ResumesPage() {
             </p>
           </div>
 
-          <div className="pt-2">
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-3">
             <Button
               type="button"
               variant="primary"
               size="lg"
               onClick={() => setStage("templates")}
-              className="px-8 py-3.5 text-base rounded-2xl shadow-lg shadow-indigo-500/25"
+              className="px-7 py-3.5 text-base rounded-2xl shadow-lg shadow-indigo-500/25"
             >
               <Sparkles className="w-5 h-5" />
               Create Your Resume
             </Button>
+            <Button
+              type="button"
+              variant="outline"
+              size="lg"
+              onClick={() => router.push("/customizer")}
+              className="px-6 py-3.5 text-base rounded-2xl"
+            >
+              Upload Existing Resume
+            </Button>
+          </div>
+
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+            {["ATS-Friendly", "Live PDF Export", "AI Bullet Polish"].map((feat) => (
+              <span
+                key={feat}
+                className="px-3 py-1 rounded-full text-xs font-semibold bg-slate-50 text-slate-600 border border-slate-200/80"
+              >
+                {feat}
+              </span>
+            ))}
           </div>
         </div>
       </div>

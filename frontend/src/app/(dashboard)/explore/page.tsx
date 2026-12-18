@@ -30,6 +30,7 @@ import {
 import { apiClient } from "@/lib/api";
 import { formatPostedTimestamp, safeExternalUrl } from "@/lib/utils";
 import { MatchScorePill } from "@/components/common/MatchScorePill";
+import { CompanyBadge } from "@/components/common/CompanyBadge";
 import { PageHeader, Skeleton, EmptyState } from "@/components/ui/Feedback";
 import { Button } from "@/components/ui/Button";
 import { Badge, Card } from "@/components/ui/Card";
@@ -97,7 +98,45 @@ export default function ExplorePage() {
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
-  const [sortBy, setSortBy] = useState<"best_match" | "ats_score" | "recent">("best_match");
+  const [sortBy, setSortBy] = useState<"best_match" | "ats_score" | "recent" | "salary">("best_match");
+  const [minMatch, setMinMatch] = useState<number>(0);
+  const [quickChip, setQuickChip] = useState<"all" | "top_match" | "remote" | "applied" | "saved">("all");
+  const [lastSyncedAt, setLastSyncedAt] = useState<Date>(() => new Date());
+  const [, setNowTick] = useState<number>(Date.now());
+  const [showScrollTop, setShowScrollTop] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const searchInputRef = useRef<HTMLInputElement>(null);
+
+  useEffect(() => {
+    const onScroll = () => setShowScrollTop(window.scrollY > 400);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => window.removeEventListener("scroll", onScroll);
+  }, []);
+
+  useEffect(() => {
+    const interval = setInterval(() => setNowTick(Date.now()), 30000);
+    return () => clearInterval(interval);
+  }, []);
+
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      const target = e.target as HTMLElement | null;
+      const isTyping =
+        target?.tagName === "INPUT" ||
+        target?.tagName === "TEXTAREA" ||
+        target?.tagName === "SELECT" ||
+        target?.isContentEditable;
+
+      if (e.key === "/" && !isTyping) {
+        e.preventDefault();
+        searchInputRef.current?.focus();
+      } else if (e.key === "Escape") {
+        setSelected(null);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  }, []);
   const [viewMode, setViewMode] = useState<"grid" | "list" | "compact">("grid");
   const [trackMessage, setTrackMessage] = useState<{
     text: string;
@@ -201,7 +240,7 @@ export default function ExplorePage() {
       const loc = overrideLocation !== undefined ? overrideLocation : location;
       const activePage = overridePage !== undefined ? overridePage : page;
       const params: Record<string, string | number | boolean> = {
-        sort_by: sortBy,
+        sort_by: sortBy === "salary" ? "best_match" : sortBy,
         match_roles: myRolesOnly,
         page: activePage,
         page_size: 20,
@@ -481,11 +520,10 @@ export default function ExplorePage() {
   };
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-2 -mt-2 sm:-mt-3">
       <PageHeader
         title="Explore India Jobs"
         badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
-        description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
         actions={
           <>
             <Link
@@ -546,43 +584,59 @@ export default function ExplorePage() {
                 </>
               )}
             </Link>
-            <Button
-              variant="outline"
-              onClick={handleSyncLive}
-              loading={syncing}
-            >
-              <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
-              {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
-            </Button>
+            <div className="flex items-center gap-2.5">
+              <span className="hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/80 text-[11px] font-semibold text-emerald-700">
+                <span className="relative flex h-2 w-2">
+                  <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
+                  <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-500" />
+                </span>
+                {(() => {
+                  const mins = Math.floor((Date.now() - lastSyncedAt.getTime()) / 60000);
+                  return mins < 1 ? "Live • Just now" : `Live • ${mins}m ago`;
+                })()}
+              </span>
+              <Button
+                variant="outline"
+                onClick={async () => {
+                  await handleSyncLive();
+                  setLastSyncedAt(new Date());
+                }}
+                loading={syncing}
+              >
+                <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
+                {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
+              </Button>
+            </div>
           </>
         }
       />
 
       {/* Search & Filters */}
-      <Card className="p-4">
+      <Card className="p-3 sticky top-16 z-20 bg-white/95 backdrop-blur-md shadow-sm -mt-1">
         <form
           onSubmit={handleSearchSubmit}
-          className="grid grid-cols-1 md:grid-cols-12 gap-3 items-center"
+          className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
         >
           <div className="md:col-span-4 relative">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
             <input
+              ref={searchInputRef}
               type="text"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
-              placeholder="Role, skill, or company..."
-              className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+              placeholder="Role, skill, or company... (press /)"
+              className="w-full pl-10 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
             />
           </div>
 
           <div className="md:col-span-2 relative">
-            <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-3" />
+            <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
             <input
               type="text"
               value={location}
               onChange={(e) => setLocation(e.target.value)}
               placeholder="Location..."
-              className="w-full pl-10 pr-3 py-2.5 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+              className="w-full pl-10 pr-3 py-2 rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
             />
           </div>
 
@@ -590,7 +644,7 @@ export default function ExplorePage() {
             <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
               <option value="">All India Portals</option>
               <option value="Naukri">Naukri</option>
@@ -609,33 +663,82 @@ export default function ExplorePage() {
             <select
               value={sortBy}
               onChange={(e) =>
-                setSortBy(e.target.value as "best_match" | "ats_score" | "recent")
+                setSortBy(e.target.value as "best_match" | "ats_score" | "recent" | "salary")
               }
-              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
+              className="w-full px-2.5 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
               <option value="best_match">Sort: Best Match %</option>
               <option value="ats_score">Sort: ATS Match %</option>
               <option value="recent">Sort: Most Recent</option>
+              <option value="salary">Sort: Highest Salary</option>
             </select>
           </div>
 
-          <div className="md:col-span-2 flex items-center justify-between gap-2">
-            <label className="inline-flex items-center gap-2 text-xs font-semibold text-brand-slate cursor-pointer select-none">
-              <input
-                type="checkbox"
-                checked={remoteOnly}
-                onChange={(e) => setRemoteOnly(e.target.checked)}
-                className="rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo"
-              />
-              Remote
-            </label>
-            <Button type="submit" size="md">
+          <div className="md:col-span-1">
+            <select
+              value={minMatch}
+              onChange={(e) => setMinMatch(Number(e.target.value))}
+              aria-label="Minimum Match Percentage"
+              className="w-full px-2 py-2 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
+            >
+              <option value={0}>Any %</option>
+              <option value={40}>40%+</option>
+              <option value={70}>70%+</option>
+            </select>
+          </div>
+
+          <div className="md:col-span-1">
+            <Button type="submit" size="sm" className="w-full">
               Search
             </Button>
           </div>
         </form>
 
-        <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
+        {/* One-Click Filter Chips + View Mode */}
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-1.5">
+            {[
+              { id: "all", label: "All" },
+              { id: "top_match", label: "70%+ Match" },
+              { id: "remote", label: "Remote" },
+              { id: "applied", label: "Applied" },
+              { id: "saved", label: "Saved" },
+            ].map((chip) => {
+              const active = quickChip === chip.id;
+              return (
+                <button
+                  key={chip.id}
+                  type="button"
+                  onClick={() =>
+                    setQuickChip(
+                      chip.id as "all" | "top_match" | "remote" | "applied" | "saved"
+                    )
+                  }
+                  className={`px-3 py-1 rounded-full text-xs font-semibold transition border ${
+                    active
+                      ? "bg-brand-indigo text-white border-brand-indigo shadow-xs"
+                      : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                  }`}
+                >
+                  {chip.label}
+                </button>
+              );
+            })}
+          </div>
+
+          <select
+            value={viewMode}
+            onChange={(e) => setViewMode(e.target.value as "grid" | "list" | "compact")}
+            aria-label="Job display view mode"
+            className="px-3 py-1.5 rounded-xl text-xs font-semibold bg-white border border-slate-200 text-slate-700 hover:bg-slate-50 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 cursor-pointer shrink-0"
+          >
+            <option value="grid">View: Grid</option>
+            <option value="list">View: List</option>
+            <option value="compact">View: Compact</option>
+          </select>
+        </div>
+
+        <div className="mt-2 pt-2 border-t border-slate-100 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
             {targetRoles.length > 0 ? (
               <>
@@ -664,51 +767,6 @@ export default function ExplorePage() {
             )}
           </div>
 
-          <div
-            role="group"
-            aria-label="Job display view mode"
-            className="inline-flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200/80 gap-1 shrink-0"
-          >
-            <button
-              type="button"
-              onClick={() => setViewMode("grid")}
-              aria-label="Grid View"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                viewMode === "grid"
-                  ? "bg-brand-indigo text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <LayoutGrid className="w-3.5 h-3.5" />
-              <span>Grid View</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("list")}
-              aria-label="List View"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                viewMode === "list"
-                  ? "bg-brand-indigo text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <ListIcon className="w-3.5 h-3.5" />
-              <span>List View</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setViewMode("compact")}
-              aria-label="Compact View"
-              className={`inline-flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                viewMode === "compact"
-                  ? "bg-brand-indigo text-white shadow-xs"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
-            >
-              <Rows3 className="w-3.5 h-3.5" />
-              <span>Compact View</span>
-            </button>
-          </div>
         </div>
       </Card>
 
@@ -743,27 +801,100 @@ export default function ExplorePage() {
       {loading ? (
         <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
           {[1, 2, 3, 4, 5, 6].map((n) => (
-            <Skeleton key={n} className="h-64 w-full rounded-2xl" />
+            <div
+              key={n}
+              className="rounded-2xl border border-slate-200/90 bg-white p-5 flex flex-col justify-between gap-4 h-64"
+            >
+              <div className="space-y-3.5">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2.5">
+                    <Skeleton className="w-10 h-10 rounded-full" />
+                    <Skeleton className="h-6 w-28 rounded-full" />
+                  </div>
+                  <Skeleton className="w-8 h-8 rounded-full" />
+                </div>
+                <div className="space-y-2">
+                  <Skeleton className="h-3 w-24 rounded" />
+                  <Skeleton className="h-5 w-4/5 rounded" />
+                  <Skeleton className="h-3 w-3/5 rounded" />
+                </div>
+                <div className="flex gap-1.5 pt-1">
+                  <Skeleton className="h-5 w-14 rounded-md" />
+                  <Skeleton className="h-5 w-16 rounded-md" />
+                  <Skeleton className="h-5 w-12 rounded-md" />
+                </div>
+              </div>
+              <div className="pt-3.5 border-t border-slate-100 flex items-center justify-between">
+                <Skeleton className="h-6 w-24 rounded-full" />
+                <Skeleton className="h-8 w-20 rounded-full" />
+              </div>
+            </div>
           ))}
         </div>
-      ) : jobs.length === 0 ? (
+      ) : jobs.filter((j) => {
+          if (minMatch > 0 && j.best_match_score < minMatch) return false;
+          if (quickChip === "top_match" && j.best_match_score < 70) return false;
+          if (quickChip === "remote" && !j.is_remote) return false;
+          if (quickChip === "applied" && !appliedJobIds.has(j.job_id)) return false;
+          return true;
+        }).length === 0 ? (
         <EmptyState
           icon={<Compass className="w-6 h-6" />}
           title="No jobs match your current filters"
-          description="Try clearing your search filters or click Sync Live India Jobs to pull fresh opportunities."
+          description="Try resetting your filters or sync fresh opportunities from India portals."
           action={
-            <Button variant="outline" onClick={handleSyncLive}>
-              <RefreshCw className="w-4 h-4" />
-              Sync Live India Jobs
-            </Button>
+            <div className="flex flex-wrap items-center justify-center gap-2">
+              {(query || location || sourceFilter || remoteOnly || minMatch > 0 || quickChip !== "all") && (
+                <Button
+                  variant="primary"
+                  onClick={() => {
+                    setQuery("");
+                    setLocation("");
+                    setSourceFilter("");
+                    setRemoteOnly(false);
+                    setMinMatch(0);
+                    setQuickChip("all");
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              )}
+              <Button variant="outline" onClick={handleSyncLive}>
+                <RefreshCw className="w-4 h-4" />
+                Sync Live India Jobs
+              </Button>
+            </div>
           }
         />
       ) : (
         <div className="space-y-6">
           {viewMode === "grid" ? (
             /* 3-Column Job Card Grid (Screenshot 1 format) */
-            <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5">
-              {jobs.map((job) => {
+            <motion.div
+              key={quickChip}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              transition={{ duration: 0.2, ease: "easeOut" }}
+              className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-5"
+            >
+              {jobs
+                .filter((j) => {
+                  if (minMatch > 0 && j.best_match_score < minMatch) return false;
+                  if (quickChip === "top_match" && j.best_match_score < 70) return false;
+                  if (quickChip === "remote" && !j.is_remote) return false;
+                  if (quickChip === "applied" && !appliedJobIds.has(j.job_id)) return false;
+                  if (quickChip === "saved" && !j.is_saved) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  if (sortBy === "salary") {
+                    const salA = a.salary_max || a.salary_min || 0;
+                    const salB = b.salary_max || b.salary_min || 0;
+                    return salB - salA;
+                  }
+                  return 0;
+                })
+                .map((job) => {
                 const isSelected = selected?.job_id === job.job_id;
                 const salaryLabel = formatInrSalary(job.salary_min, job.salary_max);
                 const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
@@ -774,25 +905,21 @@ export default function ExplorePage() {
                   <div
                     key={job.job_id}
                     onClick={() => handleSelectJob(job)}
-                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 hover:-translate-y-1 ${
+                    className={`group rounded-2xl border p-5 cursor-pointer transition-all duration-200 flex flex-col justify-between gap-4 hover:-translate-y-1.5 ${
                       isSelected
                         ? "bg-brand-indigo text-white border-brand-indigo shadow-xl -translate-y-0.5"
-                        : "bg-white text-brand-slate border-slate-200/90 hover:border-indigo-300 hover:shadow-xl shadow-2xs"
+                        : "bg-white text-brand-slate border-slate-200/70 shadow-[0_2px_10px_-3px_rgba(15,23,42,0.06)] hover:border-indigo-400 hover:shadow-[0_12px_28px_-6px_rgba(79,70,229,0.16)]"
                     }`}
                   >
                     {/* Top Row: Avatar + Date Pill + Bookmark */}
                     <div className="space-y-3.5">
                       <div className="flex items-center justify-between gap-2">
                         <div className="flex items-center gap-2.5 min-w-0">
-                          <div
-                            className={`w-10 h-10 rounded-full flex items-center justify-center font-extrabold text-sm shrink-0 ${
-                              isSelected
-                                ? "bg-white text-brand-indigo"
-                                : "bg-brand-indigo text-white group-hover:bg-indigo-700 transition-colors"
-                            }`}
-                          >
-                            {companyInitial}
-                          </div>
+                          <CompanyBadge
+                            companyName={job.company_name}
+                            size="md"
+                            isSelected={isSelected}
+                          />
                           <span
                             className={`inline-flex items-center gap-1 px-3 py-1 rounded-full text-[11px] font-medium border truncate ${
                               isSelected
@@ -833,7 +960,7 @@ export default function ExplorePage() {
                           <span className="truncate">{job.company_name}</span>
                           <BadgeCheck className={`w-4 h-4 shrink-0 ${isSelected ? "text-emerald-300" : "text-emerald-500"}`} />
                         </p>
-                        <h3 className="text-lg font-extrabold leading-snug line-clamp-2">
+                        <h3 className="text-lg font-extrabold tracking-tight leading-snug line-clamp-2">
                           {job.title}
                         </h3>
                       </div>
@@ -845,19 +972,71 @@ export default function ExplorePage() {
                             isSelected ? "text-indigo-100" : "text-brand-muted"
                           }`}
                         >
-                          <span>{job.is_remote ? "Remote" : "On-site"}</span>
-                          <span>&bull;</span>
-                          <span>{job.min_yoe > 0 ? `${job.min_yoe}+ yrs` : "Entry / Any"}</span>
-                          <span>&bull;</span>
-                          <span className="truncate">{job.source_name}</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-semibold ${
+                              isSelected
+                                ? "bg-indigo-700/70 text-indigo-100"
+                                : job.is_remote
+                                  ? "bg-sky-50 text-sky-700 border border-sky-200/70"
+                                  : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {job.is_remote ? "Remote" : "On-site"}
+                          </span>
+                          <span
+                            className={`px-2 py-0.5 rounded-md text-[11px] font-medium ${
+                              isSelected
+                                ? "bg-indigo-700/70 text-indigo-100"
+                                : "bg-slate-100 text-slate-600"
+                            }`}
+                          >
+                            {job.min_yoe > 0 ? `${job.min_yoe}+ yrs` : "Entry / Any"}
+                          </span>
+                          {salaryLabel && (
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[11px] font-semibold tabular-nums ${
+                                isSelected
+                                  ? "bg-indigo-700/70 text-white"
+                                  : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                              }`}
+                            >
+                              {salaryLabel}
+                            </span>
+                          )}
                         </div>
                         <p
-                          className={`text-xs font-semibold truncate ${
-                            isSelected ? "text-white" : "text-slate-700"
+                          className={`text-xs font-medium truncate ${
+                            isSelected ? "text-indigo-100" : "text-slate-500"
                           }`}
                         >
-                          {salaryLabel ? `${salaryLabel}  •  ${job.location}` : job.location}
+                          {job.location} &bull; {job.source_name}
                         </p>
+
+                        {job.matched_skills && job.matched_skills.length > 0 && (
+                          <div className="flex flex-wrap items-center gap-1 pt-1">
+                            {job.matched_skills.slice(0, 3).map((skill) => (
+                              <span
+                                key={skill}
+                                className={`px-2 py-0.5 rounded-md text-[10px] font-medium ${
+                                  isSelected
+                                    ? "bg-indigo-700/70 text-indigo-100"
+                                    : "bg-emerald-50 text-emerald-700 border border-emerald-200/70"
+                                }`}
+                              >
+                                {skill}
+                              </span>
+                            ))}
+                            {job.matched_skills.length > 3 && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-md text-[10px] font-medium ${
+                                  isSelected ? "text-indigo-200" : "text-slate-500"
+                                }`}
+                              >
+                                +{job.matched_skills.length - 3} more
+                              </span>
+                            )}
+                          </div>
+                        )}
                       </div>
                     </div>
 
@@ -882,12 +1061,24 @@ export default function ExplorePage() {
                         )}
                       </div>
 
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectJob(job);
-                        }}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Link
+                          href={`/resumes?job_id=${encodeURIComponent(job.job_id)}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all md:opacity-0 md:group-hover:opacity-100 ${
+                            isSelected
+                              ? "text-indigo-100 hover:bg-indigo-700/60"
+                              : "text-slate-600 hover:text-brand-indigo hover:bg-indigo-50"
+                          }`}
+                        >
+                          Tailor
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectJob(job);
+                          }}
                         className={`px-4 py-1.5 rounded-full text-xs font-semibold transition shrink-0 cursor-pointer ${
                           isSelected
                             ? "bg-white text-brand-indigo hover:bg-indigo-50"
@@ -896,15 +1087,33 @@ export default function ExplorePage() {
                       >
                         Details
                       </button>
+                      </div>
                     </div>
                   </div>
                 );
               })}
-            </div>
+            </motion.div>
           ) : viewMode === "list" ? (
             /* Full-Width List View */
             <div className="space-y-3">
-              {jobs.map((job) => {
+              {jobs
+                .filter((j) => {
+                  if (minMatch > 0 && j.best_match_score < minMatch) return false;
+                  if (quickChip === "top_match" && j.best_match_score < 70) return false;
+                  if (quickChip === "remote" && !j.is_remote) return false;
+                  if (quickChip === "applied" && !appliedJobIds.has(j.job_id)) return false;
+                  if (quickChip === "saved" && !j.is_saved) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  if (sortBy === "salary") {
+                    const salA = a.salary_max || a.salary_min || 0;
+                    const salB = b.salary_max || b.salary_min || 0;
+                    return salB - salA;
+                  }
+                  return 0;
+                })
+                .map((job) => {
                 const isSelected = selected?.job_id === job.job_id;
                 const salaryLabel = formatInrSalary(job.salary_min, job.salary_max);
                 const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
@@ -922,13 +1131,11 @@ export default function ExplorePage() {
                     }`}
                   >
                     <div className="flex items-start gap-3.5 min-w-0 flex-1">
-                      <div
-                        className={`w-11 h-11 rounded-full flex items-center justify-center font-extrabold text-sm shrink-0 ${
-                          isSelected ? "bg-white text-brand-indigo" : "bg-brand-indigo text-white"
-                        }`}
-                      >
-                        {companyInitial}
-                      </div>
+                      <CompanyBadge
+                        companyName={job.company_name}
+                        size="lg"
+                        isSelected={isSelected}
+                      />
                       <div className="min-w-0 space-y-1">
                         <div className="flex flex-wrap items-center gap-2">
                           <span
@@ -949,7 +1156,7 @@ export default function ExplorePage() {
                             {formatPostedTimestamp(job.posted_at)}
                           </span>
                         </div>
-                        <h3 className="text-base font-extrabold leading-snug">{job.title}</h3>
+                        <h3 className="text-base font-extrabold tracking-tight leading-snug">{job.title}</h3>
                         <p
                           className={`text-xs flex flex-wrap items-center gap-x-2.5 gap-y-1 ${
                             isSelected ? "text-indigo-100" : "text-brand-muted"
@@ -998,12 +1205,24 @@ export default function ExplorePage() {
                       >
                         <Bookmark className={`w-4 h-4 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectJob(job);
-                        }}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Link
+                          href={`/resumes?job_id=${encodeURIComponent(job.job_id)}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all md:opacity-0 md:group-hover:opacity-100 ${
+                            isSelected
+                              ? "text-indigo-100 hover:bg-indigo-700/60"
+                              : "text-slate-600 hover:text-brand-indigo hover:bg-indigo-50"
+                          }`}
+                        >
+                          Tailor
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectJob(job);
+                          }}
                         className={`px-4 py-1.5 rounded-full text-xs font-semibold transition cursor-pointer ${
                           isSelected
                             ? "bg-white text-brand-indigo hover:bg-indigo-50"
@@ -1012,6 +1231,7 @@ export default function ExplorePage() {
                       >
                         Details
                       </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1020,7 +1240,24 @@ export default function ExplorePage() {
           ) : (
             /* High-Density Compact View */
             <div className="rounded-2xl bg-white border border-slate-200/90 divide-y divide-slate-100 overflow-hidden shadow-2xs">
-              {jobs.map((job) => {
+              {jobs
+                .filter((j) => {
+                  if (minMatch > 0 && j.best_match_score < minMatch) return false;
+                  if (quickChip === "top_match" && j.best_match_score < 70) return false;
+                  if (quickChip === "remote" && !j.is_remote) return false;
+                  if (quickChip === "applied" && !appliedJobIds.has(j.job_id)) return false;
+                  if (quickChip === "saved" && !j.is_saved) return false;
+                  return true;
+                })
+                .sort((a, b) => {
+                  if (sortBy === "salary") {
+                    const salA = a.salary_max || a.salary_min || 0;
+                    const salB = b.salary_max || b.salary_min || 0;
+                    return salB - salA;
+                  }
+                  return 0;
+                })
+                .map((job) => {
                 const isSelected = selected?.job_id === job.job_id;
                 const companyInitial = (job.company_name || "C").trim().charAt(0).toUpperCase();
                 const isApplied = appliedJobIds.has(job.job_id);
@@ -1037,12 +1274,13 @@ export default function ExplorePage() {
                     }`}
                   >
                     <div className="flex items-center gap-3 min-w-0 flex-1">
-                      <div className="w-7 h-7 rounded-full bg-brand-indigo text-white text-xs font-bold flex items-center justify-center shrink-0">
-                        {companyInitial}
-                      </div>
+                      <CompanyBadge
+                        companyName={job.company_name}
+                        size="sm"
+                      />
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 min-w-0">
-                          <h3 className="text-sm font-bold text-slate-900 truncate">
+                          <h3 className="text-sm font-bold tracking-tight text-slate-900 truncate">
                             {job.title}
                           </h3>
                           <span className="text-xs font-medium text-slate-500 truncate hidden md:inline">
@@ -1083,16 +1321,29 @@ export default function ExplorePage() {
                       >
                         <Bookmark className={`w-3.5 h-3.5 ${job.is_saved ? "fill-brand-indigo" : ""}`} />
                       </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          handleSelectJob(job);
-                        }}
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <Link
+                          href={`/resumes?job_id=${encodeURIComponent(job.job_id)}`}
+                          onClick={(e) => e.stopPropagation()}
+                          className={`px-2.5 py-1.5 rounded-full text-xs font-semibold transition-all md:opacity-0 md:group-hover:opacity-100 ${
+                            isSelected
+                              ? "text-indigo-100 hover:bg-indigo-700/60"
+                              : "text-slate-600 hover:text-brand-indigo hover:bg-indigo-50"
+                          }`}
+                        >
+                          Tailor
+                        </Link>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleSelectJob(job);
+                          }}
                         className="px-3 py-1 rounded-full bg-brand-indigo text-white hover:bg-indigo-700 text-[11px] font-semibold transition cursor-pointer"
                       >
                         Details
                       </button>
+                      </div>
                     </div>
                   </div>
                 );
@@ -1149,7 +1400,7 @@ export default function ExplorePage() {
               transition={{ type: "spring", stiffness: 360, damping: 28 }}
               className="w-full max-w-3xl"
             >
-              <Card className="w-full max-h-[90vh] overflow-y-auto p-6 space-y-6 shadow-2xl border border-slate-200">
+              <Card className="relative w-full max-h-[90vh] overflow-y-auto p-6 pb-0 space-y-6 shadow-2xl border border-slate-200">
             <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-100 pb-5">
               <div className="space-y-1.5 pr-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1214,7 +1465,7 @@ export default function ExplorePage() {
                   type="button"
                   onClick={() => setSelected(null)}
                   aria-label="Close job details"
-                  className="p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
+                  className="absolute top-5 right-5 p-2 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition cursor-pointer"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1331,6 +1582,55 @@ export default function ExplorePage() {
                 Open {selected.company_name} Interview Prep
               </button>
             </div>
+
+            {/* Sticky Bottom Action Bar */}
+            <div className="sticky bottom-0 z-10 -mx-6 mt-4 px-6 py-3.5 bg-white/95 backdrop-blur-md border-t border-slate-200 rounded-b-2xl flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Button
+                  variant="outline"
+                  onClick={() => handleTrackApplication(selected, "WISHLIST")}
+                >
+                  <Heart
+                    className={`w-4 h-4 ${
+                      trackedOtherIds.has(selected.job_id)
+                        ? "fill-rose-500 text-rose-500"
+                        : "text-rose-500"
+                    }`}
+                  />
+                  Wishlist
+                </Button>
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const urlToCopy = selected.source_url || window.location.href;
+                    navigator.clipboard?.writeText(urlToCopy);
+                    setCopiedLink(true);
+                    setTimeout(() => setCopiedLink(false), 2000);
+                  }}
+                >
+                  {copiedLink ? "Copied!" : "Copy Link"}
+                </Button>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() =>
+                    router.push(`/customizer?job_id=${encodeURIComponent(selected.job_id)}`)
+                  }
+                  className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-brand-indigo text-xs sm:text-sm font-semibold transition cursor-pointer"
+                >
+                  <Sparkles className="w-4 h-4" />
+                  Tailor Resume
+                </button>
+                <Button
+                  variant="primary"
+                  onClick={() => handleApplyRedirect(selected)}
+                >
+                  {appliedJobIds.has(selected.job_id) ? "Re-open Portal" : "Apply on Portal"}
+                  <ExternalLink className="w-4 h-4" />
+                </Button>
+              </div>
+            </div>
               </Card>
             </motion.div>
           </motion.div>
@@ -1422,6 +1722,16 @@ export default function ExplorePage() {
           </motion.div>
         )}
       </AnimatePresence>
+      {showScrollTop && (
+        <button
+          type="button"
+          onClick={() => window.scrollTo({ top: 0, behavior: "smooth" })}
+          aria-label="Back to top"
+          className="fixed bottom-6 right-6 z-30 w-10 h-10 rounded-full bg-brand-indigo text-white shadow-lg shadow-indigo-500/30 hover:bg-indigo-700 hover:-translate-y-0.5 transition-all flex items-center justify-center cursor-pointer text-base font-bold"
+        >
+          ↑
+        </button>
+      )}
     </div>
   );
 }

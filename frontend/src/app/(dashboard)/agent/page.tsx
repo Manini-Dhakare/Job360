@@ -118,6 +118,8 @@ export default function ReferralOutreachStudioPage() {
   const [banner, setBanner] = useState<{ text: string; isError?: boolean } | null>(
     null
   );
+  const [contactSearch, setContactSearch] = useState("");
+  const [followupCadence, setFollowupCadence] = useState<"all" | "3d" | "5d" | "7d">("all");
   const [activeSection, setActiveSection] = useState<
     "composer" | "contacts" | "followups"
   >("composer");
@@ -530,7 +532,7 @@ export default function ReferralOutreachStudioPage() {
 
       {/* Real Analytics KPI Strip */}
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3.5">
-        <Card className="p-4 space-y-1">
+        <Card className="p-4 space-y-1 border-t-2 border-t-slate-400 bg-gradient-to-b from-slate-50/60 to-white">
           <p className="text-xs font-semibold text-brand-muted">Messages Sent</p>
           <p className="text-2xl font-extrabold text-brand-slate tabular-nums">
             {analytics.total_sent}
@@ -540,7 +542,7 @@ export default function ReferralOutreachStudioPage() {
           </p>
         </Card>
 
-        <Card className="p-4 space-y-1">
+        <Card className="p-4 space-y-1 border-t-2 border-t-brand-indigo bg-gradient-to-b from-indigo-50/50 to-white">
           <p className="text-xs font-semibold text-brand-muted">
             Replies &amp; Response Rate
           </p>
@@ -553,7 +555,7 @@ export default function ReferralOutreachStudioPage() {
           <p className="text-xs text-brand-muted">From tracked outreach</p>
         </Card>
 
-        <Card className="p-4 space-y-1">
+        <Card className="p-4 space-y-1 border-t-2 border-t-emerald-500 bg-gradient-to-b from-emerald-50/50 to-white">
           <p className="text-xs font-semibold text-brand-muted">
             Referrals Landed
           </p>
@@ -566,7 +568,7 @@ export default function ReferralOutreachStudioPage() {
           <p className="text-xs text-brand-muted">Verified referral rate</p>
         </Card>
 
-        <Card className="p-4 space-y-1">
+        <Card className="p-4 space-y-1 border-t-2 border-t-amber-500 bg-gradient-to-b from-amber-50/50 to-white">
           <p className="text-xs font-semibold text-brand-muted">
             Pending Follow-Ups
           </p>
@@ -758,10 +760,10 @@ export default function ReferralOutreachStudioPage() {
                   <label className="text-xs font-bold text-brand-slate block">
                     2. Message Type
                   </label>
-                  <div className="flex flex-wrap gap-2">
+                  <div className="grid grid-cols-3 gap-1.5">
                     {[
-                      { id: "referral", label: "LinkedIn Referral DM" },
-                      { id: "email", label: "Hiring Manager Email" },
+                      { id: "referral", label: "LinkedIn DM" },
+                      { id: "email", label: "Manager Email" },
                       { id: "followup", label: "Follow-Up" },
                     ].map((item) => (
                       <button
@@ -774,7 +776,7 @@ export default function ReferralOutreachStudioPage() {
                             setActiveVariation("professional");
                           }
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition cursor-pointer ${
+                        className={`px-2 py-1.5 rounded-xl text-[11px] font-semibold border transition cursor-pointer truncate ${
                           messageType === item.id
                             ? "bg-brand-indigo text-white border-brand-indigo"
                             : "bg-slate-50 text-brand-slate border-slate-200 hover:bg-slate-100"
@@ -1027,23 +1029,24 @@ export default function ReferralOutreachStudioPage() {
                   </div>
                 )}
 
-                <div className="flex flex-wrap gap-2 pt-1">
+                <div className="flex flex-nowrap items-center gap-2 pt-1">
                   <Button
                     type="button"
                     loading={generating}
                     onClick={() => handleGenerateVariations(false)}
-                    className="flex-1"
+                    className="flex-1 whitespace-nowrap"
                   >
-                    <Sparkles className="w-4 h-4" />
+                    <Sparkles className="w-4 h-4 shrink-0" />
                     {messageType === "email"
-                      ? "Generate Professional Email"
-                      : "Generate 3 AI Variations"}
+                      ? "Generate Email"
+                      : "Generate 3 Pitches"}
                   </Button>
                   <Button
                     type="button"
                     variant="outline"
                     loading={savingContact}
                     onClick={handleSaveContact}
+                    className="whitespace-nowrap shrink-0"
                   >
                     <UserPlus className="w-4 h-4" />
                     Save Contact
@@ -1052,7 +1055,7 @@ export default function ReferralOutreachStudioPage() {
               </Card>
 
               {/* Right: 3 Editable Variations */}
-              <Card className="lg:col-span-7 p-5 sm:p-6 flex flex-col space-y-4">
+              <Card className="lg:col-span-7 lg:sticky lg:top-20 self-start p-5 sm:p-6 flex flex-col space-y-4">
                 <div className="space-y-3">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     {messageType === "email" ? (
@@ -1093,7 +1096,10 @@ export default function ReferralOutreachStudioPage() {
                           activeVariation === "concise" &&
                           activeMessage.length > 300
                             ? "text-rose-600 font-bold"
-                            : "text-brand-muted"
+                            : activeVariation === "concise" &&
+                                activeMessage.length > 0
+                              ? "text-emerald-600 font-semibold"
+                              : "text-brand-muted"
                         }`}
                       >
                         {activeVariation === "concise"
@@ -1243,22 +1249,53 @@ export default function ReferralOutreachStudioPage() {
 
           {activeSection === "contacts" && (
             <Card className="p-5 sm:p-6 space-y-4">
-              <div>
-                <h2 className="text-sm font-bold text-brand-slate">
-                  Saved Referrer Contacts
-                </h2>
-                <p className="text-xs text-brand-muted mt-0.5">
-                  Manage Employees, Alumni, Recruiters, and Hiring Managers. Click &ldquo;Use in Composer&rdquo; to draft a personalized message.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-brand-slate">
+                    Saved Referrer Contacts
+                  </h2>
+                  <p className="text-xs text-brand-muted mt-0.5">
+                    Manage Employees, Alumni, Recruiters, and Hiring Managers. Click &ldquo;Use in Composer&rdquo; to draft a personalized message.
+                  </p>
+                </div>
+                <div className="relative w-full sm:w-56">
+                  <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-2.5" />
+                  <input
+                    type="text"
+                    value={contactSearch}
+                    onChange={(e) => setContactSearch(e.target.value)}
+                    placeholder="Search name, company..."
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50/60 focus:bg-white text-xs focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
+                  />
+                </div>
               </div>
 
               {contacts.length === 0 ? (
-                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-brand-muted text-center">
-                  No contacts saved yet. Fill in Recipient details in the AI Pitch Composer and click &ldquo;Save Contact&rdquo;.
+                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-brand-muted text-center space-y-3">
+                  <p>
+                    No contacts saved yet. Fill in Recipient details in the AI Pitch Composer and click &ldquo;Save Contact&rdquo;.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setActiveSection("composer")}
+                  >
+                    + Add Contact in Composer
+                  </Button>
                 </div>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-                  {contacts.map((c) => (
+                  {contacts
+                    .filter((c) => {
+                      const q = contactSearch.trim().toLowerCase();
+                      if (!q) return true;
+                      return (
+                        c.name?.toLowerCase().includes(q) ||
+                        c.company?.toLowerCase().includes(q) ||
+                        c.designation?.toLowerCase().includes(q)
+                      );
+                    })
+                    .map((c) => (
                     <div
                       key={c.contact_id}
                       className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/90 space-y-3"
@@ -1317,18 +1354,52 @@ export default function ReferralOutreachStudioPage() {
 
           {activeSection === "followups" && (
             <Card className="p-5 sm:p-6 space-y-4">
-              <div>
-                <h2 className="text-sm font-bold text-brand-slate">
-                  Smart Follow-Up Queue
-                </h2>
-                <p className="text-xs text-brand-muted mt-0.5">
-                  Generate contextual 3-day, 5-day, or 7-day follow-up drafts. Messages are never sent automatically.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-sm font-bold text-brand-slate">
+                    Smart Follow-Up Queue
+                  </h2>
+                  <p className="text-xs text-brand-muted mt-0.5">
+                    Generate contextual 3-day, 5-day, or 7-day follow-up drafts. Messages are never sent automatically.
+                  </p>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  {[
+                    { id: "all", label: "All" },
+                    { id: "3d", label: "3d" },
+                    { id: "5d", label: "5d" },
+                    { id: "7d", label: "7d" },
+                  ].map((pill) => (
+                    <button
+                      key={pill.id}
+                      type="button"
+                      onClick={() =>
+                        setFollowupCadence(pill.id as "all" | "3d" | "5d" | "7d")
+                      }
+                      className={`px-2.5 py-1 rounded-full text-xs font-semibold border transition cursor-pointer ${
+                        followupCadence === pill.id
+                          ? "bg-brand-indigo text-white border-brand-indigo"
+                          : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {pill.label}
+                    </button>
+                  ))}
+                </div>
               </div>
 
               {pendingFollowups.length === 0 ? (
-                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-brand-muted text-center">
-                  No pending follow-ups. Outreach entries marked as &ldquo;Sent&rdquo; or &ldquo;Follow-up&rdquo; appear here.
+                <div className="p-6 rounded-xl bg-slate-50 border border-slate-200/80 text-xs text-brand-muted text-center space-y-3">
+                  <p>
+                    No pending follow-ups. Outreach entries marked as &ldquo;Sent&rdquo; or &ldquo;Follow-up&rdquo; appear here.
+                  </p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    onClick={() => setActiveSection("composer")}
+                  >
+                    Draft First Outreach
+                  </Button>
                 </div>
               ) : (
                 <div className="space-y-2.5">
