@@ -1329,6 +1329,52 @@ async def get_revenue_summary(
     )
 
 
+async def _backfill_missing_payment_transactions(db: AsyncSession) -> None:
+    """Backfill past TOPUP CreditTransactions into PaymentTransaction if missing."""
+    topups = (
+        await db.execute(
+            select(CreditTransaction).where(
+                CreditTransaction.transaction_type == "TOPUP",
+                CreditTransaction.reference_id.isnot(None),
+            )
+        )
+    ).scalars().all()
+    if not topups:
+        return
+
+    existing_ids = set(
+        (await db.execute(select(PaymentTransaction.gateway_payment_id))).scalars().all()
+    )
+    added = False
+    for ct in topups:
+        ref = (ct.reference_id or "").strip()
+        if not ref or ref in existing_ids:
+            continue
+        existing_ids.add(ref)
+        db.add(
+            PaymentTransaction(
+                user_id=ct.user_id,
+                source="JOB360",
+                plan_name=(ct.description or "Plan Purchase")[:80],
+                gross_amount=0,
+                discount_amount=0,
+                tax_gst_amount=0,
+                gateway_fee=0,
+                net_amount=0,
+                currency="INR",
+                gateway="RAZORPAY",
+                gateway_payment_id=ref,
+                method="RAZORPAY",
+                status="SUCCESSFUL",
+                invoice_no=f"INV-{ref[-10:].upper()}",
+                paid_at=ct.created_at or datetime.utcnow(),
+            )
+        )
+        added = True
+    if added:
+        await db.commit()
+
+
 @router.get("/payments")
 async def list_payments(
     status_filter: Optional[str] = Query(None, alias="status"),
@@ -1338,6 +1384,7 @@ async def list_payments(
 ):
     """List payment transactions across Job360 (Students) and LWD (Companies)."""
     await _ensure_revenue_tables(db)
+    await _backfill_missing_payment_transactions(db)
     q = select(PaymentTransaction, User).outerjoin(User, User.user_id == PaymentTransaction.user_id)
     if status_filter and status_filter.upper() != "ALL":
         q = q.where(PaymentTransaction.status == status_filter.upper())
