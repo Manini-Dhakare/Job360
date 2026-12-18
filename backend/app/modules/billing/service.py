@@ -217,7 +217,13 @@ async def verify_razorpay_payment(
     from datetime import datetime, timedelta
     from sqlalchemy import select
     from app.core.config import settings
-    from app.modules.billing.models import CreditBalance, CreditTransaction, Subscription, SubscriptionPlan
+    from app.modules.billing.models import (
+        CreditBalance,
+        CreditTransaction,
+        PaymentTransaction,
+        Subscription,
+        SubscriptionPlan,
+    )
 
     expected = hmac.new(
         settings.RAZORPAY_KEY_SECRET.encode("utf-8"),
@@ -265,6 +271,38 @@ async def verify_razorpay_payment(
                 status="ACTIVE",
                 current_period_start=datetime.utcnow(),
                 current_period_end=datetime.utcnow() + timedelta(days=plan.duration_days),
+            )
+        )
+
+    existing_payment = (
+        await db.execute(
+            select(PaymentTransaction).where(
+                PaymentTransaction.gateway_payment_id == razorpay_payment_id
+            )
+        )
+    ).scalar_one_or_none()
+    if not existing_payment:
+        gross_amount = int(getattr(plan, "price_inr", 0) or 0)
+        tax_gst_amount = round(gross_amount * 0.18)
+        gateway_fee = round(gross_amount * 0.02)
+        net_amount = max(0, gross_amount - tax_gst_amount - gateway_fee)
+        db.add(
+            PaymentTransaction(
+                user_id=user_id,
+                source="JOB360",
+                plan_name=plan.name if plan else plan_slug,
+                gross_amount=gross_amount,
+                discount_amount=0,
+                tax_gst_amount=tax_gst_amount,
+                gateway_fee=gateway_fee,
+                net_amount=net_amount,
+                currency="INR",
+                gateway="RAZORPAY",
+                gateway_payment_id=razorpay_payment_id,
+                method="RAZORPAY",
+                status="SUCCESSFUL",
+                invoice_no=f"INV-{razorpay_payment_id[-10:].upper()}",
+                paid_at=datetime.utcnow(),
             )
         )
     await db.commit()
