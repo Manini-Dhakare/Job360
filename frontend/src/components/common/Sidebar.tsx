@@ -17,6 +17,7 @@ import {
   Shield,
   Sparkles,
   UserCircle,
+  Settings,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { useUIStore } from "@/stores/ui-store";
@@ -46,6 +47,7 @@ const NAV_GROUPS = [
     items: [
       { href: "/profile", label: "Profile", icon: UserCircle },
       { href: "/billing", label: "Billing & Credits", icon: CreditCard },
+      { href: "/settings", label: "Settings", icon: Settings },
       { href: "/admin", label: "Admin Governance", icon: Shield },
     ],
   },
@@ -59,7 +61,7 @@ export function Sidebar() {
 
   const navContent = (
     <div className="flex flex-col h-full">
-      <nav className="flex-1 p-4 space-y-6 overflow-y-auto">
+      <nav className="flex-1 p-4 pb-28 space-y-6 overflow-y-auto">
         {NAV_GROUPS.map((group) => (
           <div key={group.label} className="space-y-1">
             <p className="px-3 text-[11px] font-semibold uppercase tracking-wider text-slate-400 mb-2">

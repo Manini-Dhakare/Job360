@@ -23,12 +23,17 @@ from pydantic import BaseModel, field_validator
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.groq_client import _is_usable_api_key
 from app.common.responses import standard_success_response
 from app.common.validators import validate_http_url
 from app.core.config import settings
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
+from app.modules.coaching.fallback_qa import (
+    GREETING_OR_COURTESY_RE,
+    is_unclear_short_input,
+)
 from app.modules.customizer.models import CustomizedResume
 from app.modules.jobs.aggregators import extract_required_yoe, strip_html
 from app.modules.jobs.models import Company, Job
@@ -1789,6 +1794,61 @@ def _extract_target_line_count(prompt_low: str) -> Optional[int]:
     return None
 
 
+_CUSTOMIZER_EDIT_VERB_RE = re.compile(
+    r"\b(add|include|mention|append|insert|remove|delete|drop|omit|strip|clear|hide|"
+    r"replace|change|swap|convert|rename|update|rewrite|re-write|condense|shorten|trim|"
+    r"reduce|compress|quantif\w*|prioritize|restore|reset|undo|tailor|focus|make|use\s+stronger)\b",
+    re.IGNORECASE,
+)
+_CUSTOMIZER_QUESTION_RE = re.compile(
+    r"^(?:what|which|who|where|when|why|how|is\s+(?:my|there|this)|are\s+(?:there|my)|"
+    r"do\s+i|should\s+i|could\s+you\s+(?:explain|tell|suggest|list)|"
+    r"can\s+you\s+(?:explain|tell|suggest|list))\b|\?\s*$",
+    re.IGNORECASE,
+)
+
+
+def _classify_non_edit_tweak_prompt(
+    prompt: str,
+    job_title: Optional[str],
+    skills: List[str],
+    job_skills: List[str],
+) -> Optional[str]:
+    """Return an accurate conversational/clarification note if the prompt is not a resume edit."""
+    clean = (prompt or "").strip()
+    if not clean:
+        return "Please enter a resume edit instruction (for example: 'Add Docker', 'Change summary to 2 lines', or 'Replace X with Y')."
+
+    if GREETING_OR_COURTESY_RE.match(clean):
+        return (
+            "Hi! I'm your 2-Panel Resume Editor. Tell me what edit you'd like to make—for example: "
+            "'Change summary to 2 lines', 'Add Docker and AWS', 'Replace X with Y', or 'Use stronger action verbs'."
+        )
+
+    if is_unclear_short_input(clean):
+        return (
+            f'I didn\'t quite understand "{clean}", so I kept your resume unchanged. '
+            "Try an instruction like 'Add Docker', 'Change summary to 2 lines', 'Replace X with Y', or 'Use stronger action verbs'."
+        )
+
+    if _CUSTOMIZER_QUESTION_RE.search(clean) and not _CUSTOMIZER_EDIT_VERB_RE.search(clean):
+        existing_low = {s.lower() for s in skills}
+        missing = [s for s in job_skills if s.strip() and s.lower() not in existing_low]
+        role_note = f" for **{job_title}**" if job_title else ""
+        if re.search(r"\b(skill|gap|missing|suggest|recommend|keyword)\b", clean, re.IGNORECASE):
+            if missing:
+                return (
+                    f"Missing job skills{role_note} not yet in your resume: {', '.join(missing[:8])}. "
+                    "Click any skill chip above or say 'Add suggested missing job skills' to insert them."
+                )
+            return f"Your resume already covers the detected job skills{role_note}. You can still refine your summary or bullets using the quick actions."
+        return (
+            f"I kept your resume unchanged because that looks like a question rather than an edit command. "
+            "To edit your resume here, try 'Change summary to 2 lines', 'Add <skill>', 'Replace X with Y', or 'Quantify impact in my experience bullets'."
+        )
+    return None
+
+
 async def _try_llm_tweak(
     prompt: str,
     summary: str,
@@ -2130,6 +2190,20 @@ def _apply_custom_tweak_logic(
     clean_prompt = prompt.strip()
     prompt_low = clean_prompt.lower()
 
+    non_edit_note = _classify_non_edit_tweak_prompt(clean_prompt, job_title, skills, job_skills)
+    if non_edit_note is not None:
+        return {
+            "tailored_summary": _extract_summary_from_layout_or_raw(raw_text, layout_rows, summary),
+            "tailored_skills": list(skills),
+            "added_skills": list(added_skills),
+            "customized_bullets": list(bullets),
+            "tailored_raw_text": raw_text or "",
+            "layout_rows": [dict(r) for r in layout_rows] if layout_rows else [],
+            "headline": headline,
+            "assistant_note": non_edit_note,
+            "changed": False,
+        }
+
     full_summary = _extract_summary_from_layout_or_raw(raw_text, layout_rows, summary)
     orig_summary_full = (
         original_summary.strip()
@@ -2469,10 +2543,10 @@ def _apply_custom_tweak_logic(
             after_add = re.split(r"\b(?:add|include)\b", clean_prompt, maxsplit=1, flags=re.I)[1]
             after_add = re.split(r"\b(?:to|in|into)\s+(?:my\s+)?(?:skills|resume)\b", after_add, maxsplit=1, flags=re.I)[0]
             candidate_adds = [
-                x.strip(" .,:;")
+                x.strip(" .,:;?!\"'")
                 for x in re.split(r"[,&/]|\band\b", after_add)
-                if 2 <= len(x.strip(" .,:;")) <= 32
-                and x.strip(" .,:;").lower() not in {"skills", "skill", "my skills", "resume"}
+                if 2 <= len(x.strip(" .,:;?!\"'")) <= 32
+                and x.strip(" .,:;?!\"'").lower() not in {"skills", "skill", "my skills", "resume"}
             ]
         actually_added: List[str] = []
         for sk in candidate_adds:
@@ -2500,22 +2574,17 @@ def _apply_custom_tweak_logic(
             next_headline = target_hl
             notes.append(f"Updated header job title to '{target_hl}'.")
 
-    # 5. Smart honest fallback
+    # 5. Honest no-op fallback — never silently overwrite or truncate the user's summary on unrecognized input
+    changed = True
     if not notes:
-        condensed = _condense_summary_to_lines(full_summary, target_lines=2)
-        if len(full_summary) > 220 and condensed != full_summary:
-            next_summary = condensed
-            next_raw, next_layout = _replace_summary_in_raw_and_layout(next_raw, next_layout, next_summary)
-            notes.append("Tightened Professional Summary for sharper ATS scan clarity.")
-        elif job_title and not re.search(re.escape(job_title), full_summary, re.I):
-            next_summary = f"{full_summary.rstrip('.')} Aligned for {job_title}."
-            next_raw, next_layout = _replace_summary_in_raw_and_layout(next_raw, next_layout, next_summary)
-            notes.append(f"Tailored Professional Summary for {job_title}.")
-        else:
-            notes.append(
-                "No matching phrase found for that command — try instructions like 'change summary to 2 lines', "
-                "'replace X with Y', 'remove X from summary', 'add Docker, Kubernetes', or edit text directly in Skills & Text."
-            )
+        changed = False
+        notes.append(
+            "No resume changes were made because that command wasn't recognized. "
+            "Try instructions like 'Change summary to 2 lines', 'Replace X with Y', "
+            "'Remove X from summary', 'Add Docker, Kubernetes', or edit text directly in Skills & Text."
+        )
+    elif notes == ["All requested job skills are already present in your resume."]:
+        changed = False
 
     return {
         "tailored_summary": next_summary,
@@ -2526,6 +2595,7 @@ def _apply_custom_tweak_logic(
         "layout_rows": next_layout,
         "headline": next_headline or headline,
         "assistant_note": " ".join(notes),
+        "changed": changed,
     }
 
 
@@ -2565,61 +2635,83 @@ async def tweak_customized_resume(
     """Apply an in-session AI Rewrite refinement to summary, skills, bullets, raw text, and layout rows."""
     cust, _ = await _get_owned_customized_resume(db, cust_id, current_user)
 
-    llm_out = await _try_llm_tweak(
-        prompt=payload.prompt,
-        summary=_extract_summary_from_layout_or_raw(payload.raw_text, payload.layout_rows, payload.summary),
-        skills=list(payload.skills),
-        bullets=list(payload.bullets),
-        job_title=payload.job_title,
-        job_skills=list(payload.job_skills),
+    non_edit_note = _classify_non_edit_tweak_prompt(
+        payload.prompt, payload.job_title, list(payload.skills), list(payload.job_skills)
     )
-
-    if llm_out:
-        next_summary = (llm_out.get("tailored_summary") or payload.summary).strip()
-        next_skills = list(llm_out.get("tailored_skills") or payload.skills)
-        next_bullets = list(llm_out.get("customized_bullets") or payload.bullets)
-        next_headline = llm_out.get("headline") or payload.headline
-        next_raw = payload.raw_text or ""
-        next_layout = [dict(r) for r in payload.layout_rows] if payload.layout_rows else []
-        if next_summary:
-            next_raw, next_layout = _replace_summary_in_raw_and_layout(next_raw, next_layout, next_summary)
-        if next_bullets != payload.bullets:
-            next_raw, next_layout = _replace_bullets_in_raw_and_layout(
-                next_raw, next_layout, payload.bullets, next_bullets
-            )
-        if next_headline and next_headline != payload.headline:
-            next_raw, next_layout = _replace_headline_in_raw_and_layout(
-                next_raw, next_layout, payload.headline or "", str(next_headline)
-            )
-        updated = {
-            "tailored_summary": next_summary,
-            "tailored_skills": next_skills,
-            "added_skills": list(payload.added_skills or cust.added_skills or []),
-            "customized_bullets": next_bullets,
-            "tailored_raw_text": next_raw,
-            "layout_rows": next_layout,
-            "headline": next_headline,
-            "assistant_note": str(llm_out.get("assistant_note") or "Updated resume using AI Rewrite."),
-        }
-    else:
-        updated = _apply_custom_tweak_logic(
-            prompt=payload.prompt,
-            summary=payload.summary,
-            skills=list(payload.skills),
-            bullets=list(payload.bullets),
-            added_skills=list(payload.added_skills or cust.added_skills or []),
-            job_title=payload.job_title,
-            job_skills=list(payload.job_skills),
-            raw_text=payload.raw_text,
-            layout_rows=list(payload.layout_rows),
-            headline=payload.headline,
-            original_summary=payload.original_summary,
-            original_raw_text=payload.original_raw_text,
+    if non_edit_note is not None:
+        return standard_success_response(
+            {
+                "cust_id": str(cust.cust_id),
+                "tailored_summary": payload.summary,
+                "tailored_skills": list(payload.skills),
+                "added_skills": list(payload.added_skills or cust.added_skills or []),
+                "customized_bullets": list(payload.bullets),
+                "tailored_raw_text": payload.raw_text,
+                "layout_rows": list(payload.layout_rows),
+                "headline": payload.headline,
+                "assistant_note": non_edit_note,
+                "changed": False,
+            }
         )
 
-    cust.customized_bullets = updated["customized_bullets"]
-    cust.added_skills = updated["added_skills"]
-    await db.commit()
+    updated = _apply_custom_tweak_logic(
+        prompt=payload.prompt,
+        summary=payload.summary,
+        skills=list(payload.skills),
+        bullets=list(payload.bullets),
+        added_skills=list(payload.added_skills or cust.added_skills or []),
+        job_title=payload.job_title,
+        job_skills=list(payload.job_skills),
+        raw_text=payload.raw_text,
+        layout_rows=list(payload.layout_rows),
+        headline=payload.headline,
+        original_summary=payload.original_summary,
+        original_raw_text=payload.original_raw_text,
+    )
+
+    # Use live LLM only for open-ended edit instructions that deterministic rules couldn't apply
+    if not updated.get("changed", False):
+        llm_out = await _try_llm_tweak(
+            prompt=payload.prompt,
+            summary=_extract_summary_from_layout_or_raw(payload.raw_text, payload.layout_rows, payload.summary),
+            skills=list(payload.skills),
+            bullets=list(payload.bullets),
+            job_title=payload.job_title,
+            job_skills=list(payload.job_skills),
+        )
+        if llm_out:
+            next_summary = (llm_out.get("tailored_summary") or payload.summary).strip()
+            next_skills = list(llm_out.get("tailored_skills") or payload.skills)
+            next_bullets = list(llm_out.get("customized_bullets") or payload.bullets)
+            next_headline = llm_out.get("headline") or payload.headline
+            next_raw = payload.raw_text or ""
+            next_layout = [dict(r) for r in payload.layout_rows] if payload.layout_rows else []
+            if next_summary:
+                next_raw, next_layout = _replace_summary_in_raw_and_layout(next_raw, next_layout, next_summary)
+            if next_bullets != payload.bullets:
+                next_raw, next_layout = _replace_bullets_in_raw_and_layout(
+                    next_raw, next_layout, payload.bullets, next_bullets
+                )
+            if next_headline and next_headline != payload.headline:
+                next_raw, next_layout = _replace_headline_in_raw_and_layout(
+                    next_raw, next_layout, payload.headline or "", str(next_headline)
+                )
+            updated = {
+                "tailored_summary": next_summary,
+                "tailored_skills": next_skills,
+                "added_skills": list(payload.added_skills or cust.added_skills or []),
+                "customized_bullets": next_bullets,
+                "tailored_raw_text": next_raw,
+                "layout_rows": next_layout,
+                "headline": next_headline,
+                "assistant_note": str(llm_out.get("assistant_note") or "Updated resume using AI Rewrite."),
+                "changed": True,
+            }
+
+    if updated.get("changed", True):
+        cust.customized_bullets = updated["customized_bullets"]
+        cust.added_skills = updated["added_skills"]
+        await db.commit()
 
     score_payload: Dict[str, float] = {}
     (
@@ -2659,6 +2751,7 @@ async def tweak_customized_resume(
             "headline": updated["headline"],
             "assistant_note": updated["assistant_note"],
             **score_payload,
+            "changed": bool(updated.get("changed", True)),
         }
     )
 

@@ -81,15 +81,11 @@ function LoginForm() {
     setUser(user);
     setCredits({
       balance: user.credits_balance ?? user.credits ?? 5,
-      lifetime_granted: user.lifetime_granted ?? user.credits_balance ?? 5,
-      lifetime_consumed: user.lifetime_consumed ?? 0,
+      lifetime_granted: 5,
+      lifetime_consumed: 0,
     });
 
-    if (!user.onboarding_completed) {
-      router.push(`/onboarding?next=${encodeURIComponent(nextPath)}`);
-    } else {
-      router.push(nextPath);
-    }
+    router.push(nextPath);
   };
 
   const extractApiError = (err: any, fallback: string) => {

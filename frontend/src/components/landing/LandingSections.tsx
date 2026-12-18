@@ -1,9 +1,11 @@
 "use client";
 
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PromoShowcaseSection } from "@/components/landing/PromoShowcaseSection";
+import { WhyJob360Section } from "@/components/landing/WhyJob360Section";
+import { ChaosToClaritySection } from "@/components/landing/ChaosToClaritySection";
 import { JourneyPathSection } from "@/components/landing/JourneyPathSection";
 import {
   AnimatePresence,
@@ -289,7 +291,7 @@ function TrackerStageCard({
               transformStyle: "preserve-3d",
             }
       }
-      className={`absolute w-[300px] sm:w-[340px] rounded-2xl bg-[#4F46E5]/95 backdrop-blur-xs border p-5 space-y-3.5 shadow-saas-lg cursor-pointer select-none ${
+      className={`absolute w-[240px] sm:w-[340px] rounded-2xl bg-[#4F46E5]/95 backdrop-blur-xs border p-2.5 sm:p-5 space-y-1.5 sm:space-y-3.5 shadow-saas-lg cursor-pointer select-none ${
         isActive
           ? "border-indigo-400 ring-2 ring-indigo-300/60"
           : "border-indigo-500/80"
@@ -306,13 +308,13 @@ function TrackerStageCard({
           Step {String(idx + 1).padStart(2, "0")} {col.stage}
         </span>
       </div>
-      <div className="space-y-2.5">
+      <div className="space-y-1 sm:space-y-2.5">
         {col.items.map((item) => (
           <motion.div
             layout
             key={item.role}
             transition={{ type: "spring", stiffness: 300, damping: 26 }}
-            className="p-3.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs space-y-1.5"
+            className="px-2.5 py-1 sm:p-3.5 rounded-xl bg-white border border-slate-200/80 shadow-2xs space-y-0 sm:space-y-1.5"
           >
             <p className="text-xs font-bold text-brand-slate">{item.role}</p>
             <div className="flex items-center justify-between text-[11px] text-brand-muted">
@@ -517,7 +519,7 @@ export function LandingSections({
                     <p className="text-sm sm:text-base opacity-85 leading-relaxed">
                       {card.desc}
                     </p>
-                    <div className="pt-1">
+                    <div className="hidden lg:block pt-1">
                       <button
                         type="button"
                         onClick={() => router.push("/login")}
@@ -575,6 +577,30 @@ export function LandingSections({
                       />
                     </Tilt3DCard>
                   </div>
+
+                  <div className="relative z-10 lg:hidden pt-1">
+                    <button
+                      type="button"
+                      onClick={() => router.push("/login")}
+                      className="group/btn relative overflow-hidden inline-flex items-center gap-3 p-1.5 pr-5 rounded-2xl bg-neutral-950 text-white text-sm font-semibold shadow-sm cursor-pointer"
+                    >
+                      <span className="absolute left-1.5 top-1.5 bottom-1.5 w-9 rounded-xl bg-[#C8F135] transition-all duration-500 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/btn:w-[calc(100%-0.75rem)]" />
+                      <span className="relative z-10 w-9 h-9 flex items-center justify-center shrink-0 text-neutral-950 transition-opacity duration-200 group-hover/btn:opacity-0">
+                        <svg width="14" height="16" viewBox="0 0 14 16" fill="currentColor" aria-hidden="true">
+                          <rect x="2" y="1" width="2" height="2" />
+                          <rect x="4" y="3" width="2" height="2" />
+                          <rect x="6" y="5" width="2" height="2" />
+                          <rect x="8" y="7" width="2" height="2" />
+                          <rect x="6" y="9" width="2" height="2" />
+                          <rect x="4" y="11" width="2" height="2" />
+                          <rect x="2" y="13" width="2" height="2" />
+                        </svg>
+                      </span>
+                      <span className="relative z-10 transition-opacity duration-200 group-hover/btn:opacity-0">
+                        {card.cta}
+                      </span>
+                    </button>
+                  </div>
                 </motion.div>
               </div>
             ))}
@@ -582,19 +608,23 @@ export function LandingSections({
         </div>
       </section>
 
+      <WhyJob360Section />
+
+      <ChaosToClaritySection />
+
       <PromoShowcaseSection />
 
       {/* F. Smart Job Application Tracking Section */}
       <section
         ref={trackerRef}
-        className="relative h-[220vh] bg-[#111113] text-white"
+        className="relative h-[105vh] lg:h-[220vh] bg-[#111113] text-white"
         style={{
           backgroundImage:
             "radial-gradient(rgba(255,255,255,0.16) 1px, transparent 1px)",
           backgroundSize: "24px 24px",
         }}
       >
-        <div className="sticky top-0 h-screen overflow-hidden flex flex-col justify-between max-w-7xl mx-auto px-4 sm:px-6 py-8 sm:py-12">
+        <div className="sticky top-0 h-[52vh] lg:h-screen overflow-hidden flex flex-col justify-between max-w-7xl mx-auto px-4 sm:px-6 py-6 sm:py-8 lg:py-12">
           {/* Top Bar */}
           <div className="relative z-20 flex items-center justify-between">
             <span className="text-xs font-semibold uppercase tracking-widest text-slate-400">

@@ -277,7 +277,7 @@ def test_mock_interview_end_to_end_session_flow_and_isolation(monkeypatch):
                 "        if s not in counts:\n"
                 "            counts[s] = [0, idx]\n"
                 "        counts[s][0] += 1\n"
-                "    ordered = sorted(counts.keys(), key=lambda x: (-counts[x][0], counts[x][1]))\n"
+                "    ordered = sorted(counts.keys(), key=lambda x: (-counts[x][0], x))\n"
                 "    return ordered[:k]\n"
             ),
             "is_valid_brackets": (

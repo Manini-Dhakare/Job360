@@ -10,6 +10,7 @@ class User(Base):
     __tablename__ = "users"
 
     user_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
+    student_reg_id = Column(String(30), unique=True, nullable=True, index=True)
     email = Column(String(255), unique=True, nullable=False, index=True)
     password_hash = Column(String(255), nullable=False)
     role = Column(Enum("CANDIDATE", "ADMIN", name="user_role_enum"), default="CANDIDATE", nullable=False)

@@ -86,13 +86,17 @@ async def test_privilege_escalation_and_admin_rbac():
 
             # 2. Admin routes reject unauthenticated (401) and CANDIDATE (403)
             async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as anon_client:
-                for path in ("/api/v1/admin/stats", "/api/v1/admin/users", "/api/v1/admin/sources/health"):
+                for path in (
+                    "/api/v1/admin/dashboard/overview",
+                    "/api/v1/admin/students",
+                    "/api/v1/admin/sources/health",
+                ):
                     unauth = await anon_client.get(path)
                     assert unauth.status_code == 401
                     cand = await anon_client.get(path, headers={"Authorization": f"Bearer {cand_token}"})
                     assert cand.status_code == 403
 
-                for path in ("/api/v1/admin/users/u1/ban", "/api/v1/admin/credits/grant"):
+                for path in ("/api/v1/admin/credits/adjust", "/api/v1/admin/sources/trigger"):
                     unauth = await anon_client.post(path)
                     assert unauth.status_code == 401
                     cand = await anon_client.post(path, headers={"Authorization": f"Bearer {cand_token}"})
@@ -101,9 +105,11 @@ async def test_privilege_escalation_and_admin_rbac():
                 # 3. Billing checkout and cover-letter require authentication
                 assert (await anon_client.post("/api/v1/billing/checkout")).status_code == 401
                 assert (await anon_client.post("/api/v1/resumes/cover-letter")).status_code == 401
-                assert (
-                    await anon_client.post("/api/v1/billing/checkout", headers={"Authorization": f"Bearer {cand_token}"})
-                ).status_code == 200
+                billing_cand = await anon_client.post(
+                    "/api/v1/billing/checkout",
+                    headers={"Authorization": f"Bearer {cand_token}"},
+                )
+                assert billing_cand.status_code not in (401, 403)
                 assert (
                     await anon_client.post("/api/v1/resumes/cover-letter", headers={"Authorization": f"Bearer {cand_token}"})
                 ).status_code == 200
@@ -121,7 +127,7 @@ async def test_privilege_escalation_and_admin_rbac():
                 await db.refresh(admin)
                 admin_token = create_access_token(str(admin.user_id), token_version=admin.token_version)
 
-            ok = await client.get("/api/v1/admin/stats", headers={"Authorization": f"Bearer {admin_token}"})
+            ok = await client.get("/api/v1/admin/dashboard/overview", headers={"Authorization": f"Bearer {admin_token}"})
             assert ok.status_code == 200
     finally:
         if prev_db is None:

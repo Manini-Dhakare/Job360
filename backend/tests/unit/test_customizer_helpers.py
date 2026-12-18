@@ -909,3 +909,68 @@ def test_customizer_endpoints_rescore_and_tweak_truthfully():
         await engine.dispose()
 
     asyncio.run(_run())
+
+
+def test_custom_tweak_non_edit_prompts_never_mutate_summary():
+    from app.modules.customizer.router import _apply_custom_tweak_logic
+
+    long_summary = (
+        "Experienced Python & DevOps engineer who built automated CI/CD pipelines using Jenkins, Docker, "
+        "Terraform, and AWS across production microservices, improving deployment consistency and reliability "
+        "for backend services and infrastructure workflows across multiple cross-functional engineering teams."
+    )
+    raw = (
+        "ALEX DEV\n"
+        "PROFESSIONAL SUMMARY\n"
+        f"{long_summary}\n"
+        "CORE SKILLS\n"
+        "Python, Docker, AWS\n"
+    )
+
+    for non_edit in ("hsi", "hi", "thanks", "What skills am I missing?", "xyzq"):
+        out = _apply_custom_tweak_logic(
+            prompt=non_edit,
+            summary=long_summary,
+            skills=["Python", "Docker", "AWS"],
+            bullets=["Built CI/CD pipelines with Jenkins and Docker."],
+            added_skills=[],
+            job_title="Senior DevOps Engineer",
+            job_skills=["Python", "Docker", "AWS", "Kubernetes", "Terraform"],
+            raw_text=raw,
+            layout_rows=[],
+        )
+        assert out["changed"] is False
+        assert out["tailored_summary"] == long_summary
+        assert out["tailored_raw_text"] == raw
+        assert "Aligned for Senior DevOps Engineer" not in out["tailored_summary"]
+
+    # Missing-skills question specifically surfaces the missing skills
+    q_out = _apply_custom_tweak_logic(
+        prompt="What skills am I missing?",
+        summary=long_summary,
+        skills=["Python", "Docker", "AWS"],
+        bullets=[],
+        added_skills=[],
+        job_title="Senior DevOps Engineer",
+        job_skills=["Python", "Docker", "AWS", "Kubernetes", "Terraform"],
+        raw_text=raw,
+        layout_rows=[],
+    )
+    assert "Kubernetes" in q_out["assistant_note"]
+    assert "Terraform" in q_out["assistant_note"]
+
+    # Polite question phrased with an explicit edit verb still applies the edit
+    polite_edit = _apply_custom_tweak_logic(
+        prompt="Could you add Kubernetes and Terraform?",
+        summary=long_summary,
+        skills=["Python", "Docker", "AWS"],
+        bullets=[],
+        added_skills=[],
+        job_title="Senior DevOps Engineer",
+        job_skills=["Python", "Docker", "AWS", "Kubernetes", "Terraform"],
+        raw_text=raw,
+        layout_rows=[],
+    )
+    assert polite_edit["changed"] is True
+    assert "Kubernetes" in polite_edit["tailored_skills"]
+    assert "Terraform" in polite_edit["tailored_skills"]

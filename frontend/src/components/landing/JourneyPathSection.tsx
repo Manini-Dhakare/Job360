@@ -243,7 +243,7 @@ function JourneyNode({
               ? { rotate: -5 }
               : { scale: pillScale, rotate: pillRotate, opacity: iconOpacity }
           }
-          className="hidden md:block absolute top-full mt-3 left-1/2 -translate-x-1/2 w-56 lg:w-64 rounded-full bg-black border-[1.5px] border-white/80 antialiased [backface-visibility:hidden] px-4 py-2 text-xs font-medium text-[#6366F1] shadow-xl text-center"
+          className="hidden md:block absolute top-full mt-3 left-1/2 -translate-x-1/2 w-56 lg:w-64 rounded-full bg-black border-[1.5px] border-white/80 antialiased [backface-visibility:hidden] px-4 py-2 text-xs font-medium text-white shadow-xl text-center"
         >
           {step.desc}
         </motion.div>
@@ -259,7 +259,7 @@ function JourneyNode({
             {step.right}
           </span>
         </div>
-        <div className="inline-block max-w-xs rounded-full bg-black border-[1.5px] border-white/80 px-4 py-2 text-xs font-medium text-[#6366F1] shadow-xl -rotate-2">
+        <div className="inline-block max-w-xs rounded-full bg-black border-[1.5px] border-white/80 px-4 py-2 text-xs font-medium text-white shadow-xl -rotate-2">
           {step.desc}
         </div>
       </div>
