@@ -43,14 +43,7 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
   }, []);
 
   const indicatorHref = hoveredHref ?? activeHref;
-<<<<<<< HEAD
   const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173";
-=======
-<<<<<<< HEAD
-=======
-  const lwdUrl = process.env.NEXT_PUBLIC_LWD_URL || "http://localhost:5173";
->>>>>>> 8feb77d146ce4091b1cca016e7e2fd9e0407058a
->>>>>>> bf9e0eb (conflicts2)
 
   return (
     <header className="w-full bg-black sticky top-0 z-40 overflow-hidden after:content-[''] after:pointer-events-none after:absolute after:inset-y-0 after:left-0 after:w-1/3 after:-translate-x-[180%] after:skew-x-[-22deg] after:bg-[linear-gradient(90deg,transparent_0%,rgba(255,255,255,0.06)_25%,rgba(226,232,240,0.22)_50%,rgba(255,255,255,0.06)_75%,transparent_100%)] hover:after:translate-x-[420%] hover:after:transition-transform hover:after:duration-[2500ms] hover:after:ease-[cubic-bezier(0.22,1,0.36,1)]">
@@ -89,13 +82,12 @@ export function LandingNavbar({ hasSession }: LandingNavbarProps) {
                   }
                 }}
                 onMouseEnter={() => setHoveredHref(item.href)}
-                className={`group/link relative py-2 transition-colors duration-200 ${
-                  hoveredHref !== null && hoveredHref !== item.href
-                    ? "text-zinc-500"
-                    : isHighlighted
-                      ? "text-white font-semibold"
-                      : "text-zinc-300 hover:text-white"
-                }`}
+                className={`group/link relative py-2 transition-colors duration-200 ${hoveredHref !== null && hoveredHref !== item.href
+                  ? "text-zinc-500"
+                  : isHighlighted
+                    ? "text-white font-semibold"
+                    : "text-zinc-300 hover:text-white"
+                  }`}
               >
                 <span className="relative block overflow-hidden leading-tight">
                   <span className="block transition-transform duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] group-hover/link:-translate-y-full">
