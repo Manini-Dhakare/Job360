@@ -1,7 +1,7 @@
 "use client";
 
 import React, { useEffect, useState } from "react";
-import { Copy, Download, Pencil, Plus, Trash2, X } from "lucide-react";
+import { Download, Plus, Trash2, X } from "lucide-react";
 import { AdminShell } from "@/components/admin/AdminShell";
 import { apiClient } from "@/lib/api-client";
 
@@ -94,7 +94,7 @@ export default function AdminRevenuePage() {
   const [cType, setCType] = useState<"PERCENT" | "FIXED">("PERCENT");
   const [cValue, setCValue] = useState(20);
   const [cPlans, setCPlans] = useState("All Paid");
-  const [cMin, setCMin] = useState(0);
+  const [cMin, setCMin] = useState(299);
   const [cMaxUses, setCMaxUses] = useState(200);
   const [cExpiry, setCExpiry] = useState("");
   const [cError, setCError] = useState<string | null>(null);
@@ -460,7 +460,7 @@ export default function AdminRevenuePage() {
               <tbody className="divide-y divide-slate-100">
                 {payments.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center text-slate-400">
+                    <td colSpan={8} className="px-3 py-6 text-center text-slate-400">
                       No payment transactions found. Click &quot;Record Payment&quot; to log one.
                     </td>
                   </tr>
@@ -557,6 +557,7 @@ export default function AdminRevenuePage() {
                   <th className="px-2.5 py-2 font-bold">Code</th>
                   <th className="px-2.5 py-2 font-bold">Discount</th>
                   <th className="px-2.5 py-2 font-bold">Eligible Plans</th>
+                  <th className="px-2.5 py-2 font-bold">Min Purchase</th>
                   <th className="px-2.5 py-2 font-bold">Usage</th>
                   <th className="px-2.5 py-2 font-bold">Expiry</th>
                   <th className="px-2.5 py-2 font-bold">Status</th>
@@ -566,32 +567,21 @@ export default function AdminRevenuePage() {
               <tbody className="divide-y divide-slate-100">
                 {coupons.length === 0 ? (
                   <tr>
-                    <td colSpan={7} className="px-3 py-6 text-center text-slate-400">
+                    <td colSpan={8} className="px-3 py-6 text-center text-slate-400">
                       No coupons created yet. Click &quot;Create Coupon&quot; to add one.
                     </td>
                   </tr>
                 ) : (
                   coupons.map((c) => (
                     <tr key={c.coupon_id} className="hover:bg-slate-50/70">
-                      <td className="px-2.5 py-2 font-mono font-bold text-[#312e81]">
-                        <span className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            title="Copy coupon code"
-                            onClick={() => navigator.clipboard?.writeText(c.code)}
-                            className="rounded p-0.5 text-slate-400 hover:text-[#4f46e5] hover:bg-indigo-50 cursor-pointer"
-                          >
-                            <Copy className="w-3.5 h-3.5" />
-                          </button>
-                          {c.code}
-                        </span>
-                      </td>
+                      <td className="px-2.5 py-2 font-mono font-bold text-[#312e81]">{c.code}</td>
                       <td className="px-2.5 py-2 font-semibold">
                         {c.discount_type === "PERCENT"
                           ? `${c.discount_value}% Off`
                           : `₹${c.discount_value} Fixed`}
                       </td>
                       <td className="px-2.5 py-2 text-slate-600">{c.eligible_plans}</td>
+                      <td className="px-2.5 py-2">{fmtInr(c.min_purchase)}</td>
                       <td className="px-2.5 py-2 font-semibold">
                         {c.used_count} / {c.max_uses}
                       </td>
@@ -618,23 +608,6 @@ export default function AdminRevenuePage() {
                           className="rounded border border-slate-200 bg-white hover:bg-slate-50 px-2 py-0.5 text-[10px] font-semibold cursor-pointer"
                         >
                           {c.is_active ? "Disable" : "Enable"}
-                        </button>
-                        <button
-                          type="button"
-                          title="Edit coupon"
-                          onClick={() => {
-                            setCCode(c.code);
-                            setCType(c.discount_type as "PERCENT" | "FIXED");
-                            setCValue(c.discount_value);
-                            setCPlans(c.eligible_plans || "All Paid");
-                            setCMaxUses(c.max_uses);
-                            setCExpiry(c.expires_at ? c.expires_at.slice(0, 10) : "");
-                            setCError(null);
-                            setCouponModal(true);
-                          }}
-                          className="rounded border border-slate-200 bg-white hover:bg-slate-50 p-1 text-slate-700 cursor-pointer align-middle"
-                        >
-                          <Pencil className="w-3.5 h-3.5" />
                         </button>
                         <button
                           type="button"
@@ -811,16 +784,21 @@ export default function AdminRevenuePage() {
               </div>
               <div>
                 <label className="font-semibold">Eligible Plans</label>
-                <select
+                <input
                   value={cPlans}
                   onChange={(e) => setCPlans(e.target.value)}
-                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5 bg-white"
-                >
-                  <option value="All Paid">All Paid</option>
-                  <option value="Basic">Basic</option>
-                  <option value="Premium">Premium</option>
-                  <option value="Pro">Pro</option>
-                </select>
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5"
+                />
+              </div>
+              <div>
+                <label className="font-semibold">Min Purchase (₹)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={cMin}
+                  onChange={(e) => setCMin(Number(e.target.value))}
+                  className="mt-1 w-full rounded-lg border border-slate-200 px-3 py-1.5"
+                />
               </div>
               <div>
                 <label className="font-semibold">Max Uses</label>

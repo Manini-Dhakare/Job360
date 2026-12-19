@@ -132,9 +132,7 @@ class BillingService:
         ]
 
 
-async def apply_coupon_discount(
-    db, price_inr: float, coupon_code: str | None, plan_slug: str | None = None
-) -> tuple[float, float, str | None]:
+async def apply_coupon_discount(db, price_inr: float, coupon_code: str | None) -> tuple[float, float, str | None]:
     """Validate an active Coupon and return (discount_inr, final_inr, normalized_code)."""
     if not coupon_code or not coupon_code.strip():
         return 0.0, float(price_inr), None
@@ -149,17 +147,13 @@ async def apply_coupon_discount(
         raise ValueError(f"Invalid or inactive promotion code '{code}'")
     if coupon.max_uses and coupon.used_count >= coupon.max_uses:
         raise ValueError(f"Promotion code '{code}' has reached its usage limit")
-    eligible = (coupon.eligible_plans or "All Paid").strip()
-    if eligible.lower() != "all paid" and plan_slug:
-        if plan_slug.strip().lower() != eligible.lower():
-            raise ValueError(f"Promotion code '{code}' is only valid for the {eligible} plan")
 
     if (coupon.discount_type or "").upper() == "PERCENT":
         discount = round(float(price_inr) * (float(coupon.discount_value) / 100.0), 2)
     else:
         discount = round(float(coupon.discount_value), 2)
-    discount = min(discount, float(price_inr))
-    final_inr = round(max(0.0, float(price_inr) - discount), 2)
+    discount = min(discount, max(0.0, float(price_inr) - 1.0))
+    final_inr = round(max(1.0, float(price_inr) - discount), 2)
     return discount, final_inr, code
 
 
@@ -178,7 +172,7 @@ async def create_razorpay_order(db, user_id, plan_slug: str, coupon_code: str | 
     if not settings.RAZORPAY_KEY_ID or not settings.RAZORPAY_KEY_SECRET:
         raise ValueError("Razorpay credentials are not configured")
 
-    discount_inr, final_inr, normalized_code = await apply_coupon_discount(db, float(plan.price_inr), coupon_code, plan_slug=plan_slug)
+    discount_inr, final_inr, normalized_code = await apply_coupon_discount(db, float(plan.price_inr), coupon_code)
     amount_paise = max(100, int(round(final_inr * 100)))
     async with httpx.AsyncClient(timeout=10.0) as client:
         resp = await client.post(
