@@ -6,7 +6,7 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
@@ -612,6 +612,7 @@ class JobService:
                 break
 
         inserted = 0
+        updated = 0
         for item in items_to_insert:
             loc = item.get("location") or ""
             title = item.get("title") or ""
@@ -621,7 +622,20 @@ class JobService:
 
             d_hash = make_dedup_hash(item["company"], title, loc)
             dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
-            if dup.scalar_one_or_none():
+            existing_job = dup.scalar_one_or_none()
+            if existing_job:
+                existing_job.title = title[:255]
+                existing_job.description = desc or title
+                existing_job.location = loc[:255]
+                existing_job.is_remote = bool(item.get("is_remote"))
+                existing_job.salary_min = item.get("salary_min") or existing_job.salary_min
+                existing_job.salary_max = item.get("salary_max") or existing_job.salary_max
+                existing_job.source_url = item["source_url"][:1000]
+                existing_job.source_platform = item["source_name"][:100]
+                existing_job.posted_at = item.get("posted_at") or existing_job.posted_at
+                existing_job.synced_at = datetime.utcnow()
+                existing_job.status = "ACTIVE"
+                updated += 1
                 continue
 
             company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
@@ -648,7 +662,7 @@ class JobService:
             )
             inserted += 1
 
-        if inserted:
+        if inserted or updated:
             await db.commit()
         await JobService.expire_stale_jobs(db, days=90)
         return inserted
@@ -795,6 +809,9 @@ class JobService:
         start = (safe_page - 1) * safe_page_size
         page_items = scored[start : start + safe_page_size]
 
+        last_synced_res = await db.execute(select(func.max(Job.synced_at)))
+        last_synced_dt = last_synced_res.scalar_one_or_none()
+
         return {
             "jobs": page_items,
             "total": total,
@@ -803,6 +820,7 @@ class JobService:
             "total_pages": total_pages,
             "target_roles": target_roles,
             "auto_synced": auto_synced,
+            "last_synced_at": last_synced_dt.isoformat() if last_synced_dt else None,
         }
 
     @staticmethod

@@ -103,6 +103,7 @@ export default function ExplorePage() {
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [lastSyncedAt, setLastSyncedAt] = useState<string | null>(null);
   const [sortBy, setSortBy] = useState<"best_match" | "ats_score" | "recent">("best_match");
   const [viewMode, setViewMode] = useState<"grid" | "list" | "compact">("grid");
   const [trackMessage, setTrackMessage] = useState<{
@@ -226,6 +227,7 @@ export default function ExplorePage() {
       setTargetRoles(roles);
       setTotalJobs(payload.total ?? list.length);
       setTotalPages(payload.total_pages ?? 1);
+      setLastSyncedAt(payload.last_synced_at ?? null);
       if (payload.page && payload.page !== page) {
         setPage(payload.page);
       }
@@ -264,11 +266,14 @@ export default function ExplorePage() {
         }
         return null;
       });
-    } catch {
-      setJobs([]);
-      setSelected(null);
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number; data?: { error?: { message?: string }; detail?: string } }; message?: string };
+      const status = axiosErr?.response?.status;
+      const apiMsg = axiosErr?.response?.data?.error?.message || axiosErr?.response?.data?.detail;
       setTrackMessage({
-        text: "Unable to reach the backend server. Make sure uvicorn is running on port 8000.",
+        text: apiMsg
+          ? `Error (${status}): ${apiMsg}`
+          : `Request failed: ${axiosErr?.message || "Unable to reach the backend server on port 8000."}`,
         isError: true,
       });
     } finally {
@@ -686,10 +691,18 @@ export default function ExplorePage() {
                 >
                   {myRolesOnly ? "Show all roles instead" : "Filter to my roles only"}
                 </button>
+                {lastSyncedAt && (
+                  <span className="text-xs text-brand-muted ml-2">
+                    · Last synced {new Date(lastSyncedAt).toLocaleString()}
+                  </span>
+                )}
               </>
             ) : (
               <span className="text-xs text-brand-muted">
                 Showing {jobs.length} of {totalJobs} matching India jobs
+                {lastSyncedAt
+                  ? ` · Last synced ${new Date(lastSyncedAt).toLocaleString()}`
+                  : ""}
               </span>
             )}
           </div>
@@ -1609,7 +1622,7 @@ export default function ExplorePage() {
                 onClick={() => {
                   const job = easyApplyJob;
                   setEasyApplyJob(null);
-                  void trackJobStatus(job, "APPLIED");
+                  void handleTrackApplication(job, "APPLIED");
                 }}
                 className="rounded-full bg-[#0a66c2] text-white hover:bg-[#004182]"
               >

@@ -22,7 +22,7 @@ class JobSource(Base):
 
     source_id = Column(GUID(), primary_key=True, default=uuid.uuid4)
     source_name = Column(String(100), nullable=False)
-    source_type = Column(Enum("API", "PARTNER", "FEED", "PROXY_SCRAPER", name="source_type_enum"), nullable=False)
+    source_type = Column(String(50), nullable=False)
     base_url = Column(String(500), nullable=True)
     is_active = Column(Boolean, default=True)
 
