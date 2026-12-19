@@ -1,5 +1,6 @@
 """Email and SMS OTP Delivery Helpers"""
 import asyncio
+import html
 import smtplib
 from email.message import EmailMessage
 from email.utils import formataddr, formatdate
@@ -28,7 +29,8 @@ def _send_smtp_sync(
     body_html: str | None = None,
 ) -> None:
     host, port, user, password, use_tls = _normalized_smtp_config()
-    sender = user or (settings.SENDER_EMAIL or "").strip()
+    configured_sender = (settings.SENDER_EMAIL or "").strip()
+    sender = user if ("gmail" in host.lower() and user) else (configured_sender or user)
 
     msg = EmailMessage()
     msg["Subject"] = subject
@@ -55,6 +57,95 @@ def _send_smtp_sync(
             server.send_message(msg)
 
 
+async def _deliver_email(
+    to_email: str,
+    subject: str,
+    body_text: str,
+    body_html: str,
+    *,
+    categories: list[str] | None = None,
+    raise_on_failure: bool = True,
+) -> bool:
+    """Deliver a transactional email via configured SMTP or SendGrid."""
+    smtp_host, _, smtp_user, smtp_password, _ = _normalized_smtp_config()
+    sendgrid_key = (settings.SENDGRID_API_KEY or "").strip()
+    sender_email = (settings.SENDER_EMAIL or "").strip()
+
+    if smtp_host and smtp_user and smtp_password:
+        try:
+            await asyncio.to_thread(_send_smtp_sync, to_email, subject, body_text, body_html)
+            logger.info(f"Email '{subject}' delivered via SMTP ({smtp_host}) to {to_email}")
+            return True
+        except Exception as exc:
+            logger.error(f"SMTP email delivery failed for '{subject}': {exc}")
+            if raise_on_failure:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to send email via SMTP. Please verify SMTP settings.",
+                )
+            return False
+
+    if sendgrid_key:
+        if sender_email.lower().endswith(_FREE_WEBMAIL_DOMAINS):
+            logger.warning(
+                f"SENDER_EMAIL ({sender_email}) is a free webmail address sent via SendGrid; "
+                "DMARC alignment may route emails to Spam. Configure Gmail SMTP (SMTP_HOST=smtp.gmail.com) "
+                "or use a verified custom domain."
+            )
+        try:
+            async with httpx.AsyncClient(timeout=15.0) as client:
+                resp = await client.post(
+                    "https://api.sendgrid.com/v3/mail/send",
+                    headers={
+                        "Authorization": f"Bearer {sendgrid_key}",
+                        "Content-Type": "application/json",
+                    },
+                    json={
+                        "personalizations": [{"to": [{"email": to_email}]}],
+                        "from": {"email": sender_email, "name": "Job360"},
+                        "reply_to": {"email": sender_email, "name": "Job360"},
+                        "subject": subject,
+                        "categories": categories or ["transactional"],
+                        "headers": {
+                            "Auto-Submitted": "auto-generated",
+                            "X-Auto-Response-Suppress": "OOF, AutoReply",
+                        },
+                        "tracking_settings": {
+                            "click_tracking": {"enable": False, "enable_text": False},
+                            "open_tracking": {"enable": False},
+                        },
+                        "content": [
+                            {"type": "text/plain", "value": body_text},
+                            {"type": "text/html", "value": body_html},
+                        ],
+                    },
+                )
+                if resp.status_code not in (200, 202):
+                    raise RuntimeError(f"SendGrid returned {resp.status_code}: {resp.text}")
+            logger.info(f"Email '{subject}' delivered via SendGrid to {to_email}")
+            return True
+        except Exception as exc:
+            logger.error(f"SendGrid email delivery failed for '{subject}': {exc}")
+            if raise_on_failure:
+                raise HTTPException(
+                    status_code=status.HTTP_502_BAD_GATEWAY,
+                    detail="Failed to send email via SendGrid. Please verify SENDGRID_API_KEY.",
+                )
+            return False
+
+    log_fn = logger.error if raise_on_failure else logger.warning
+    log_fn(f"Email '{subject}' skipped: neither SMTP nor SENDGRID_API_KEY is configured.")
+    if raise_on_failure:
+        raise HTTPException(
+            status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+            detail=(
+                "Email service is not configured on the server. "
+                "Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD (or SENDGRID_API_KEY) in backend/.env or Render."
+            ),
+        )
+    return False
+
+
 async def send_otp_email(to_email: str, otp: str) -> None:
     """Send 6-digit sign-in OTP to the user's email address via SMTP or SendGrid."""
     subject = "Your Job360 verification code"
@@ -75,75 +166,59 @@ async def send_otp_email(to_email: str, otp: str) -> None:
         f"<p>Thanks,<br>Job360</p>"
         f"</body></html>"
     )
+    await _deliver_email(
+        to_email,
+        subject,
+        body_text,
+        body_html,
+        categories=["transactional", "otp"],
+        raise_on_failure=True,
+    )
 
-    smtp_host, _, smtp_user, smtp_password, _ = _normalized_smtp_config()
-    sendgrid_key = (settings.SENDGRID_API_KEY or "").strip()
-    sender_email = (settings.SENDER_EMAIL or "").strip()
 
-    if smtp_host and smtp_user and smtp_password:
-        try:
-            await asyncio.to_thread(_send_smtp_sync, to_email, subject, body_text, body_html)
-            logger.info(f"OTP email delivered via SMTP ({smtp_host}) to {to_email}")
-            return
-        except Exception as exc:
-            logger.error(f"SMTP email OTP delivery failed: {exc}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to send OTP email via SMTP. Please verify SMTP settings.",
-            )
+async def send_welcome_email(
+    to_email: str,
+    full_name: str | None = None,
+    student_reg_id: str | None = None,
+) -> bool:
+    """Send account creation confirmation email to a newly registered candidate."""
+    display_name = (full_name or "").strip() or "there"
+    safe_name = html.escape(display_name)
+    safe_reg_id = html.escape(student_reg_id) if student_reg_id else ""
+    reg_line_text = f"\nCandidate ID: {student_reg_id}" if student_reg_id else ""
+    reg_line_html = (
+        f"<p style=\"margin: 8px 0;\"><strong>Candidate ID:</strong> {safe_reg_id}</p>"
+        if safe_reg_id
+        else ""
+    )
 
-    if sendgrid_key:
-        if sender_email.lower().endswith(_FREE_WEBMAIL_DOMAINS):
-            logger.warning(
-                f"SENDER_EMAIL ({sender_email}) is a free webmail address sent via SendGrid; "
-                "DMARC alignment may route OTP emails to Spam. Configure Gmail SMTP (SMTP_HOST=smtp.gmail.com) "
-                "or use a verified custom domain."
-            )
-        try:
-            async with httpx.AsyncClient(timeout=15.0) as client:
-                resp = await client.post(
-                    "https://api.sendgrid.com/v3/mail/send",
-                    headers={
-                        "Authorization": f"Bearer {sendgrid_key}",
-                        "Content-Type": "application/json",
-                    },
-                    json={
-                        "personalizations": [{"to": [{"email": to_email}]}],
-                        "from": {"email": sender_email, "name": "Job360"},
-                        "reply_to": {"email": sender_email, "name": "Job360"},
-                        "subject": subject,
-                        "categories": ["transactional", "otp"],
-                        "headers": {
-                            "Auto-Submitted": "auto-generated",
-                            "X-Auto-Response-Suppress": "OOF, AutoReply",
-                        },
-                        "tracking_settings": {
-                            "click_tracking": {"enable": False, "enable_text": False},
-                            "open_tracking": {"enable": False},
-                        },
-                        "content": [
-                            {"type": "text/plain", "value": body_text},
-                            {"type": "text/html", "value": body_html},
-                        ],
-                    },
-                )
-                if resp.status_code not in (200, 202):
-                    raise RuntimeError(f"SendGrid returned {resp.status_code}: {resp.text}")
-            return
-        except Exception as exc:
-            logger.error(f"SendGrid email OTP delivery failed: {exc}")
-            raise HTTPException(
-                status_code=status.HTTP_502_BAD_GATEWAY,
-                detail="Failed to send OTP email via SendGrid. Please verify SENDGRID_API_KEY.",
-            )
-
-    logger.error("Email OTP delivery skipped: neither SMTP nor SENDGRID_API_KEY is configured.")
-    raise HTTPException(
-        status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
-        detail=(
-            "Email OTP service is not configured on the server. "
-            "Set SMTP_HOST, SMTP_USER, and SMTP_PASSWORD (or SENDGRID_API_KEY) in backend/.env or Render."
-        ),
+    subject = "Welcome to Job360 — Account Created Successfully"
+    body_text = (
+        f"Hi {display_name},\n\n"
+        f"Your Job360 candidate account has been created successfully!{reg_line_text}\n\n"
+        f"Welcome Bonus: 5 free credits have been added to your account for resume tailoring and AI features.\n"
+        f"You can now sign in and complete your profile to get started.\n\n"
+        f"Thanks,\nJob360 Team"
+    )
+    body_html = (
+        f"<!DOCTYPE html>"
+        f"<html lang=\"en\"><head><meta charset=\"UTF-8\"></head>"
+        f"<body style=\"font-family: Arial, sans-serif; color: #1e293b; font-size: 14px; line-height: 1.6;\">"
+        f"<p>Hi {safe_name},</p>"
+        f"<p><strong>Your Job360 candidate account has been created successfully!</strong></p>"
+        f"{reg_line_html}"
+        f"<p><strong>Welcome Bonus:</strong> 5 free credits have been added to your account for resume tailoring and AI features.</p>"
+        f"<p>You can now sign in and complete your profile to get started.</p>"
+        f"<p>Thanks,<br>Job360 Team</p>"
+        f"</body></html>"
+    )
+    return await _deliver_email(
+        to_email,
+        subject,
+        body_text,
+        body_html,
+        categories=["transactional", "welcome"],
+        raise_on_failure=False,
     )
 
 

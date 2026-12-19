@@ -16,6 +16,7 @@ import { useUserStore } from "@/stores/user-store";
 import { Button } from "@/components/ui/Button";
 import { Badge } from "@/components/ui/Card";
 import { BuilderForm } from "@/components/modules/resumes/BuilderForm";
+import { validateResumeBuilderForm } from "@/components/modules/resumes/validation";
 import { ResumeEditPanel } from "@/components/modules/resumes/ResumeEditPanel";
 import { ResumePreviewCanvas } from "@/components/modules/resumes/ResumePreviewCanvas";
 import { TemplateGallery } from "@/components/modules/resumes/TemplateGallery";
@@ -110,8 +111,10 @@ export default function ResumesPage() {
 
   const handleGenerate = async () => {
     setError(null);
-    if (!form.personal.full_name.trim() || !form.personal.email.trim()) {
-      setError("Please fill in your Full Name and Email Address before generating.");
+    const validationError = validateResumeBuilderForm(form);
+    if (validationError) {
+      setError(validationError);
+      window.scrollTo({ top: 0, behavior: "smooth" });
       return;
     }
 

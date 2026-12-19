@@ -18,12 +18,27 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api";
+import { isValidEmail } from "@/lib/utils";
 import { Button } from "@/components/ui/Button";
 import { Card } from "@/components/ui/Card";
 import {
   RESUME_TEMPLATES,
   ResumeBuilderFormState,
 } from "./types";
+import {
+  calculateDurationInfo,
+  formatDurationRange,
+  formatMonthYear,
+  parseDurationToMonths,
+  toMonthInputValue,
+  validateCgpaOrScore,
+  validateDegreeOrBranch,
+  validateEducationYear,
+  validateInstitution,
+  validateResumePhone,
+  validateResumeUrl,
+  validateYearRange,
+} from "./validation";
 
 const QUICK_SKILLS = [
   "Python",
@@ -73,6 +88,59 @@ export function BuilderForm({
   const [skillInput, setSkillInput] = useState("");
   const [activeNav, setActiveNav] = useState<SectionId>("personal");
   const [prefilling, setPrefilling] = useState(false);
+
+  const fullNameErr = form.personal.full_name.trim()
+    ? /[a-zA-Z]/.test(form.personal.full_name)
+      ? null
+      : "Full name must contain letters."
+    : null;
+  const emailErr = form.personal.email.trim()
+    ? isValidEmail(form.personal.email)
+      ? null
+      : "Please enter a valid email address (e.g., name@example.com)."
+    : null;
+  const phoneErr = form.personal.phone.trim() ? validateResumePhone(form.personal.phone) : null;
+  const linkedinErr = validateResumeUrl(form.personal.linkedin_url, "linkedin");
+  const githubErr = validateResumeUrl(form.personal.github_url, "github");
+  const portfolioErr = validateResumeUrl(form.personal.portfolio_url, "portfolio");
+
+  const totalWorkMonths = form.experience.reduce((acc, ex) => {
+    const isPresent = /^present$/i.test(ex.end_date.trim());
+    const info = calculateDurationInfo(ex.start_date, ex.end_date, isPresent);
+    return acc + info.months;
+  }, 0);
+  const totalWorkLabel =
+    totalWorkMonths > 0
+      ? [
+          Math.floor(totalWorkMonths / 12) > 0
+            ? `${Math.floor(totalWorkMonths / 12)} ${Math.floor(totalWorkMonths / 12) === 1 ? "yr" : "yrs"}`
+            : "",
+          totalWorkMonths % 12 > 0
+            ? `${totalWorkMonths % 12} ${totalWorkMonths % 12 === 1 ? "mo" : "mos"}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
+
+  const totalInternshipMonths = form.internships.reduce((acc, it) => {
+    const parsed = parseDurationToMonths(it.duration);
+    const info = calculateDurationInfo(parsed.start, parsed.end, parsed.ongoing);
+    return acc + info.months;
+  }, 0);
+  const totalInternshipLabel =
+    totalInternshipMonths > 0
+      ? [
+          Math.floor(totalInternshipMonths / 12) > 0
+            ? `${Math.floor(totalInternshipMonths / 12)} ${Math.floor(totalInternshipMonths / 12) === 1 ? "yr" : "yrs"}`
+            : "",
+          totalInternshipMonths % 12 > 0
+            ? `${totalInternshipMonths % 12} ${totalInternshipMonths % 12 === 1 ? "mo" : "mos"}`
+            : "",
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : "";
 
   const selectedTpl =
     RESUME_TEMPLATES.find((t) => t.id === form.template_id) || RESUME_TEMPLATES[0];
@@ -252,8 +320,13 @@ export function BuilderForm({
               value={form.personal.full_name}
               onChange={(e) => updatePersonal("full_name", e.target.value)}
               placeholder="e.g., Aarav Sharma"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                fullNameErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {fullNameErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{fullNameErr}</p>}
           </div>
 
           <div>
@@ -279,8 +352,13 @@ export function BuilderForm({
               value={form.personal.email}
               onChange={(e) => updatePersonal("email", e.target.value)}
               placeholder="e.g., aarav.sharma@gmail.com"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                emailErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {emailErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{emailErr}</p>}
           </div>
 
           <div>
@@ -288,13 +366,18 @@ export function BuilderForm({
               Phone Number <span className="text-rose-500">*</span>
             </label>
             <input
-              type="text"
+              type="tel"
               required
               value={form.personal.phone}
               onChange={(e) => updatePersonal("phone", e.target.value)}
-              placeholder="e.g., +91 98765 43210"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              placeholder="e.g., +91 9876543210"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                phoneErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {phoneErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{phoneErr}</p>}
           </div>
 
           <div>
@@ -311,23 +394,33 @@ export function BuilderForm({
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">LinkedIn URL</label>
             <input
-              type="text"
+              type="url"
               value={form.personal.linkedin_url}
               onChange={(e) => updatePersonal("linkedin_url", e.target.value)}
-              placeholder="e.g., linkedin.com/in/aarav-sharma"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              placeholder="e.g., https://linkedin.com/in/aarav-sharma"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                linkedinErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {linkedinErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{linkedinErr}</p>}
           </div>
 
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">GitHub URL</label>
             <input
-              type="text"
+              type="url"
               value={form.personal.github_url}
               onChange={(e) => updatePersonal("github_url", e.target.value)}
-              placeholder="e.g., github.com/aaravsharma"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              placeholder="e.g., https://github.com/aaravsharma"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                githubErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {githubErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{githubErr}</p>}
           </div>
 
           <div>
@@ -335,12 +428,17 @@ export function BuilderForm({
               Portfolio / Website (Optional)
             </label>
             <input
-              type="text"
+              type="url"
               value={form.personal.portfolio_url}
               onChange={(e) => updatePersonal("portfolio_url", e.target.value)}
-              placeholder="e.g., aarav.dev"
-              className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              placeholder="e.g., https://aarav.dev"
+              className={`w-full px-3.5 py-2.5 rounded-xl border text-sm focus:outline-none focus:ring-2 ${
+                portfolioErr
+                  ? "border-rose-400 focus:ring-rose-500/25 focus:border-rose-500"
+                  : "border-slate-200 focus:ring-brand-indigo/25 focus:border-brand-indigo"
+              }`}
             />
+            {portfolioErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{portfolioErr}</p>}
           </div>
         </div>
 
@@ -415,72 +513,134 @@ export function BuilderForm({
                 )}
               </div>
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
-                <input
-                  type="text"
-                  value={ed.institution}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, institution: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="Institution / University Name"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={ed.degree}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, degree: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="Degree (e.g., B.Tech / B.E. / MCA)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={ed.field_of_study}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, field_of_study: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="Major / Branch (e.g., Computer Science)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={ed.score}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, score: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="CGPA / Percentage (e.g., 8.8 / 10)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={ed.start_date}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, start_date: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="Start Year (e.g., 2021)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={ed.end_date}
-                  onChange={(e) => {
-                    const next = [...form.education];
-                    next[idx] = { ...ed, end_date: e.target.value };
-                    onChange({ ...form, education: next });
-                  }}
-                  placeholder="End / Expected Year (e.g., 2025)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
+                <div>
+                  <input
+                    type="text"
+                    value={ed.institution}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, institution: e.target.value };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="Institution / University Name"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateInstitution(ed.institution) ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {validateInstitution(ed.institution) && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateInstitution(ed.institution)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    value={ed.degree}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, degree: e.target.value };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="Degree (e.g., B.Tech / B.E. / MCA)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateDegreeOrBranch(ed.degree, "Degree") ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {validateDegreeOrBranch(ed.degree, "Degree") && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateDegreeOrBranch(ed.degree, "Degree")}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    value={ed.field_of_study}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, field_of_study: e.target.value };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="Major / Branch (e.g., Computer Science)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateDegreeOrBranch(ed.field_of_study, "Branch") ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {validateDegreeOrBranch(ed.field_of_study, "Branch") && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateDegreeOrBranch(ed.field_of_study, "Branch")}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    value={ed.score}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, score: e.target.value };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="CGPA / Percentage (e.g., 8.8 or 88%)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateCgpaOrScore(ed.score) ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {validateCgpaOrScore(ed.score) && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateCgpaOrScore(ed.score)}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={ed.start_date}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, start_date: e.target.value.replace(/[^0-9]/g, "").slice(0, 4) };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="Start Year (e.g., 2021)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateEducationYear(ed.start_date, "Start Year") ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {validateEducationYear(ed.start_date, "Start Year") && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateEducationYear(ed.start_date, "Start Year")}
+                    </p>
+                  )}
+                </div>
+                <div>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={4}
+                    value={ed.end_date}
+                    onChange={(e) => {
+                      const next = [...form.education];
+                      next[idx] = { ...ed, end_date: e.target.value.replace(/[^0-9]/g, "").slice(0, 4) };
+                      onChange({ ...form, education: next });
+                    }}
+                    placeholder="End / Expected Year (e.g., 2025)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      validateEducationYear(ed.end_date, "End Year") || validateYearRange(ed.start_date, ed.end_date)
+                        ? "border-rose-400"
+                        : "border-slate-200"
+                    }`}
+                  />
+                  {(validateEducationYear(ed.end_date, "End Year") ||
+                    validateYearRange(ed.start_date, ed.end_date)) && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">
+                      {validateEducationYear(ed.end_date, "End Year") ||
+                        validateYearRange(ed.start_date, ed.end_date)}
+                    </p>
+                  )}
+                </div>
               </div>
               <input
                 type="text"
@@ -574,6 +734,11 @@ export function BuilderForm({
             <h2 className="text-base font-extrabold text-slate-900">
               Work Experience <span className="text-xs font-normal text-slate-500">(if applicable)</span>
             </h2>
+            {totalWorkLabel && (
+              <span className="ml-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-brand-indigo">
+                Total: {totalWorkLabel}
+              </span>
+            )}
           </div>
           <Button
             type="button"
@@ -607,10 +772,22 @@ export function BuilderForm({
           </p>
         ) : (
           <div className="space-y-4">
-            {form.experience.map((ex, idx) => (
+            {form.experience.map((ex, idx) => {
+              const isPresent = /^present$/i.test(ex.end_date.trim());
+              const startMonthVal = toMonthInputValue(ex.start_date);
+              const endMonthVal = isPresent ? "" : toMonthInputValue(ex.end_date);
+              const durInfo = calculateDurationInfo(ex.start_date, ex.end_date, isPresent);
+              return (
               <div key={idx} className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase">Experience #{idx + 1}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500 uppercase">Experience #{idx + 1}</span>
+                    {durInfo.label && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
+                        {durInfo.label}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -644,28 +821,53 @@ export function BuilderForm({
                     placeholder="Role / Designation"
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                   />
-                  <input
-                    type="text"
-                    value={ex.start_date}
-                    onChange={(e) => {
-                      const next = [...form.experience];
-                      next[idx] = { ...ex, start_date: e.target.value };
-                      onChange({ ...form, experience: next });
-                    }}
-                    placeholder="Start Date (e.g., Jun 2024)"
-                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                  />
-                  <input
-                    type="text"
-                    value={ex.end_date}
-                    onChange={(e) => {
-                      const next = [...form.experience];
-                      next[idx] = { ...ex, end_date: e.target.value };
-                      onChange({ ...form, experience: next });
-                    }}
-                    placeholder="End Date (e.g., Present)"
-                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                    <input
+                      type="month"
+                      value={startMonthVal}
+                      onChange={(e) => {
+                        const next = [...form.experience];
+                        next[idx] = { ...ex, start_date: formatMonthYear(e.target.value) };
+                        onChange({ ...form, experience: next });
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-600">End Date</label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={isPresent}
+                          onChange={(e) => {
+                            const next = [...form.experience];
+                            next[idx] = { ...ex, end_date: e.target.checked ? "Present" : "" };
+                            onChange({ ...form, experience: next });
+                          }}
+                          className="rounded border-slate-300 text-brand-indigo"
+                        />
+                        Present
+                      </label>
+                    </div>
+                    <input
+                      type="month"
+                      value={endMonthVal}
+                      disabled={isPresent}
+                      onChange={(e) => {
+                        const next = [...form.experience];
+                        next[idx] = { ...ex, end_date: formatMonthYear(e.target.value) };
+                        onChange({ ...form, experience: next });
+                      }}
+                      className={`w-full px-3 py-2 rounded-lg border bg-white text-sm disabled:bg-slate-100 disabled:text-slate-400 ${
+                        durInfo.error ? "border-rose-400" : "border-slate-200"
+                      }`}
+                    />
+                    {durInfo.error && (
+                      <p className="mt-1 text-[11px] font-medium text-rose-600">{durInfo.error}</p>
+                    )}
+                  </div>
                 </div>
                 <input
                   type="text"
@@ -690,7 +892,8 @@ export function BuilderForm({
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                 />
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
@@ -701,6 +904,11 @@ export function BuilderForm({
           <div className="flex items-center gap-2">
             <Briefcase className="w-4 h-4 text-brand-indigo" />
             <h2 className="text-base font-extrabold text-slate-900">Internships</h2>
+            {totalInternshipLabel && (
+              <span className="ml-1 px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-[11px] font-semibold text-brand-indigo">
+                Total: {totalInternshipLabel}
+              </span>
+            )}
           </div>
           <Button
             type="button"
@@ -726,10 +934,20 @@ export function BuilderForm({
           </p>
         ) : (
           <div className="space-y-4">
-            {form.internships.map((it, idx) => (
+            {form.internships.map((it, idx) => {
+              const parsed = parseDurationToMonths(it.duration);
+              const durInfo = calculateDurationInfo(parsed.start, parsed.end, parsed.ongoing);
+              return (
               <div key={idx} className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-3">
                 <div className="flex items-center justify-between">
-                  <span className="text-xs font-bold text-slate-500 uppercase">Internship #{idx + 1}</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-xs font-bold text-slate-500 uppercase">Internship #{idx + 1}</span>
+                    {durInfo.label && (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
+                        {durInfo.label}
+                      </span>
+                    )}
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -763,17 +981,62 @@ export function BuilderForm({
                     placeholder="Intern Role (e.g., ML Engineer Intern)"
                     className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                   />
-                  <input
-                    type="text"
-                    value={it.duration}
-                    onChange={(e) => {
-                      const next = [...form.internships];
-                      next[idx] = { ...it, duration: e.target.value };
-                      onChange({ ...form, internships: next });
-                    }}
-                    placeholder="Duration (e.g., May 2024 - Jul 2024)"
-                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                  />
+                  <div>
+                    <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                    <input
+                      type="month"
+                      value={parsed.start}
+                      onChange={(e) => {
+                        const next = [...form.internships];
+                        next[idx] = {
+                          ...it,
+                          duration: formatDurationRange(e.target.value, parsed.end, parsed.ongoing),
+                        };
+                        onChange({ ...form, internships: next });
+                      }}
+                      className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
+                    />
+                  </div>
+                  <div>
+                    <div className="flex items-center justify-between mb-1">
+                      <label className="block text-[11px] font-semibold text-slate-600">End Date</label>
+                      <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={parsed.ongoing}
+                          onChange={(e) => {
+                            const next = [...form.internships];
+                            next[idx] = {
+                              ...it,
+                              duration: formatDurationRange(parsed.start, "", e.target.checked),
+                            };
+                            onChange({ ...form, internships: next });
+                          }}
+                          className="rounded border-slate-300 text-brand-indigo"
+                        />
+                        Ongoing
+                      </label>
+                    </div>
+                    <input
+                      type="month"
+                      value={parsed.end}
+                      disabled={parsed.ongoing}
+                      onChange={(e) => {
+                        const next = [...form.internships];
+                        next[idx] = {
+                          ...it,
+                          duration: formatDurationRange(parsed.start, e.target.value, false),
+                        };
+                        onChange({ ...form, internships: next });
+                      }}
+                      className={`w-full px-3 py-2 rounded-lg border bg-white text-sm disabled:bg-slate-100 disabled:text-slate-400 ${
+                        durInfo.error ? "border-rose-400" : "border-slate-200"
+                      }`}
+                    />
+                    {durInfo.error && (
+                      <p className="mt-1 text-[11px] font-medium text-rose-600">{durInfo.error}</p>
+                    )}
+                  </div>
                   <input
                     type="text"
                     value={it.location}
@@ -783,7 +1046,7 @@ export function BuilderForm({
                       onChange({ ...form, internships: next });
                     }}
                     placeholder="Location (e.g., Remote / Pune)"
-                    className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
+                    className="md:col-span-2 px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                   />
                 </div>
                 <textarea
@@ -798,7 +1061,8 @@ export function BuilderForm({
                   className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                 />
               </div>
-            ))}
+              );
+            })}
           </div>
         )}
       </Card>
@@ -829,10 +1093,21 @@ export function BuilderForm({
         </div>
 
         <div className="space-y-4">
-          {form.projects.map((pr, idx) => (
+          {form.projects.map((pr, idx) => {
+            const parsed = parseDurationToMonths(pr.duration);
+            const durInfo = calculateDurationInfo(parsed.start, parsed.end, parsed.ongoing);
+            const linkErr = validateResumeUrl(pr.link);
+            return (
             <div key={idx} className="p-4 rounded-xl bg-slate-50/70 border border-slate-200/80 space-y-3">
               <div className="flex items-center justify-between">
-                <span className="text-xs font-bold text-slate-500 uppercase">Project #{idx + 1}</span>
+                <div className="flex items-center gap-2">
+                  <span className="text-xs font-bold text-slate-500 uppercase">Project #{idx + 1}</span>
+                  {durInfo.label && (
+                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 border border-emerald-200 text-[11px] font-semibold text-emerald-700">
+                      {durInfo.label}
+                    </span>
+                  )}
+                </div>
                 {form.projects.length > 0 && (
                   <button
                     type="button"
@@ -868,28 +1143,78 @@ export function BuilderForm({
                   placeholder="Tech Stack (e.g., React, FastAPI, PostgreSQL)"
                   className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
                 />
-                <input
-                  type="text"
-                  value={pr.link}
-                  onChange={(e) => {
-                    const next = [...form.projects];
-                    next[idx] = { ...pr, link: e.target.value };
-                    onChange({ ...form, projects: next });
-                  }}
-                  placeholder="GitHub / Live URL (optional)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
-                <input
-                  type="text"
-                  value={pr.duration}
-                  onChange={(e) => {
-                    const next = [...form.projects];
-                    next[idx] = { ...pr, duration: e.target.value };
-                    onChange({ ...form, projects: next });
-                  }}
-                  placeholder="Timeline (optional, e.g., Jan 2025)"
-                  className="px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
-                />
+                <div className="md:col-span-2">
+                  <input
+                    type="url"
+                    value={pr.link}
+                    onChange={(e) => {
+                      const next = [...form.projects];
+                      next[idx] = { ...pr, link: e.target.value };
+                      onChange({ ...form, projects: next });
+                    }}
+                    placeholder="GitHub / Live URL (optional, e.g., https://github.com/user/repo)"
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm ${
+                      linkErr ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {linkErr && <p className="mt-1 text-[11px] font-medium text-rose-600">{linkErr}</p>}
+                </div>
+                <div>
+                  <label className="block text-[11px] font-semibold text-slate-600 mb-1">Start Date</label>
+                  <input
+                    type="month"
+                    value={parsed.start}
+                    onChange={(e) => {
+                      const next = [...form.projects];
+                      next[idx] = {
+                        ...pr,
+                        duration: formatDurationRange(e.target.value, parsed.end, parsed.ongoing),
+                      };
+                      onChange({ ...form, projects: next });
+                    }}
+                    className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
+                  />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="block text-[11px] font-semibold text-slate-600">End Date</label>
+                    <label className="inline-flex items-center gap-1.5 text-[11px] text-slate-600 cursor-pointer">
+                      <input
+                        type="checkbox"
+                        checked={parsed.ongoing}
+                        onChange={(e) => {
+                          const next = [...form.projects];
+                          next[idx] = {
+                            ...pr,
+                            duration: formatDurationRange(parsed.start, "", e.target.checked),
+                          };
+                          onChange({ ...form, projects: next });
+                        }}
+                        className="rounded border-slate-300 text-brand-indigo"
+                      />
+                      Ongoing
+                    </label>
+                  </div>
+                  <input
+                    type="month"
+                    value={parsed.end}
+                    disabled={parsed.ongoing}
+                    onChange={(e) => {
+                      const next = [...form.projects];
+                      next[idx] = {
+                        ...pr,
+                        duration: formatDurationRange(parsed.start, e.target.value, false),
+                      };
+                      onChange({ ...form, projects: next });
+                    }}
+                    className={`w-full px-3 py-2 rounded-lg border bg-white text-sm disabled:bg-slate-100 disabled:text-slate-400 ${
+                      durInfo.error ? "border-rose-400" : "border-slate-200"
+                    }`}
+                  />
+                  {durInfo.error && (
+                    <p className="mt-1 text-[11px] font-medium text-rose-600">{durInfo.error}</p>
+                  )}
+                </div>
               </div>
               <textarea
                 rows={3}
@@ -903,7 +1228,8 @@ export function BuilderForm({
                 className="w-full px-3 py-2 rounded-lg border border-slate-200 bg-white text-sm"
               />
             </div>
-          ))}
+            );
+          })}
         </div>
       </Card>
 
@@ -976,17 +1302,28 @@ export function BuilderForm({
                       placeholder="Issuer (e.g., AWS)"
                       className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm"
                     />
-                    <input
-                      type="text"
-                      value={ct.year}
-                      onChange={(e) => {
-                        const next = [...form.certifications];
-                        next[idx] = { ...ct, year: e.target.value };
-                        onChange({ ...form, certifications: next });
-                      }}
-                      placeholder="Year (e.g., 2025)"
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white text-sm"
-                    />
+                    <div>
+                      <input
+                        type="text"
+                        inputMode="numeric"
+                        maxLength={4}
+                        value={ct.year}
+                        onChange={(e) => {
+                          const next = [...form.certifications];
+                          next[idx] = { ...ct, year: e.target.value.replace(/[^0-9]/g, "").slice(0, 4) };
+                          onChange({ ...form, certifications: next });
+                        }}
+                        placeholder="Year (e.g., 2025)"
+                        className={`w-full px-3 py-1.5 rounded-lg border bg-white text-sm ${
+                          validateEducationYear(ct.year, "Year") ? "border-rose-400" : "border-slate-200"
+                        }`}
+                      />
+                      {validateEducationYear(ct.year, "Year") && (
+                        <p className="mt-1 text-[11px] font-medium text-rose-600">
+                          {validateEducationYear(ct.year, "Year")}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
               ))}

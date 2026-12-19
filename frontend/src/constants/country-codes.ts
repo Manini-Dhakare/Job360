@@ -287,8 +287,27 @@ export function sanitizePhoneDigits(value: string): string {
   return value.replace(/[^0-9]/g, "").slice(0, 10);
 }
 
-export function isValidTenDigitPhone(value: string): boolean {
-  return /^[0-9]{10}$/.test(value.trim());
+const INVALID_SEQUENTIAL_PHONES = new Set(["0123456789", "1234567890"]);
+
+export function getPhoneValidationError(value: string, countryIso?: string): string | null {
+  const cleaned = value.trim();
+  if (!/^[0-9]{10}$/.test(cleaned)) {
+    return "Please enter a valid 10-digit mobile number (numbers only).";
+  }
+  if (/^([0-9])\1{9}$/.test(cleaned) || INVALID_SEQUENTIAL_PHONES.has(cleaned)) {
+    return "Please enter a real mobile number (cannot be all identical or sequential digits).";
+  }
+  if (countryIso === "IN" && !/^[6-9][0-9]{9}$/.test(cleaned)) {
+    return "Indian mobile numbers (+91) must be 10 digits starting with 6, 7, 8, or 9.";
+  }
+  if (cleaned.startsWith("0")) {
+    return "Mobile number cannot start with 0.";
+  }
+  return null;
+}
+
+export function isValidTenDigitPhone(value: string, countryIso?: string): boolean {
+  return getPhoneValidationError(value, countryIso) === null;
 }
 
 export function parsePhoneWithCountryCode(rawPhone?: string | null): {

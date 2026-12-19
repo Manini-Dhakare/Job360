@@ -19,7 +19,7 @@ from app.core.security import (
     verify_password,
 )
 from app.modules.auth.models import OtpCode, User
-from app.modules.auth.notifications import send_otp_email, send_otp_sms
+from app.modules.auth.notifications import send_otp_email, send_otp_sms, send_welcome_email
 from app.modules.auth.schemas import (
     OnboardingCompleteRequest,
     OtpSendRequest,
@@ -103,6 +103,12 @@ class AuthService:
         await db.commit()
         await db.refresh(user)
 
+        welcome_email_sent = await send_welcome_email(
+            user.email,
+            full_name=profile.full_name,
+            student_reg_id=user.student_reg_id,
+        )
+
         ver = int(getattr(user, "token_version", 1) or 1)
         access_token = create_access_token(str(user.user_id), token_version=ver)
         refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
@@ -122,6 +128,7 @@ class AuthService:
                 "credits": 5,
                 "credits_balance": 5,
             },
+            "welcome_email_sent": welcome_email_sent,
             "access_token": access_token,
             "refresh_token": refresh_token,
             "token_type": "bearer",
