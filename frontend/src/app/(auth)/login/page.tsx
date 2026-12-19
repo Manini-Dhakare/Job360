@@ -21,7 +21,7 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
-import { sanitizeNextPath } from "@/lib/utils";
+import { isValidEmail } from "@/lib/utils";
 import { useUserStore } from "@/stores/user-store";
 
 type LoginMode = "password" | "forgot-input" | "forgot-otp" | "create-new-password";
@@ -41,6 +41,8 @@ function LoginForm() {
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [otpEmailError, setOtpEmailError] = useState<string | null>(null);
   const [showPasswordPopup, setShowPasswordPopup] = useState(false);
   const [infoMessage, setInfoMessage] = useState<string | null>(
     justRegistered
@@ -104,8 +106,10 @@ function LoginForm() {
     e.preventDefault();
     setErrorMessage(null);
 
-    if (!email.trim()) {
-      setErrorMessage("Please enter your email address.");
+    if (!isValidEmail(email)) {
+      const msg = "Please enter a valid email address (e.g. name@example.com).";
+      setEmailError(msg);
+      setErrorMessage(msg);
       return;
     }
 
@@ -165,6 +169,12 @@ function LoginForm() {
           ? "Please enter your registered email address."
           : "Please enter your registered contact number."
       );
+      return;
+    }
+    if (otpChannel === "email" && !isValidEmail(trimmed)) {
+      const msg = "Please enter a valid email address (e.g. name@example.com).";
+      setOtpEmailError(msg);
+      setErrorMessage(msg);
       return;
     }
 
@@ -346,7 +356,7 @@ function LoginForm() {
           )}
 
           {mode === "password" && (
-            <form onSubmit={handleSubmit} className="space-y-4">
+            <form onSubmit={handleSubmit} noValidate className="space-y-4">
               <div>
                 <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
                   Email Address
@@ -360,11 +370,26 @@ function LoginForm() {
                     required
                     placeholder="name@example.com"
                     value={email}
-                    onChange={(e) => setEmail(e.target.value)}
+                    onChange={(e) => {
+                      setEmail(e.target.value);
+                      if (emailError) setEmailError(null);
+                    }}
+                    onBlur={() => {
+                      if (email.trim() && !isValidEmail(email)) {
+                        setEmailError("Please enter a valid email address (e.g. name@example.com).");
+                      }
+                    }}
                     disabled={isLoading}
-                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                    className={`block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                      emailError
+                        ? "border-rose-400 focus:ring-rose-500/30 focus:border-rose-500"
+                        : "border-slate-200 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                    }`}
                   />
                 </div>
+                {emailError && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">{emailError}</p>
+                )}
               </div>
 
               <div>
@@ -436,7 +461,7 @@ function LoginForm() {
           )}
 
           {mode === "forgot-input" && (
-            <form onSubmit={handleSendOtp} className="space-y-4">
+            <form onSubmit={handleSendOtp} noValidate className="space-y-4">
               <div>
                 <h2 className="text-base font-bold text-brand-slate">
                   Forgot Password? Sign in with OTP
@@ -459,11 +484,26 @@ function LoginForm() {
                     required
                     placeholder="name@example.com"
                     value={otpIdentifier}
-                    onChange={(e) => setOtpIdentifier(e.target.value)}
+                    onChange={(e) => {
+                      setOtpIdentifier(e.target.value);
+                      if (otpEmailError) setOtpEmailError(null);
+                    }}
+                    onBlur={() => {
+                      if (otpIdentifier.trim() && !isValidEmail(otpIdentifier)) {
+                        setOtpEmailError("Please enter a valid email address (e.g. name@example.com).");
+                      }
+                    }}
                     disabled={isLoading}
-                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                    className={`block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                      otpEmailError
+                        ? "border-rose-400 focus:ring-rose-500/30 focus:border-rose-500"
+                        : "border-slate-200 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                    }`}
                   />
                 </div>
+                {otpEmailError && (
+                  <p className="mt-1 text-[11px] font-medium text-rose-600">{otpEmailError}</p>
+                )}
               </div>
 
               <div className="pt-1 space-y-2.5">

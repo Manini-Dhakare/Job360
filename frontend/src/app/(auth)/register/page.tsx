@@ -18,11 +18,12 @@ import {
   X,
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
+import { isValidEmail } from "@/lib/utils";
 import {
   COUNTRY_CODES,
   DEFAULT_COUNTRY_ISO,
   getDialCodeForIso,
-  isValidTenDigitPhone,
+  getPhoneValidationError,
   sanitizePhoneDigits,
 } from "@/constants/country-codes";
 
@@ -41,6 +42,8 @@ export default function RegisterPage() {
   const [isLoading, setIsLoading] = useState(false);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
+  const [emailError, setEmailError] = useState<string | null>(null);
+  const [phoneError, setPhoneError] = useState<string | null>(null);
 
   const [showPasswordPopup, setShowPasswordPopup] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
@@ -50,19 +53,23 @@ export default function RegisterPage() {
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (!fullName.trim()) {
-      setErrorMessage("Please enter your full name.");
+    if (!fullName.trim() || !/[a-zA-Z]/.test(fullName)) {
+      setErrorMessage("Please enter a valid full name (must contain letters).");
       return;
     }
 
-    if (!email.trim() || !email.includes("@")) {
-      setErrorMessage("Please enter a valid email address.");
+    if (!isValidEmail(email)) {
+      const msg = "Please enter a valid email address (e.g. name@example.com).";
+      setEmailError(msg);
+      setErrorMessage(msg);
       return;
     }
 
     const cleanedPhone = phone.trim();
-    if (!isValidTenDigitPhone(cleanedPhone)) {
-      setErrorMessage("Please enter a valid 10-digit mobile number (numbers only).");
+    const phoneValidationErr = getPhoneValidationError(cleanedPhone, countryIso);
+    if (phoneValidationErr) {
+      setPhoneError(phoneValidationErr);
+      setErrorMessage(phoneValidationErr);
       return;
     }
 
@@ -100,8 +107,11 @@ export default function RegisterPage() {
       });
 
       if (response.data?.success) {
+        const emailSent = response.data?.data?.welcome_email_sent;
         setSuccessMessage(
-          "Account created successfully! 5 free credits granted. Redirecting to login..."
+          emailSent
+            ? "Account created successfully! A confirmation email has been sent & 5 free credits granted. Redirecting to login..."
+            : "Account created successfully! 5 free credits granted. Redirecting to login..."
         );
         setTimeout(() => {
           router.push("/login?registered=true");
@@ -253,7 +263,7 @@ export default function RegisterPage() {
             </div>
           )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4">
             <div>
               <label className="block text-xs font-bold uppercase tracking-wider text-brand-slate">
                 Full Name
@@ -287,11 +297,26 @@ export default function RegisterPage() {
                   required
                   placeholder="name@example.com"
                   value={email}
-                  onChange={(e) => setEmail(e.target.value)}
+                  onChange={(e) => {
+                    setEmail(e.target.value);
+                    if (emailError) setEmailError(null);
+                  }}
+                  onBlur={() => {
+                    if (email.trim() && !isValidEmail(email)) {
+                      setEmailError("Please enter a valid email address (e.g. name@example.com).");
+                    }
+                  }}
                   disabled={isLoading}
-                  className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                  className={`block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                    emailError
+                      ? "border-rose-400 focus:ring-rose-500/30 focus:border-rose-500"
+                      : "border-slate-200 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                  }`}
                 />
               </div>
+              {emailError && (
+                <p className="mt-1 text-[11px] font-medium text-rose-600">{emailError}</p>
+              )}
             </div>
 
             <div>
@@ -305,7 +330,13 @@ export default function RegisterPage() {
                 <select
                   aria-label="Country code"
                   value={countryIso}
-                  onChange={(e) => setCountryIso(e.target.value)}
+                  onChange={(e) => {
+                    const nextIso = e.target.value;
+                    setCountryIso(nextIso);
+                    if (phone.trim()) {
+                      setPhoneError(getPhoneValidationError(phone, nextIso));
+                    }
+                  }}
                   disabled={isLoading}
                   className="sm:col-span-5 block w-full px-3 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white text-brand-slate focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
                 >
@@ -322,16 +353,32 @@ export default function RegisterPage() {
                   <input
                     type="tel"
                     inputMode="numeric"
+                    minLength={10}
                     maxLength={10}
                     required
                     placeholder="e.g. 9876543210"
                     value={phone}
-                    onChange={(e) => setPhone(sanitizePhoneDigits(e.target.value))}
+                    onChange={(e) => {
+                      setPhone(sanitizePhoneDigits(e.target.value));
+                      if (phoneError) setPhoneError(null);
+                    }}
+                    onBlur={() => {
+                      if (phone.trim()) {
+                        setPhoneError(getPhoneValidationError(phone, countryIso));
+                      }
+                    }}
                     disabled={isLoading}
-                    className="block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border border-slate-200 bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo transition"
+                    className={`block w-full pl-10 pr-3.5 py-2.5 text-sm rounded-xl border bg-slate-50/50 focus:bg-white placeholder:text-slate-400 focus:outline-none focus:ring-2 transition ${
+                      phoneError
+                        ? "border-rose-400 focus:ring-rose-500/30 focus:border-rose-500"
+                        : "border-slate-200 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                    }`}
                   />
                 </div>
               </div>
+              {phoneError && (
+                <p className="mt-1 text-[11px] font-medium text-rose-600">{phoneError}</p>
+              )}
             </div>
 
             <div>

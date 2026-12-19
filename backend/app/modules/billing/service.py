@@ -152,8 +152,8 @@ async def apply_coupon_discount(db, price_inr: float, coupon_code: str | None) -
         discount = round(float(price_inr) * (float(coupon.discount_value) / 100.0), 2)
     else:
         discount = round(float(coupon.discount_value), 2)
-    discount = min(discount, max(0.0, float(price_inr) - 1.0))
-    final_inr = round(max(1.0, float(price_inr) - discount), 2)
+    discount = min(discount, float(price_inr))
+    final_inr = round(max(0.0, float(price_inr) - discount), 2)
     return discount, final_inr, code
 
 
