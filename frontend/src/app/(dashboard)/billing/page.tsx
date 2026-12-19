@@ -100,6 +100,7 @@ export default function BillingPage() {
   const [transactions, setTransactions] = useState<CreditTx[]>([]);
   const [refilling, setRefilling] = useState(false);
   const [payingSlug, setPayingSlug] = useState<string | null>(null);
+  const [plans, setPlans] = useState(RAZORPAY_PLANS);
   const [checkoutPlan, setCheckoutPlan] = useState<(typeof RAZORPAY_PLANS)[number] | null>(null);
   const [showPromoInput, setShowPromoInput] = useState(false);
   const [promoCode, setPromoCode] = useState("");
@@ -128,6 +129,26 @@ export default function BillingPage() {
         });
       }
       setTransactions(txRes.data?.data || []);
+      try {
+        const plansRes = await apiClient.get("/billing/plans");
+        const apiPlans = plansRes.data?.data;
+        if (Array.isArray(apiPlans) && apiPlans.length > 0) {
+          setPlans(
+            apiPlans.map((p: { slug: string; name: string; price_inr: number; credits: number; cadence: string; badge: string; popular: boolean; features: string[] }) => ({
+              slug: p.slug,
+              name: p.name,
+              priceInr: p.price_inr,
+              credits: p.credits,
+              cadence: p.cadence,
+              badge: p.badge,
+              popular: p.popular,
+              features: p.features || [],
+            }))
+          );
+        }
+      } catch {
+        // Keep fallback plans if /billing/plans fails
+      }
     } catch {
       // Keep store values if network fails
     }
@@ -348,7 +369,7 @@ export default function BillingPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {RAZORPAY_PLANS.map((plan) => (
+          {plans.map((plan) => (
             <div
               key={plan.slug}
               className={`rounded-2xl border p-6 flex flex-col justify-between transition ${

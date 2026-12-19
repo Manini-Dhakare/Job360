@@ -19,6 +19,37 @@ from app.modules.billing.service import (
 router = APIRouter()
 
 
+@router.get("/plans")
+async def list_public_plans(db: AsyncSession = Depends(get_db_session)):
+    """Return active subscription plans configured in Admin."""
+    from sqlalchemy import select
+    from app.modules.billing.models import SubscriptionPlan
+
+    rows = (
+        await db.execute(
+            select(SubscriptionPlan)
+            .where(SubscriptionPlan.is_active.is_(True))
+            .order_by(SubscriptionPlan.price_inr.asc())
+        )
+    ).scalars().all()
+    return standard_success_response(
+        [
+            {
+                "slug": p.slug,
+                "name": p.name,
+                "price_inr": int(p.price_inr or 0),
+                "credits": int(p.credits_quota or 0),
+                "cadence": p.duration_label or "per month",
+                "badge": f"{int(p.discount_pct)}% Off" if p.discount_pct else ("Most Popular" if p.is_popular else "Plan"),
+                "popular": bool(p.is_popular),
+                "features": list(p.features or []),
+            }
+            for p in rows
+            if int(p.price_inr or 0) > 0
+        ]
+    )
+
+
 @router.post("/validate-coupon")
 async def validate_coupon(
     payload: CouponValidateRequest,
@@ -32,16 +63,18 @@ async def validate_coupon(
     plan = (
         await db.execute(select(SubscriptionPlan).where(SubscriptionPlan.slug == payload.plan_slug))
     ).scalar_one_or_none()
-    if not plan:
+    fallback_prices = {"starter": 199.0, "pro": 499.0, "executive": 999.0}
+    subtotal_inr = float(plan.price_inr) if plan else fallback_prices.get(payload.plan_slug)
+    if subtotal_inr is None:
         raise HTTPException(status_code=404, detail=f"Plan '{payload.plan_slug}' not found")
     try:
-        discount_inr, final_inr, code = await apply_coupon_discount(db, float(plan.price_inr), payload.coupon_code)
+        discount_inr, final_inr, code = await apply_coupon_discount(db, subtotal_inr, payload.coupon_code, plan_slug=payload.plan_slug)
     except ValueError as exc:
         raise HTTPException(status_code=400, detail=str(exc))
     return standard_success_response(
         {
             "coupon_code": code,
-            "subtotal_inr": float(plan.price_inr),
+            "subtotal_inr": subtotal_inr,
             "discount_inr": discount_inr,
             "final_inr": final_inr,
         }
