@@ -1,5 +1,6 @@
 """Resume Parsing & Normalization Service (Module 2)"""
 from datetime import datetime
+from functools import lru_cache
 import io
 import re
 import uuid
@@ -428,8 +429,8 @@ def extract_skills_from_text(text: str) -> List[str]:
     return found
 
 
-def extract_job_skills_detailed(job_title: str, job_description: str) -> Tuple[List[str], Set[str]]:
-    """Extract job skills and identify which were explicitly present vs role-default inferred."""
+@lru_cache(maxsize=4096)
+def _extract_job_skills_cached(job_title: str, job_description: str) -> Tuple[Tuple[str, ...], frozenset]:
     jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
     explicit_low: Set[str] = {s.lower() for s in jd_skills}
     if len(jd_skills) < 2:
@@ -452,7 +453,13 @@ def extract_job_skills_detailed(job_title: str, job_description: str) -> Tuple[L
                     seen.add(sk.lower())
                     if len(jd_skills) >= 8:
                         break
-    return jd_skills, explicit_low
+    return tuple(jd_skills), frozenset(explicit_low)
+
+
+def extract_job_skills_detailed(job_title: str, job_description: str) -> Tuple[List[str], Set[str]]:
+    """Extract job skills and identify which were explicitly present vs role-default inferred."""
+    cached_skills, cached_explicit = _extract_job_skills_cached(job_title or "", job_description or "")
+    return list(cached_skills), set(cached_explicit)
 
 
 def extract_job_skills(job_title: str, job_description: str) -> List[str]:

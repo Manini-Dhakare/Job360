@@ -1,4 +1,5 @@
 """Job Exploration & Multi-Source Aggregation Service (Module 3)"""
+import asyncio
 import hashlib
 import math
 import os
@@ -13,7 +14,11 @@ from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, strip_html
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
-from app.modules.matching.service import MatchingService, compute_job_scores
+from app.modules.matching.service import (
+    MatchingService,
+    build_candidate_match_context,
+    compute_job_scores,
+)
 
 
 def make_dedup_hash(company: str, title: str, location: str) -> str:
@@ -496,7 +501,7 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 300
+_MAX_CANDIDATE_SCAN = 20000
 
 
 class JobService:
@@ -606,6 +611,7 @@ class JobService:
                 adzuna_app_id=adzuna_id,
                 adzuna_app_key=adzuna_key,
                 jooble_key=jooble_key,
+                apify_token=getattr(settings, "APIFY_API_TOKEN", ""),
             )
             items_to_insert.extend(batch)
             if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
@@ -712,7 +718,10 @@ class JobService:
         now = datetime.utcnow()
         if _LAST_EXPIRY_RUN is None or (now - _LAST_EXPIRY_RUN) >= timedelta(hours=1):
             _LAST_EXPIRY_RUN = now
-            await JobService.expire_stale_jobs(db, days=90)
+            try:
+                await JobService.expire_stale_jobs(db, days=90)
+            except Exception:
+                await db.rollback()
 
         await JobService.ensure_seed_jobs(db)
         profile, resume = await MatchingService.get_candidate_context(db, user)
@@ -728,14 +737,17 @@ class JobService:
             for job, company, source in raw_rows:
                 company_name = (company.name if company else None) or job.company_name or "Company"
                 source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
+                title_text = job.title or ""
+                desc_text = job.description or ""
+                loc_text = job.location or ""
 
-                if india_only and not is_india_job(job.location or "", job.title, job.description):
+                if india_only and not is_india_job(loc_text, title_text, desc_text):
                     continue
-                if match_roles and target_role_str and not q_low and not matches_target_roles(job.title, job.description, target_role_str):
+                if match_roles and target_role_str and not q_low and not matches_target_roles(title_text, desc_text, target_role_str):
                     continue
-                if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
+                if q_low and q_low not in title_text.lower() and q_low not in company_name.lower() and q_low not in desc_text.lower():
                     continue
-                if loc_terms and not any(term in (job.location or "").lower() for term in loc_terms):
+                if loc_terms and not any(term in loc_text.lower() for term in loc_terms):
                     continue
                 if remote is True and not job.is_remote:
                     continue
@@ -754,19 +766,6 @@ class JobService:
             sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
-                cat_fp = await _catalog_fingerprint(db)
-                cache_key = (
-                    cand_fp,
-                    cat_fp,
-                    q_low,
-                    tuple(loc_terms),
-                    bool(remote) if remote is not None else None,
-                    src_low,
-                    min_score_val,
-                    sort_by,
-                    bool(india_only),
-                    bool(match_roles),
-                )
                 rows = await JobService._fetch_candidate_rows(
                     db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
                 )
@@ -775,56 +774,74 @@ class JobService:
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
         saved_ids = {str(jid) for jid in saved_res.scalars().all()}
 
-        scored: List[dict] = []
-        for job, company_name, source_name in filtered:
-            scores = compute_job_scores(
-                job.title,
-                job.description,
-                job.location,
-                bool(job.is_remote),
-                job.min_yoe or 0,
-                profile,
-                resume,
-                use_neural=False,
-            )
-            if scores["best_match_score"] < min_score:
-                continue
+        safe_page_size = max(1, min(100, page_size))
 
-            scored.append(
-                {
+        def _score_and_paginate():
+            cand_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+
+            def _to_item(job, company_name: str, source_name: str) -> Optional[dict]:
+                scores = compute_job_scores(
+                    job.title or "",
+                    job.description or "",
+                    job.location,
+                    bool(job.is_remote),
+                    job.min_yoe or 0,
+                    profile,
+                    resume,
+                    use_neural=False,
+                    candidate_context=cand_ctx,
+                )
+                if scores["best_match_score"] < min_score:
+                    return None
+                return {
                     "job_id": str(job.job_id),
-                    "title": job.title,
+                    "title": job.title or "",
                     "company_id": str(job.company_id) if job.company_id else None,
                     "company_name": company_name,
                     "source_name": source_name,
-                    "source_url": job.source_url,
-                    "location": job.location,
+                    "source_url": job.source_url or "",
+                    "location": job.location or "",
                     "is_remote": bool(job.is_remote),
                     "min_yoe": job.min_yoe,
                     "salary_min": float(job.salary_min) if job.salary_min else None,
                     "salary_max": float(job.salary_max) if job.salary_max else None,
-                    "description": job.description,
+                    "description": job.description or "",
                     "posted_at": job.posted_at.isoformat() if job.posted_at else None,
                     "is_saved": str(job.job_id) in saved_ids,
                     **scores,
                 }
-            )
 
-        if sort_by == "ats_score":
-            scored.sort(key=lambda x: x["ats_score"], reverse=True)
-        elif sort_by == "recent":
-            scored.sort(key=lambda x: x["posted_at"] or "", reverse=True)
-        else:
-            scored.sort(key=lambda x: x["best_match_score"], reverse=True)
+            if sort_by == "recent" and min_score <= 0:
+                total_local = len(filtered)
+                total_pages_local = max(1, math.ceil(total_local / safe_page_size)) if total_local > 0 else 1
+                safe_page_local = max(1, min(page, total_pages_local))
+                start_local = (safe_page_local - 1) * safe_page_size
+                page_rows = filtered[start_local : start_local + safe_page_size]
+                items_local = [
+                    it for it in (_to_item(j, c, s) for j, c, s in page_rows) if it is not None
+                ]
+            else:
+                scored = [
+                    it for it in (_to_item(j, c, s) for j, c, s in filtered) if it is not None
+                ]
+                if sort_by == "ats_score":
+                    scored.sort(key=lambda x: x["ats_score"], reverse=True)
+                elif sort_by == "recent":
+                    scored.sort(key=lambda x: x["posted_at"] or "", reverse=True)
+                else:
+                    scored.sort(key=lambda x: x["best_match_score"], reverse=True)
 
-        total = len(scored)
-        safe_page_size = max(1, min(100, page_size))
-        total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
-        safe_page = max(1, min(page, total_pages))
-        start = (safe_page - 1) * safe_page_size
-        page_items = scored[start : start + safe_page_size]
-        for item in page_items:
-            item["description"] = strip_html(item["description"])
+                total_local = len(scored)
+                total_pages_local = max(1, math.ceil(total_local / safe_page_size)) if total_local > 0 else 1
+                safe_page_local = max(1, min(page, total_pages_local))
+                start_local = (safe_page_local - 1) * safe_page_size
+                items_local = scored[start_local : start_local + safe_page_size]
+
+            for item in items_local:
+                item["description"] = strip_html(item["description"])
+            return items_local, total_local, safe_page_local, total_pages_local
+
+        page_items, total, safe_page, total_pages = await asyncio.to_thread(_score_and_paginate)
 
         return {
             "jobs": page_items,

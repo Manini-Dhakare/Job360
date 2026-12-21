@@ -103,6 +103,31 @@ class BiEncoderEmbeddingEngine:
         return max(0.0, min(1.0, dot / (norm_a * norm_b)))
 
     @staticmethod
+    def tokenize_lexical(text: str) -> tuple[Counter, float]:
+        """Tokenize text once and precompute its L2 norm for fast bulk cosine similarity."""
+        tokens = Counter(re.findall(r"[a-z0-9+#.]{2,}", (text or "").lower()))
+        if not tokens:
+            return tokens, 0.0
+        return tokens, math.sqrt(sum(v * v for v in tokens.values()))
+
+    @staticmethod
+    def lexical_cosine_precomputed(tokens_a: Counter, norm_a: float, text_b: str) -> float:
+        """Fast TF cosine similarity reusing precomputed candidate tokens and norm."""
+        if not tokens_a or norm_a == 0.0 or not text_b:
+            return 0.0
+        tokens_b = Counter(re.findall(r"[a-z0-9+#.]{2,}", text_b.lower()))
+        if not tokens_b:
+            return 0.0
+        if len(tokens_a) <= len(tokens_b):
+            dot = sum(v * tokens_b[k] for k, v in tokens_a.items() if k in tokens_b)
+        else:
+            dot = sum(v * tokens_a[k] for k, v in tokens_b.items() if k in tokens_a)
+        norm_b = math.sqrt(sum(v * v for v in tokens_b.values()))
+        if norm_b == 0.0:
+            return 0.0
+        return max(0.0, min(1.0, dot / (norm_a * norm_b)))
+
+    @staticmethod
     def lexical_cosine(text_a: str, text_b: str) -> float:
         """Zero-dependency TF cosine similarity fallback when torch is not installed."""
         tokens_a = Counter(re.findall(r"[a-z0-9+#.]{2,}", text_a.lower()))

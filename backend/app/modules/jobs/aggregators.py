@@ -647,15 +647,323 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
     return items
 
 
+async def fetch_freshersworld_india(client: httpx.AsyncClient, query: str) -> List[Dict[str, Any]]:
+    """Fetch India jobs from Freshersworld."""
+    items: List[Dict[str, Any]] = []
+    slug = re.sub(r"[^a-z0-9]+", "-", (query or "software engineer").lower()).strip("-") or "software-engineer"
+    urls = [
+        f"https://www.freshersworld.com/jobs/jobsearch/{slug}-jobs-in-india",
+        "https://www.freshersworld.com/jobs",
+    ]
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    for url in urls:
+        try:
+            resp = await client.get(url, headers=headers)
+            if resp.status_code != 200:
+                continue
+            html_text = resp.text
+            # Match job links on Freshersworld job cards
+            for match in re.finditer(
+                r'<a[^>]+href="(https://www\.freshersworld\.com/jobs/[^"]+)"[^>]*>(.*?)</a>',
+                html_text,
+                re.IGNORECASE | re.DOTALL,
+            ):
+                job_url, raw_title = match.group(1), strip_html(match.group(2))
+                if not raw_title or len(raw_title) < 4 or "jobsearch" in job_url:
+                    continue
+                items.append(
+                    {
+                        "company": "Freshersworld Employer",
+                        "domain": "freshersworld.com",
+                        "source_name": "Freshersworld",
+                        "source_type": "FEED",
+                        "title": raw_title[:180],
+                        "location": "India",
+                        "is_remote": "remote" in raw_title.lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": job_url,
+                        "description": f"{raw_title} — sourced from Freshersworld India.",
+                        "posted_at": datetime.utcnow(),
+                    }
+                )
+            if items:
+                break
+        except Exception as exc:
+            logger.warning(f"Freshersworld fetch error: {exc}")
+    return items[:50]
+
+
+async def fetch_wellfound_india(client: httpx.AsyncClient, query: str) -> List[Dict[str, Any]]:
+    """Fetch India jobs from Wellfound."""
+    items: List[Dict[str, Any]] = []
+    slug = re.sub(r"[^a-z0-9]+", "-", (query or "software-engineer").lower()).strip("-") or "software-engineer"
+    urls = [
+        f"https://wellfound.com/role/l/{slug}/india",
+        "https://wellfound.com/jobs",
+    ]
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    for url in urls:
+        try:
+            resp = await client.get(url, headers=headers)
+            if resp.status_code != 200:
+                continue
+            html_text = resp.text
+            for match in re.finditer(
+                r'<a[^>]+href="(/jobs/[^"]+)"[^>]*>(.*?)</a>',
+                html_text,
+                re.IGNORECASE | re.DOTALL,
+            ):
+                path, raw_title = match.group(1), strip_html(match.group(2))
+                if not raw_title or len(raw_title) < 4:
+                    continue
+                items.append(
+                    {
+                        "company": "Wellfound Startup",
+                        "domain": "wellfound.com",
+                        "source_name": "Wellfound",
+                        "source_type": "FEED",
+                        "title": raw_title[:180],
+                        "location": "India",
+                        "is_remote": "remote" in raw_title.lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": f"https://wellfound.com{path}",
+                        "description": f"{raw_title} — sourced from Wellfound.",
+                        "posted_at": datetime.utcnow(),
+                    }
+                )
+            if items:
+                break
+        except Exception as exc:
+            logger.warning(f"Wellfound fetch error: {exc}")
+    return items[:50]
+
+
+APIFY_ACTORS: List[Tuple[str, str]] = [
+    ("shahidirfan~Wellfound-Jobs-Scraper", "Wellfound"),
+    ("shahidirfan~freshersworld-jobs-scraper", "Freshersworld"),
+    ("blackfalcondata~naukri-jobs-feed", "Naukri"),
+    ("valig~indeed-jobs-scraper", "Indeed"),
+    ("valig~linkedin-jobs-scraper", "LinkedIn"),
+]
+
+
+async def fetch_apify_actor_jobs(
+    client: httpx.AsyncClient,
+    actor_id: str,
+    source_name: str,
+    api_token: str,
+    query: str,
+) -> List[Dict[str, Any]]:
+    """Run an Apify Actor synchronously and normalize its dataset items."""
+    if not api_token:
+        return []
+    items: List[Dict[str, Any]] = []
+    actor_slug = actor_id.replace("/", "~")
+    url = f"https://api.apify.com/v2/acts/{actor_slug}/run-sync-get-dataset-items"
+    try:
+        resp = await client.post(
+            url,
+            params={"token": api_token, "timeout": 25, "memory": 512},
+            json={"keyword": query, "query": query, "search": query, "location": "India", "country": "India", "maxItems": 25},
+            timeout=28.0,
+        )
+        if resp.status_code not in (200, 201):
+            logger.warning(f"Apify {source_name} ({actor_slug}) returned {resp.status_code}")
+            return []
+        data = resp.json()
+        if not isinstance(data, list):
+            return []
+        for j in data:
+            if not isinstance(j, dict):
+                continue
+            title = strip_html(j.get("title") or j.get("jobTitle") or j.get("positionName") or "")
+            if not title:
+                continue
+            loc = j.get("location") or j.get("jobLocation") or "India"
+            desc = strip_html(j.get("description") or j.get("jobDescription") or title)
+            items.append(
+                {
+                    "company": j.get("company") or j.get("companyName") or f"{source_name} Employer",
+                    "domain": "",
+                    "source_name": source_name,
+                    "source_type": "API",
+                    "title": title[:180],
+                    "location": _normalize_location(str(loc)),
+                    "is_remote": "remote" in f"{title} {loc}".lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "source_url": j.get("url") or j.get("jobUrl") or j.get("link") or "",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("postedAt") or j.get("datePosted") or j.get("publishedAt")),
+                }
+            )
+    except Exception as exc:
+        logger.warning(f"Apify {source_name} fetch error: {exc}")
+    return items
+
+
+# Public career-board URLs for staffing/recruiting ATS platforms.
+# Add real company/agency career board URLs under each ATS to fetch their jobs.
+ATS_BOARD_URLS: Dict[str, List[str]] = {
+    "Bullhorn": [],
+    "CEIPAL": [],
+    "Recruit CRM": [],
+    "iSmartRecruit": [],
+    "Vincere": [],
+    "JobAdder": [],
+    "Crelate": [
+        "https://jobs.crelate.com/portal/agilysis",
+        "https://jobs.crelate.com/portal/geniusbsi",
+        "https://jobs.crelate.com/cpgtalentmanagement",
+    ],
+    "Recruiterflow": [
+        "https://recruiterflow.com/wishup/jobs",
+        "https://recruiterflow.com/instamojo/jobs",
+        "https://recruiterflow.com/vitanaprivatelimited/jobs",
+    ],
+    "Manatal": [
+        "https://endowus.careers-page.com",
+    ],
+    "PCRecruiter": [],
+    "RecruitBPM": [],
+    "Oorwin": [],
+    "Loxo": [],
+    "TrackerRMS": [],
+    "JobDiva": [],
+    "TempWorks": [],
+    "Erecruit": [],
+    "AkkenCloud": [],
+    "CATS": [
+        "https://cbsinfosys.catsone.com/careers",
+    ],
+    "Recruiterbox": [],
+    "Placement Partner": [],
+    "TargetRecruit": [],
+    "Zoho Recruit": [
+        "https://indiamarketentry.zohorecruit.in/jobs/Careers",
+    ],
+}
+
+
+async def _fetch_single_ats_board(
+    client: httpx.AsyncClient,
+    ats_name: str,
+    board_url: str,
+) -> List[Dict[str, Any]]:
+    """Fetch public job listings from a single ATS career board (JSON, RSS/XML, or HTML)."""
+    items: List[Dict[str, Any]] = []
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    try:
+        resp = await client.get(board_url, headers=headers, timeout=15.0)
+        if resp.status_code != 200:
+            logger.warning(f"ATS {ats_name} ({board_url}) returned {resp.status_code}")
+            return []
+
+        ctype = (resp.headers.get("content-type") or "").lower()
+        body = resp.text
+
+        # 1. XML / RSS feed
+        if "xml" in ctype or body.lstrip().startswith(("<?xml", "<rss", "<feed")):
+            return parse_rss_jobs(body, ats_name, board_url)
+
+        # 2. JSON feed
+        if "json" in ctype or body.lstrip().startswith(("[", "{")):
+            try:
+                payload = resp.json()
+                raw_jobs = payload if isinstance(payload, list) else (
+                    payload.get("jobs") or payload.get("data") or payload.get("results") or []
+                )
+                for j in raw_jobs if isinstance(raw_jobs, list) else []:
+                    if not isinstance(j, dict):
+                        continue
+                    title = strip_html(j.get("title") or j.get("jobTitle") or j.get("name") or "")
+                    if not title:
+                        continue
+                    loc = str(j.get("location") or j.get("city") or "India")
+                    desc = strip_html(j.get("description") or j.get("summary") or title)
+                    if not is_india_job(loc, title, desc):
+                        continue
+                    items.append(
+                        {
+                            "company": j.get("company") or j.get("companyName") or f"{ats_name} Client",
+                            "domain": "",
+                            "source_name": ats_name,
+                            "source_type": "FEED",
+                            "title": title[:180],
+                            "location": _normalize_location(loc),
+                            "is_remote": "remote" in f"{title} {loc}".lower(),
+                            "salary_min": None,
+                            "salary_max": None,
+                            "source_url": j.get("url") or j.get("applyUrl") or j.get("link") or board_url,
+                            "description": desc[:3500],
+                            "posted_at": parse_posted_at(j.get("postedAt") or j.get("datePosted") or j.get("publishedAt")),
+                        }
+                    )
+                return items[:1000]
+            except Exception:
+                pass
+
+        # 3. HTML career page fallback
+        for match in re.finditer(
+            r'<a[^>]+href="([^"]*(?:/job|/jobs|/career|/position|/opening)[^"]*)"[^>]*>(.*?)</a>',
+            body,
+            re.IGNORECASE | re.DOTALL,
+        ):
+            href, raw_title = match.group(1), strip_html(match.group(2))
+            if not raw_title or len(raw_title) < 4:
+                continue
+            full_url = href if href.startswith("http") else f"{board_url.rstrip('/')}/{href.lstrip('/')}"
+            items.append(
+                {
+                    "company": f"{ats_name} Client",
+                    "domain": "",
+                    "source_name": ats_name,
+                    "source_type": "FEED",
+                    "title": raw_title[:180],
+                    "location": "India",
+                    "is_remote": "remote" in raw_title.lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "source_url": full_url,
+                    "description": f"{raw_title} — sourced from {ats_name}.",
+                    "posted_at": datetime.utcnow(),
+                }
+            )
+    except Exception as exc:
+        logger.warning(f"ATS {ats_name} fetch error ({board_url}): {exc}")
+    return items[:1000]
+
+
+async def fetch_ats_boards_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Concurrently fetch India jobs across all configured ATS boards."""
+    tasks = [
+        _fetch_single_ats_board(client, ats_name, url)
+        for ats_name, urls in ATS_BOARD_URLS.items()
+        for url in urls
+        if url
+    ]
+    if not tasks:
+        return []
+    results = await asyncio.gather(*tasks, return_exceptions=True)
+    collected: List[Dict[str, Any]] = []
+    for batch in results:
+        if isinstance(batch, list):
+            collected.extend(batch)
+    return collected
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
     adzuna_app_id: str = "",
     adzuna_app_key: str = "",
     jooble_key: str = "",
+    apify_token: str = "",
 ) -> List[Dict[str, Any]]:
-    """Concurrently collect and normalize India-only jobs across all configured providers."""
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
+    """Concurrently collect and normalize India-only jobs across configured providers."""
+    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
         tasks = [
             fetch_greenhouse_india(client),
             fetch_lever_india(client),
@@ -663,7 +971,13 @@ async def collect_all_india_jobs(
             fetch_jsearch_india(client, query, jsearch_key),
             fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
             fetch_jooble_india(client, query, jooble_key),
+            fetch_freshersworld_india(client, query),
+            fetch_wellfound_india(client, query),
+            fetch_ats_boards_india(client),
         ]
+        if apify_token:
+            for actor_id, src_name in APIFY_ACTORS:
+                tasks.append(fetch_apify_actor_jobs(client, actor_id, src_name, apify_token, query))
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
     collected: List[Dict[str, Any]] = []

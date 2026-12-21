@@ -75,6 +75,7 @@ class Settings(BaseSettings):
     ADZUNA_APP_ID: str = ""
     ADZUNA_APP_KEY: str = ""
     JOOBLE_API_KEY: str = ""
+    APIFY_API_TOKEN: str = ""
     JSEARCH_RAPIDAPI_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 

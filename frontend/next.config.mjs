@@ -2,6 +2,9 @@
 const nextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  experimental: {
+    proxyTimeout: 120000,
+  },
   images: {
     remotePatterns: [
       {

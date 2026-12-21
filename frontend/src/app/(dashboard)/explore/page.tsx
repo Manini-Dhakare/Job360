@@ -119,6 +119,7 @@ export default function ExplorePage() {
     viewedIds: Set<string>;
     otherIds: Set<string>;
   }> | null>(null);
+  const searchReqIdRef = useRef(0);
 
   const loadAppliedJobIds = () => {
     const promise = (async () => {
@@ -199,6 +200,7 @@ export default function ExplorePage() {
     overrideLocation?: string,
     overridePage?: number
   ) => {
+    const reqId = ++searchReqIdRef.current;
     setLoading(true);
     try {
       const q = overrideQuery !== undefined ? overrideQuery : query;
@@ -216,6 +218,7 @@ export default function ExplorePage() {
       if (remoteOnly) params.remote = true;
 
       const res = await apiClient.get("/jobs/search", { params });
+      if (reqId !== searchReqIdRef.current) return;
       const payload = res.data.data || {};
       const list: ExploreJob[] = payload.jobs || [];
       const roles: string[] = payload.target_roles || [];
@@ -227,11 +230,22 @@ export default function ExplorePage() {
       }
       setJobs(list);
       setSelected((prev) => (prev ? list.find((j) => j.job_id === prev.job_id) || null : null));
+      setTrackMessage((prev) => (prev?.isError ? null : prev));
     } catch (err: unknown) {
+      if (reqId !== searchReqIdRef.current) return;
       setJobs([]);
       setSelected(null);
-      const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
-      const detail = axiosErr?.response?.data?.detail || axiosErr?.response?.data?.message;
+      const axiosErr = err as {
+        response?: {
+          status?: number;
+          data?: { detail?: string; message?: string; error?: { message?: string } };
+        };
+        message?: string;
+      };
+      const detail =
+        axiosErr?.response?.data?.error?.message ||
+        axiosErr?.response?.data?.detail ||
+        axiosErr?.response?.data?.message;
       const status = axiosErr?.response?.status;
       const message = axiosErr?.response
         ? detail
@@ -243,7 +257,9 @@ export default function ExplorePage() {
         isError: true,
       });
     } finally {
-      setLoading(false);
+      if (reqId === searchReqIdRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -280,12 +296,15 @@ export default function ExplorePage() {
       const syncParams = query.trim() ? { query: query.trim() } : undefined;
       const res = await apiClient.post("/jobs/sync", null, {
         params: syncParams,
+        timeout: 300000,
       });
       const inserted = res.data?.data?.inserted ?? 0;
+      const started = Boolean(res.data?.data?.started);
       await fetchJobs();
       setTrackMessage({
-        text:
-          inserted > 0
+        text: started
+          ? "Sync started in the background — refresh in a few seconds to see new jobs."
+          : inserted > 0
             ? `Synced ${inserted} new India job${inserted === 1 ? "" : "s"} across portals.`
             : "India portals are up to date — no new duplicates added.",
       });
@@ -605,6 +624,9 @@ export default function ExplorePage() {
               <option value="Jooble">Jooble India</option>
               <option value="Greenhouse">Greenhouse ATS</option>
               <option value="Lever">Lever ATS</option>
+              <option value="Wellfound">Wellfound</option>
+              <option value="Freshersworld">Freshersworld</option>
+              <option value="ATS">ATS Boards</option>
               <option value="Company Career">Company Portals</option>
             </select>
           </div>

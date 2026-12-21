@@ -419,12 +419,7 @@ def compute_job_scores(
         s_skills = 75.0 if candidate_skills else 50.0
 
     # Experience fit (S_yoe)
-    if resume and resume.raw_text:
-        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
-    elif resume and resume_json.get("experience_years") is not None:
-        cand_yoe = float(resume_json["experience_years"])
-    else:
-        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
+    cand_yoe = ctx.cand_yoe
     req_yoe = max(0, job_min_yoe or 0)
     if req_yoe == 0 or cand_yoe >= req_yoe:
         s_yoe = 100.0
@@ -435,25 +430,26 @@ def compute_job_scores(
     s_edu = 90.0 if resume else 70.0
     if job_is_remote and (not profile or profile.remote_pref == "REMOTE"):
         s_loc = 100.0
-    elif profile and profile.location and job_location:
-        loc_overlap = any(
-            part.strip().lower() in job_location.lower()
-            for part in profile.location.split("/")
-            if part.strip()
-        )
+    elif ctx.location_parts and job_location:
+        job_loc_low = job_location.lower()
+        loc_overlap = any(part in job_loc_low for part in ctx.location_parts)
         s_loc = 100.0 if loc_overlap else 72.0
     else:
         s_loc = 80.0
 
     # Role & semantic similarity via PyTorch Bi-Encoder (PDF Section 10.3: CosSim(V_res, V_jd))
     # Use fast lexical cosine during bulk search/recommendation so CPU inference never blocks the event loop.
-    resume_text = (resume.raw_text or " ".join(candidate_skills)) if resume else ""
-    comparison_text = resume_text or (profile.target_role if profile and profile.target_role else "")
+    resume_text = ctx.resume_text
+    comparison_text = ctx.comparison_text
     job_text = f"{job_title}\n{job_description}"
     if not comparison_text.strip():
         semantic_sim = 0.0
     elif use_neural and resume_text.strip():
         semantic_sim = embedding_engine.semantic_similarity(comparison_text, job_text)
+    elif ctx.lexical_tokens is not None and ctx.lexical_norm > 0.0:
+        semantic_sim = embedding_engine.lexical_cosine_precomputed(
+            ctx.lexical_tokens, ctx.lexical_norm, job_text
+        )
     else:
         semantic_sim = embedding_engine.lexical_cosine(comparison_text, job_text)
     cos_sim_pct = semantic_sim * 100.0

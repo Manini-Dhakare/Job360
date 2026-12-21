@@ -1,7 +1,7 @@
 """Job Exploration & Ingestion Router (Developer Squad 3)"""
 from typing import Optional
 import uuid
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -46,13 +46,23 @@ async def search_jobs(
         match_roles=match_roles,
         page=page,
         page_size=page_size,
-        auto_sync_if_low=True,
+        auto_sync_if_low=False,
     )
     return standard_success_response(data)
 
 
+async def _run_sync_in_background(primary_query: str, extra_queries: list[str]) -> None:
+    from app.core.database import AsyncSessionLocal
+
+    async with AsyncSessionLocal() as bg_db:
+        await JobService.sync_external_sources(
+            bg_db, query=primary_query, extra_queries=extra_queries
+        )
+
+
 @router.post("/sync")
 async def sync_jobs(
+    background_tasks: BackgroundTasks,
     query: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
@@ -61,10 +71,8 @@ async def sync_jobs(
     target_roles = await JobService.get_user_target_roles(db, current_user)
     primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
     extra_queries = [] if (query and query.strip()) else target_roles[1:]
-    inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries
-    )
-    return standard_success_response({"inserted": inserted})
+    background_tasks.add_task(_run_sync_in_background, primary_query, extra_queries)
+    return standard_success_response({"started": True, "inserted": 0})
 
 
 @router.get("/{job_id}")
