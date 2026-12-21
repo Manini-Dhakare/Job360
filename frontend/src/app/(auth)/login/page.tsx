@@ -27,6 +27,11 @@ import { useUserStore } from "@/stores/user-store";
 type LoginMode = "password" | "forgot-input" | "forgot-otp" | "create-new-password";
 type OtpChannel = "email" | "phone";
 
+function sanitizeNextPath(raw: string | null): string {
+  if (!raw || !raw.startsWith("/") || raw.startsWith("//")) return "/explore";
+  return raw;
+}
+
 function LoginForm() {
   const router = useRouter();
   const searchParams = useSearchParams();

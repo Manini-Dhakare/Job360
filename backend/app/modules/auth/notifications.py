@@ -19,13 +19,7 @@ def _send_smtp_sync(
     body_text: str,
     body_html: str | None = None,
 ) -> None:
-<<<<<<< HEAD
     sender = settings.SMTP_USER or settings.SENDER_EMAIL
-=======
-    host, port, user, password, use_tls = _normalized_smtp_config()
-    configured_sender = (settings.SENDER_EMAIL or "").strip()
-    sender = user if ("gmail" in host.lower() and user) else (configured_sender or user)
->>>>>>> dae5645 (Bug Fixes)
 
     msg = EmailMessage()
     msg["Subject"] = subject

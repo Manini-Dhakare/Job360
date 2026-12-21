@@ -19,6 +19,41 @@ from app.modules.billing.service import (
 router = APIRouter()
 
 
+@router.get("/plans")
+async def list_billing_plans(
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Return active paid subscription plans from the database for /billing."""
+    from sqlalchemy import select
+    from app.modules.billing.models import SubscriptionPlan
+
+    rows = (
+        await db.execute(
+            select(SubscriptionPlan)
+            .where(SubscriptionPlan.is_active.is_(True), SubscriptionPlan.price_inr > 0)
+            .order_by(SubscriptionPlan.price_inr.asc())
+        )
+    ).scalars().all()
+    data = [
+        {
+            "slug": p.slug,
+            "name": p.name,
+            "priceInr": float(p.price_inr),
+            "credits": int(p.credits_quota or 0),
+            "cadence": p.duration_label or "per month",
+            "badge": "Most Popular" if p.is_popular else (p.duration_label or "Plan"),
+            "popular": bool(p.is_popular),
+            "features": p.features if isinstance(p.features, list) and p.features else [
+                f"{int(p.credits_quota or 0)} AI Credits",
+                "Unlimited Split Diff & ATS Audits",
+                "PDF & DOCX Layout-Matched Exports",
+            ],
+        }
+        for p in rows
+    ]
+    return standard_success_response(data)
+
+
 @router.post("/validate-coupon")
 async def validate_coupon(
     payload: CouponValidateRequest,

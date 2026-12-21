@@ -98,6 +98,7 @@ export default function BillingPage() {
   const setCredits = useUserStore((s) => s.setCredits);
 
   const [transactions, setTransactions] = useState<CreditTx[]>([]);
+  const [plans, setPlans] = useState<typeof RAZORPAY_PLANS>(RAZORPAY_PLANS);
   const [refilling, setRefilling] = useState(false);
   const [payingSlug, setPayingSlug] = useState<string | null>(null);
   const [checkoutPlan, setCheckoutPlan] = useState<(typeof RAZORPAY_PLANS)[number] | null>(null);
@@ -115,10 +116,15 @@ export default function BillingPage() {
 
   const loadBilling = async () => {
     try {
-      const [balRes, txRes] = await Promise.all([
+      const [balRes, txRes, plansRes] = await Promise.all([
         apiClient.get("/billing/balance"),
         apiClient.get("/billing/transactions"),
+        apiClient.get("/billing/plans"),
       ]);
+      const livePlans = plansRes.data?.data;
+      if (Array.isArray(livePlans) && livePlans.length > 0) {
+        setPlans(livePlans);
+      }
       const bal = balRes.data?.data;
       if (bal) {
         setCredits({
@@ -348,7 +354,7 @@ export default function BillingPage() {
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
-          {RAZORPAY_PLANS.map((plan) => (
+          {plans.map((plan) => (
             <div
               key={plan.slug}
               className={`rounded-2xl border p-6 flex flex-col justify-between transition ${
