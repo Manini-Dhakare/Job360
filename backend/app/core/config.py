@@ -18,8 +18,9 @@ class Settings(BaseSettings):
     LWD_WEBHOOK_SECRET: str = ""
     AUTO_INIT_DB: bool = True
 
-    # CORS
-    ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000"
+    # CORS & Frontend
+    ALLOWED_ORIGINS: str = "http://localhost:3000,http://127.0.0.1:3000,http://192.168.1.20:3000"
+    FRONTEND_URL: str = "http://localhost:3000"
 
     # Database
     POSTGRES_USER: str = "job360_user"
