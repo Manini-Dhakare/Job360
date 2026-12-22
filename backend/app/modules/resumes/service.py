@@ -6,7 +6,7 @@ import re
 import uuid
 import zipfile
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Set, Tuple
+from typing import Any, Dict, FrozenSet, List, Optional, Set, Tuple
 
 import fitz  # PyMuPDF
 from docx import Document
@@ -167,8 +167,164 @@ SKILL_ALIASES: Dict[str, str] = {
     "iac": "Terraform",
     "macos": "Mac OS",
     "ui/ux design": "UI/UX",
+    "ui/ux": "UI/UX",
+    "ui design": "UI/UX",
+    "ux design": "UI/UX",
+    "user experience": "UI/UX",
+    "user interface": "UI/UX",
+    "ux research": "User Research",
     "a/b testing": "Experimentation",
+    "dsa": "Data Structures",
+    "data structure": "Data Structures",
+    "algorithm": "Algorithms",
+    "data structures & algorithms": "Data Structures",
+    "data structures and algorithms": "Data Structures",
+    "algorithms & data structures": "Data Structures",
+    "algorithms and data structures": "Data Structures",
+    "oops": "OOP",
+    "object oriented": "OOP",
+    "object-oriented": "OOP",
+    "object oriented design": "OOP",
+    "object-oriented design": "OOP",
+    "ood": "OOP",
+    "html5": "HTML",
+    "css3": "CSS",
+    "js": "JavaScript",
+    "es6": "JavaScript",
+    "es2015": "JavaScript",
+    "ecmascript": "JavaScript",
+    "react js": "React",
+    "next js": "Next.js",
+    "node js": "Node.js",
+    "vuejs": "Vue.js",
+    "vue.js": "Vue.js",
+    "expressjs": "Express",
+    "express.js": "Express",
+    "tailwindcss": "Tailwind CSS",
+    "tailwind-css": "Tailwind CSS",
+    "springboot": "Spring Boot",
+    "spring-boot": "Spring Boot",
+    "spring framework": "Spring Boot",
+    "dotnet": ".NET",
+    ".net core": ".NET",
+    "aspnet": "ASP.NET",
+    "asp.net core": "ASP.NET",
+    "continuous integration": "CI/CD",
+    "continuous deployment": "CI/CD",
+    "continuous delivery": "CI/CD",
+    "ci cd": "CI/CD",
+    "ci-cd": "CI/CD",
+    "rest-api": "REST API",
+    "restful web services": "REST API",
+    "microservice": "Microservices",
+    "websocket": "WebSockets",
+    "embedding": "Embeddings",
+    "transformer": "Transformers",
+    "ai agent": "AI Agents",
+    "agentic ai": "AI Agents",
+    "design system": "Design Systems",
+    "distributed systems": "System Design",
+    "system architecture": "System Design",
+    "high level design": "System Design",
+    "low level design": "System Design",
+    "cybersecurity": "Cyber Security",
+    "infosec": "Cyber Security",
+    "information security": "Cyber Security",
+    "appsec": "Cyber Security",
+    "application security": "Cyber Security",
+    "genai": "LLM",
+    "gen ai": "LLM",
+    "generative ai": "LLM",
+    "large language model": "LLM",
+    "large language models": "LLM",
+    "natural language processing": "NLP",
+    "retrieval augmented generation": "RAG",
+    "retrieval-augmented generation": "RAG",
+    "powerbi": "Power BI",
+    "t-sql": "SQL",
+    "tsql": "SQL",
+    "pl/sql": "SQL",
+    "plsql": "SQL",
+    "sqlite": "SQL",
+    "scikit-learn": "Scikit-learn",
+    "unit-testing": "Unit Testing",
+    "automated testing": "Unit Testing",
+    "hrbp": "Human Resources",
+    "people operations": "Human Resources",
+    "talent acquisition": "Technical Recruiting",
 }
+
+# Skills that end in 's' as proper names and should NOT have trailing 's' stripped
+_NON_SINGULAR_S_SKILLS: Set[str] = {
+    "aws", "kubernetes", "pandas", "keras", "jenkins", "redis", "postgres", "nats",
+    "css", "devops", "devsecops", "analytics", "express", "nestjs", "nextjs", "vuejs",
+    "reactjs", "nodejs", "windows", "human resources", "operations",
+}
+
+# Collective skill groups where possessing any member satisfies the collective family
+EQUIVALENT_SKILL_GROUPS: Tuple[FrozenSet[str], ...] = (
+    frozenset({"data structures", "algorithms", "dsa"}),
+)
+
+# Concrete skills that satisfy broader umbrella keywords in JD/ATS matching (one-way)
+SKILL_IMPLIED_BY: Dict[str, FrozenSet[str]] = {
+    "sql": frozenset({"postgresql", "mysql", "sqlite", "t-sql", "pl/sql", "snowflake", "bigquery", "redshift", "clickhouse", "duckdb", "trino"}),
+    "javascript": frozenset({"typescript"}),
+    "unit testing": frozenset({"pytest", "jest", "vitest", "junit"}),
+    "monitoring": frozenset({"prometheus", "grafana", "datadog", "splunk", "opentelemetry"}),
+    ".net": frozenset({"asp.net"}),
+    "ci/cd": frozenset({"github actions", "jenkins", "argocd"}),
+}
+
+
+def _skill_regex(skill_name: str) -> re.Pattern[str]:
+    low = skill_name.strip().lower()
+    if low.endswith("s") and len(low) >= 6 and low not in _NON_SINGULAR_S_SKILLS and not low.endswith(("ss", "us", "is", "js", "ts")):
+        stem = re.escape(low[:-1])
+        return re.compile(rf"(?<![a-z0-9]){stem}s?(?![a-z0-9])")
+    plural_opt = "s?" if len(low) >= 4 and not low.endswith(("s", "x", "z", "#", "+")) else ""
+    return re.compile(rf"(?<![a-z0-9]){re.escape(low)}{plural_opt}(?![a-z0-9])")
+
+
+def _equivalent_skill_terms(skill_low: str) -> Set[str]:
+    canon = SKILL_ALIASES.get(skill_low, skill_low).lower()
+    out: Set[str] = {skill_low, canon}
+    for group in EQUIVALENT_SKILL_GROUPS:
+        if skill_low in group or canon in group:
+            out.update(group)
+    return out
+
+
+def expand_candidate_skill_set(skills: List[str]) -> Set[str]:
+    """Expand candidate skills with canonical aliases, collective equivalents, and implied parent skills."""
+    expanded: Set[str] = set()
+    for raw_s in skills:
+        s_low = (raw_s or "").strip().lower()
+        if not s_low:
+            continue
+        expanded.update(_equivalent_skill_terms(s_low))
+    # Expand one-way parent skills implied by concrete candidate skills
+    snapshot = set(expanded)
+    for parent_sk, child_sks in SKILL_IMPLIED_BY.items():
+        if snapshot & child_sks:
+            expanded.add(parent_sk)
+    return expanded
+
+
+def candidate_has_skill(skill: str, candidate_set: Set[str], raw_text: str = "") -> bool:
+    """Return True if candidate's normalized skill set or resume text satisfies the required skill."""
+    sk_low = (skill or "").strip().lower()
+    if not sk_low:
+        return False
+    equivalents = _equivalent_skill_terms(sk_low)
+    if equivalents & candidate_set:
+        return True
+    implied_children = SKILL_IMPLIED_BY.get(sk_low) or SKILL_IMPLIED_BY.get(SKILL_ALIASES.get(sk_low, sk_low).lower())
+    if implied_children and (implied_children & candidate_set):
+        return True
+    if raw_text and skill_in_text(skill, raw_text):
+        return True
+    return False
 
 ROLE_DEFAULT_SKILLS: List[tuple[re.Pattern[str], List[str]]] = [
     (
@@ -234,28 +390,44 @@ ROLE_DEFAULT_SKILLS: List[tuple[re.Pattern[str], List[str]]] = [
 ]
 
 
-def skill_in_text(skill: str, text: str) -> bool:
-    """Case-insensitive token-boundary check preventing false substring matches and handling plural nouns."""
+def skill_in_text(skill: str, text: str, _visited: Optional[Set[str]] = None) -> bool:
+    """Case-insensitive token-boundary check handling plurals, aliases, collective groups, and umbrella skills."""
     low = (text or "").lower()
     sk = (skill or "").strip().lower()
     if not sk or not low:
         return False
+    seen = set(_visited) if _visited else set()
+    if sk in seen:
+        return False
+    seen.add(sk)
+
     if sk == "go":
         return bool(_GO_LANG_RE.search(text or "") or _GOLANG_ALIAS_RE.search(low))
     if sk in {"c", "r"}:
         return bool(re.search(rf"(?<![A-Za-z0-9+#.]){re.escape(skill.strip())}(?![A-Za-z0-9+#.])", text or ""))
-    # Direct canonical or alias check
-    plural_opt = "s?" if len(sk) >= 4 and not sk.endswith(("s", "x", "z", "#", "+")) else ""
-    if re.search(rf"(?<![a-z0-9]){re.escape(sk)}{plural_opt}(?![a-z0-9])", low):
+
+    if _skill_regex(sk).search(low):
         return True
     if sk.endswith("ing") and re.search(rf"(?<![a-z0-9]){re.escape(sk[:-3])}s?(?![a-z0-9])", low):
         return True
+
     canon = SKILL_ALIASES.get(sk)
-    if canon and canon.lower() != sk and skill_in_text(canon, text):
+    if canon and canon.lower() not in seen and skill_in_text(canon, text, seen):
         return True
     for alias, mapped in SKILL_ALIASES.items():
         if mapped.lower() == sk and re.search(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])", low):
             return True
+
+    for eq in _equivalent_skill_terms(sk):
+        if eq not in seen and skill_in_text(eq, text, seen):
+            return True
+
+    implied_children = SKILL_IMPLIED_BY.get(sk) or (SKILL_IMPLIED_BY.get(canon.lower()) if canon else None)
+    if implied_children:
+        for child in implied_children:
+            if child not in seen and skill_in_text(child, text, seen):
+                return True
+
     return False
 
 
@@ -339,14 +511,7 @@ _ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
 )
 
 _CANONICAL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
-    (
-        skill,
-        re.compile(
-            rf"(?<![a-z0-9]){re.escape(skill.lower())}"
-            f"{'s?' if len(skill) >= 4 and not skill.lower().endswith(('s', 'x', 'z', '#', '+')) else ''}"
-            rf"(?![a-z0-9])"
-        ),
-    )
+    (skill, _skill_regex(skill))
     for skill in CANONICAL_SKILLS
 )
 
@@ -1086,6 +1251,7 @@ class ResumeService:
             raise HTTPException(status_code=status.HTTP_400_BAD_REQUEST, detail="Invalid file path.")
         await asyncio.to_thread(file_path.write_bytes, content)
 
+        profile.updated_at = datetime.utcnow()
         resume = Resume(
             profile_id=profile.profile_id,
             title=Path(filename).stem,
@@ -1173,6 +1339,7 @@ class ResumeService:
         if not resume:
             raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Resume not found.")
         resume.is_primary = True
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         return {"resume_id": str(resume.resume_id), "is_primary": True}
 
@@ -1237,6 +1404,7 @@ class ResumeService:
                 new_primary_id = str(next_resume.resume_id)
                 new_primary_ats_score = (next_resume.parsed_json or {}).get("ats", {}).get("ats_score")
 
+        profile.updated_at = datetime.utcnow()
         await db.commit()
         if file_url:
             try:

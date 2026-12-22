@@ -22,6 +22,8 @@ from app.modules.profiles.models import Education, Profile
 from app.modules.resumes.models import Resume
 from app.modules.resumes.service import (
     SKILL_ALIASES,
+    candidate_has_skill,
+    expand_candidate_skill_set,
     extract_experience_from_text,
     extract_job_skills_detailed,
     extract_skills_from_text,
@@ -30,6 +32,133 @@ from app.modules.resumes.service import (
 
 
 _GENERIC_LOCATION_TOKENS = {"india", "pan india"}
+
+ROLE_KEYWORDS_MAP: Dict[str, Tuple[str, ...]] = {
+    "software engineer": (
+        "software engineer",
+        "software developer",
+        "software development engineer",
+        "sde",
+        "full-stack",
+        "full stack",
+        "fullstack",
+        "frontend",
+        "front-end",
+        "backend",
+        "back-end",
+        "platform engineer",
+        "product engineer",
+        "systems engineer",
+        "web developer",
+        "application developer",
+        "engineering manager",
+        "director of engineering",
+    ),
+    "full-stack engineer": ("full-stack", "full stack", "fullstack", "software engineer", "web developer", "sde"),
+    "frontend engineer": ("frontend", "front-end", "front end", "react", "next.js", "ui engineer", "web engineer"),
+    "backend engineer": ("backend", "back-end", "back end", "api engineer", "platform engineer", "sde", "distributed systems"),
+    "ai / ml engineer": (
+        "ai",
+        "ml",
+        "machine learning",
+        "deep learning",
+        "artificial intelligence",
+        "applied scientist",
+        "llm",
+        "nlp",
+        "pytorch",
+        "mlops",
+    ),
+    "machine learning engineer": ("machine learning", "ml", "ai", "deep learning", "applied scientist", "pytorch", "nlp"),
+    "python engineer": ("python", "fastapi", "django", "flask", "backend engineer", "software engineer"),
+    "java / spring engineer": ("java", "spring", "spring boot", "backend engineer", "software engineer"),
+    "node.js engineer": ("node", "node.js", "nodejs", "express", "nestjs", "backend engineer", "full-stack"),
+    "mobile engineer (android / ios)": ("mobile", "android", "ios", "react native", "flutter", "kotlin", "swift"),
+    "embedded / systems engineer": ("embedded", "firmware", "systems engineer", "c++", "rtos", "iot"),
+    "blockchain / web3 engineer": ("blockchain", "web3", "solidity", "smart contract", "rust", "defi"),
+    "devops / cloud engineer": ("devops", "cloud", "sre", "site reliability", "kubernetes", "infrastructure", "platform engineer"),
+    "site reliability engineer (sre)": ("sre", "site reliability", "devops", "kubernetes", "observability", "infrastructure"),
+    "cloud architect": ("cloud architect", "solutions architect", "aws", "azure", "gcp", "cloud"),
+    "cyber security engineer": ("cyber security", "cybersecurity", "security engineer", "infosec", "appsec", "soc"),
+    "security analyst / soc": ("security analyst", "soc", "cyber security", "cybersecurity", "siem", "infosec"),
+    "qa / sdet engineer": ("qa", "sdet", "quality assurance", "test engineer", "automation engineer", "testing"),
+    "genai / llm engineer": ("genai", "generative ai", "llm", "rag", "langchain", "ai engineer", "ml engineer"),
+    "data scientist": ("data scientist", "applied scientist", "decision science", "machine learning", "ml"),
+    "data analyst": ("data analyst", "analytics", "business intelligence", "bi analyst", "risk analytics"),
+    "data engineer": ("data engineer", "data infrastructure", "data platform", "etl", "big data", "spark"),
+    "bi / analytics engineer": ("analytics engineer", "bi", "power bi", "tableau", "looker", "dbt", "data analyst"),
+    "product manager": ("product manager", "program manager", "product owner", "apm"),
+    "associate product manager": ("associate product manager", "apm", "product manager", "product analyst"),
+    "technical program manager": ("technical program manager", "tpm", "program manager", "project manager"),
+    "scrum master / agile coach": ("scrum master", "agile coach", "delivery manager", "agile"),
+    "ui/ux designer": ("designer", "ui/ux", "ux", "ui", "product design", "figma"),
+    "product designer": ("product designer", "ui/ux", "ux designer", "product design", "figma"),
+    "graphic / visual designer": ("graphic designer", "visual designer", "brand designer", "creative"),
+    "ux researcher": ("ux researcher", "user researcher", "design research", "ux"),
+    "business analyst": ("business analyst", "analytics", "strategy analyst", "business operations"),
+    "data consultant": ("data consultant", "analytics consultant", "data analyst"),
+    "it consultant": ("it consultant", "technology consultant", "solutions architect"),
+    "cyber security consultant": ("security", "cyber", "infosec", "appsec"),
+    "business strategy consultant": ("strategy", "consultant", "business operations"),
+    "solutions architect": ("solutions architect", "cloud architect", "enterprise architect", "technical architect"),
+    "erp / sap consultant": ("sap", "erp", "functional consultant", "oracle"),
+    "operations manager": ("operations manager", "operations", "program operations", "ops"),
+    "supply chain analyst": ("supply chain", "logistics", "procurement", "inventory"),
+    "project coordinator": ("project coordinator", "project manager", "pmo", "program coordinator"),
+    "digital marketing specialist": ("digital marketing", "performance marketing", "marketing", "seo", "sem"),
+    "seo / performance marketer": ("seo", "sem", "performance marketing", "paid media", "growth marketing"),
+    "content strategist": ("content strategist", "content marketing", "copywriter", "content"),
+    "growth marketer": ("growth", "growth marketing", "acquisition", "lifecycle marketing"),
+    "brand manager": ("brand manager", "brand marketing", "product marketing"),
+    "business development (bde/bdr)": ("business development", "bde", "bdr", "sdr", "sales"),
+    "account executive": ("account executive", "enterprise sales", "sales manager", "ae"),
+    "sales engineer": ("sales engineer", "solutions engineer", "pre-sales", "presales"),
+    "customer success manager": ("customer success", "csm", "account manager", "client success"),
+    "financial analyst": ("financial analyst", "finance", "fp&a", "valuation"),
+    "chartered accountant / finance": ("chartered accountant", "finance", "accounting", "audit", "tax"),
+    "investment / risk analyst": ("investment analyst", "risk analyst", "quantitative", "credit risk"),
+    "hr generalist": ("hr generalist", "human resources", "hrbp", "people operations"),
+    "technical recruiter": ("technical recruiter", "recruiter", "talent acquisition", "hiring"),
+    "talent acquisition specialist": ("talent acquisition", "recruiter", "hiring", "sourcing"),
+    "people operations": ("people operations", "hr", "human resources", "people partner"),
+}
+
+_GENERIC_ROLE_STOPWORDS = {"engineer", "developer", "specialist", "lead", "senior", "junior", "associate", "and", "or"}
+
+
+def parse_target_roles(target_role_str: Optional[str]) -> List[str]:
+    """Split comma-delimited user target roles into clean role names."""
+    if not target_role_str:
+        return []
+    return [r.strip() for r in target_role_str.split(",") if r.strip()]
+
+
+def matches_target_roles(title: str, description: str, target_role_str: Optional[str]) -> bool:
+    """Return True if the job title matches any of the candidate's selected onboarding roles."""
+    roles = parse_target_roles(target_role_str)
+    if not roles:
+        return True
+
+    title_low = (title or "").lower()
+    for role in roles:
+        role_low = role.lower()
+        if role_low in title_low:
+            return True
+
+        keywords = ROLE_KEYWORDS_MAP.get(role_low)
+        if not keywords:
+            tokens = [
+                tok
+                for tok in re.findall(r"[a-z0-9]+", role_low)
+                if len(tok) > 1 and tok not in _GENERIC_ROLE_STOPWORDS
+            ]
+            keywords = tuple(tokens) if tokens else (role_low,)
+
+        for kw in keywords:
+            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", title_low):
+                return True
+
+    return False
 
 _NO_DEGREE_REQ_RE = re.compile(
     r"\b(?:no\s+(?:formal\s+)?degree\s+required|degree\s+(?:is\s+)?not\s+required|"
@@ -243,10 +372,10 @@ def _score_education(
         gap = req_tier - cand_tier
         return 60.0 if gap == 1 else 30.0
     if cand_tier >= 2:
-        return 100.0
+        return 50.0
     if cand_tier == 1:
-        return 85.0
-    return 50.0
+        return 35.0
+    return 0.0
 
 
 def _extract_location_parts(location: Optional[str]) -> Tuple[str, ...]:
@@ -275,6 +404,10 @@ class CandidateMatchContext:
     comparison_text: str
     base_ats: float
     location_parts: Tuple[str, ...] = ()
+    has_parsed_resume: bool = False
+    has_profile_skills: bool = False
+    has_target_role: bool = False
+    has_location: bool = False
     lexical_tokens: Optional[Counter] = None
     lexical_norm: float = 0.0
     _skill_check_cache: Dict[str, bool] = field(default_factory=dict, compare=False, repr=False)
@@ -371,11 +504,7 @@ def build_candidate_match_context(
             candidate_skills.append(s)
             seen_low.add(s.lower())
 
-    candidate_set: Set[str] = {s.lower() for s in candidate_skills}
-    for cs in list(candidate_set):
-        mapped = SKILL_ALIASES.get(cs)
-        if mapped:
-            candidate_set.add(mapped.lower())
+    candidate_set: Set[str] = expand_candidate_skill_set(candidate_skills)
 
     if resume and resume.raw_text:
         cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
@@ -423,6 +552,10 @@ def build_candidate_match_context(
         comparison_text=comparison_text,
         base_ats=base_ats,
         location_parts=_extract_location_parts(profile.location if profile else None),
+        has_parsed_resume=bool(resume is not None and (raw_text.strip() or stored_skills)),
+        has_profile_skills=bool(profile_skills),
+        has_target_role=bool(profile and parse_target_roles(profile.target_role)),
+        has_location=bool(profile and (profile.location or "").strip()),
         lexical_tokens=lexical_tokens,
         lexical_norm=lexical_norm,
     )
@@ -479,6 +612,21 @@ def compute_job_scores(
     candidate_skills = ctx.candidate_skills
     candidate_set = ctx.candidate_set
 
+    # Compute semantic / lexical similarity up front so sparse-JD skills and role fit share it
+    if not ctx.comparison_text.strip():
+        semantic_sim = 0.0
+    elif use_neural and ctx.resume_text.strip():
+        job_text = f"{job_title}\n{job_description}"
+        semantic_sim = embedding_engine.semantic_similarity(ctx.comparison_text, job_text)
+    elif ctx.lexical_tokens is not None and job_feat.lexical_tokens is not None:
+        semantic_sim = embedding_engine.lexical_cosine_tokens(
+            ctx.lexical_tokens, ctx.lexical_norm, job_feat.lexical_tokens, job_feat.lexical_norm
+        )
+    else:
+        job_text = f"{job_title}\n{job_description}"
+        semantic_sim = embedding_engine.lexical_cosine(ctx.comparison_text, job_text)
+    cos_sim_pct = semantic_sim * 100.0
+
     if jd_skills:
         matched: List[str] = []
         missing: List[str] = []
@@ -486,10 +634,9 @@ def compute_job_scores(
         total_weight = 0.0
         for s in jd_skills:
             s_low = s.lower()
-            s_canon = SKILL_ALIASES.get(s_low, s).lower()
             w = _skill_weight(s, is_explicit=(s_low in explicit_jd_low))
             total_weight += w
-            in_cand = s_low in candidate_set or s_canon in candidate_set
+            in_cand = candidate_has_skill(s, candidate_set)
             if not in_cand and raw_text:
                 cached_hit = ctx._skill_check_cache.get(s_low)
                 if cached_hit is None:
@@ -505,47 +652,60 @@ def compute_job_scores(
     else:
         matched = candidate_skills[:6]
         missing = []
-        s_skills = 75.0 if candidate_skills else 50.0
+        s_skills = cos_sim_pct if candidate_skills else 0.0
 
-    # Experience fit (S_yoe)
+    # Target role alignment (S_role)
+    if ctx.has_target_role and profile is not None:
+        role_matches = matches_target_roles(job_title, job_description, profile.target_role)
+        s_role = 100.0 if role_matches else 0.0
+    else:
+        role_matches = False
+        s_role = 0.0
+
+    # Experience fit (S_yoe) — no inflated baseline when unready or under-qualified
     cand_yoe = ctx.cand_yoe
     req_yoe = max(0, job_min_yoe or 0)
     if req_yoe == 0 or cand_yoe >= req_yoe:
-        s_yoe = 100.0
+        s_yoe = 100.0 if (ctx.has_parsed_resume or ctx.has_profile_skills) else 0.0
     else:
-        s_yoe = max(35.0, (cand_yoe / req_yoe) * 100.0)
+        s_yoe = max(0.0, min(100.0, (cand_yoe / req_yoe) * 100.0))
 
     # Education & Location fit (S_edu, S_loc)
     s_edu = _score_education(ctx.edu_tier, ctx.edu_fields, job_feat.req_edu_tier, job_feat.req_edu_fields)
-    if job_is_remote and (not profile or profile.remote_pref == "REMOTE"):
-        s_loc = 100.0
-    elif profile and profile.location and job_location:
-        job_loc_low = job_location.lower()
-        loc_overlap = any(part in job_loc_low for part in ctx.location_parts)
-        s_loc = 100.0 if loc_overlap else 72.0
+    if ctx.has_location:
+        if job_is_remote and (not profile or profile.remote_pref == "REMOTE"):
+            s_loc = 100.0
+        elif job_location and any(part in job_location.lower() for part in ctx.location_parts):
+            s_loc = 100.0
+        elif job_location:
+            s_loc = 20.0
+        else:
+            s_loc = 0.0
+    elif job_is_remote and profile and profile.remote_pref == "REMOTE" and ctx.has_parsed_resume:
+        s_loc = 40.0
     else:
-        s_loc = 80.0
+        s_loc = 0.0
 
-    # Role & semantic similarity via PyTorch Bi-Encoder (PDF Section 10.3: CosSim(V_res, V_jd))
-    # Use fast lexical cosine during bulk search/recommendation so CPU inference never blocks the event loop.
-    if not ctx.comparison_text.strip():
-        semantic_sim = 0.0
-    elif use_neural and ctx.resume_text.strip():
-        job_text = f"{job_title}\n{job_description}"
-        semantic_sim = embedding_engine.semantic_similarity(ctx.comparison_text, job_text)
-    elif ctx.lexical_tokens is not None and job_feat.lexical_tokens is not None:
-        semantic_sim = embedding_engine.lexical_cosine_tokens(
-            ctx.lexical_tokens, ctx.lexical_norm, job_feat.lexical_tokens, job_feat.lexical_norm
-        )
+    raw_role_fit = 0.45 * s_skills + 0.20 * s_role + 0.15 * s_yoe + 0.10 * s_edu + 0.10 * s_loc
+    if jd_skills and s_skills == 0.0:
+        raw_role_fit = min(raw_role_fit, 20.0)
+    if ctx.has_target_role and not role_matches:
+        raw_role_fit = min(raw_role_fit, 35.0)
+    if profile is not None and not ctx.has_target_role:
+        raw_role_fit = min(raw_role_fit, 55.0)
+
+    # Strict Role Fit Readiness Gate (Option A):
+    # - 0% when no parsed resume AND missing any of {profile skills, target role, location}
+    # - <= 25% when profile skills + target role + location exist without a parsed resume
+    if not ctx.has_parsed_resume and (
+        not ctx.has_profile_skills or not ctx.has_target_role or not ctx.has_location
+    ):
+        job_match_score = 0.0
+    elif not ctx.has_parsed_resume:
+        job_match_score = round(min(25.0, max(0.0, raw_role_fit)), 1)
     else:
-        job_text = f"{job_title}\n{job_description}"
-        semantic_sim = embedding_engine.lexical_cosine(ctx.comparison_text, job_text)
-    cos_sim_pct = semantic_sim * 100.0
+        job_match_score = round(min(99.0, max(0.0, raw_role_fit)), 1)
 
-    job_match_score = round(
-        min(99.0, 0.40 * s_skills + 0.30 * s_yoe + 0.15 * s_edu + 0.15 * s_loc),
-        1,
-    )
     resume_match_score = round(
         min(99.0, 0.60 * cos_sim_pct + 0.40 * s_skills),
         1,
@@ -573,6 +733,7 @@ def compute_job_scores(
         "missing_skills": missing,
         "breakdown": {
             "skills_score": round(s_skills, 1),
+            "role_score": round(s_role, 1),
             "experience_score": round(s_yoe, 1),
             "education_score": round(s_edu, 1),
             "location_score": round(s_loc, 1),

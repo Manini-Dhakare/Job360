@@ -131,8 +131,8 @@ export default function AdminStudentsPage() {
     }
   };
 
-  const loadStudents = async (autoSelectFirst = true) => {
-    setLoading(true);
+  const loadStudents = async (autoSelectFirst = true, showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (search.trim()) params.set("search", search.trim());
@@ -153,12 +153,12 @@ export default function AdminStudentsPage() {
     } catch {
       setStudents([]);
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadStudents(true);
+    loadStudents(true, true);
   }, [activeFilter]);
 
   const toggleStatus = async (userId: string, nextStatus: "ACTIVE" | "BANNED") => {
@@ -168,7 +168,7 @@ export default function AdminStudentsPage() {
         status: nextStatus,
         reason: nextStatus === "BANNED" ? "Blocked by administrator" : "Reactivated by administrator",
       });
-      await loadStudents(false);
+      await loadStudents(false, false);
       if (selected?.user_id === userId) {
         await openDetail(userId);
       }
@@ -187,7 +187,7 @@ export default function AdminStudentsPage() {
         target_role: editRole,
         location: editLocation,
       });
-      await loadStudents(false);
+      await loadStudents(false, false);
       await openDetail(selected.user_id);
     } finally {
       setBusy(false);
@@ -208,7 +208,7 @@ export default function AdminStudentsPage() {
     setBusy(true);
     try {
       await apiClient.patch(`/admin/students/${userId}/privacy`, body);
-      await loadStudents(false);
+      await loadStudents(false, false);
       await openDetail(userId);
     } finally {
       setBusy(false);
@@ -226,7 +226,7 @@ export default function AdminStudentsPage() {
         reason: creditReason,
       });
       setShowCreditBox(false);
-      await loadStudents(false);
+      await loadStudents(false, false);
       await openDetail(selected.user_id);
     } finally {
       setBusy(false);

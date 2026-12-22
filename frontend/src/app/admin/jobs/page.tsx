@@ -136,14 +136,26 @@ export default function AdminJobsPage() {
 
   const handleToggleJobStatus = async (job: JobItem) => {
     const next = job.status === "ACTIVE" ? "CLOSED" : "ACTIVE";
-    await apiClient.patch(`/admin/jobs/${job.job_id}/status`, { status: next });
-    await loadJobs();
+    const snapshot = jobs;
+    setJobs((prev) => prev.map((j) => (j.job_id === job.job_id ? { ...j, status: next } : j)));
+    try {
+      await apiClient.patch(`/admin/jobs/${job.job_id}/status`, { status: next });
+    } catch {
+      setJobs(snapshot);
+    }
   };
 
   const handleDeleteJob = async (jobId: string) => {
-    await apiClient.delete(`/admin/jobs/${jobId}`);
-    await loadJobs();
-    await loadSources();
+    const snapshot = jobs;
+    setJobs((prev) => prev.filter((j) => j.job_id !== jobId));
+    setJobsTotal((t) => Math.max(0, t - 1));
+    try {
+      await apiClient.delete(`/admin/jobs/${jobId}`);
+      await loadSources();
+    } catch {
+      setJobs(snapshot);
+      await loadJobs();
+    }
   };
 
   const handleTriggerFetch = async () => {

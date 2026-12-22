@@ -57,9 +57,9 @@ class ProfileService:
                 async with db.begin_nested():
                     profile = Profile(
                         user_id=user.user_id,
-                        target_role="Software Engineer",
+                        target_role=None,
                         yoe=0.0,
-                        location="India",
+                        location=None,
                         remote_pref="REMOTE",
                         skills=[],
                         equal_employment={},
@@ -184,7 +184,11 @@ class ProfileService:
             "location",
         ):
             if field in data and data[field] is not None:
-                setattr(profile, field, data[field].strip())
+                cleaned_val = data[field].strip()
+                if field in ("target_role", "location") and not cleaned_val:
+                    setattr(profile, field, None)
+                else:
+                    setattr(profile, field, cleaned_val)
 
         if "yoe" in data and data["yoe"] is not None:
             profile.yoe = data["yoe"]
@@ -398,7 +402,6 @@ class ProfileService:
             "headline": 255,
             "bio": 4000,
             "location": 500,
-            "target_role": 500,
         }
         for field, max_len in scalar_limits.items():
             raw_val = extracted.get(field)

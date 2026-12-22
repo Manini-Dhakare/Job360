@@ -27,7 +27,7 @@ function OnboardingWizard() {
   const nextPath = sanitizeNextPath(searchParams.get("next"));
 
   const [step, setStep] = useState<1 | 2>(1);
-  const [selectedRoles, setSelectedRoles] = useState<string[]>(["Software Engineer"]);
+  const [selectedRoles, setSelectedRoles] = useState<string[]>([]);
   const [selectedJobTypes, setSelectedJobTypes] = useState<string[]>(["Full-time"]);
   const [selectedLocations, setSelectedLocations] = useState<string[]>([]);
   const [locationInput, setLocationInput] = useState("");
@@ -105,9 +105,9 @@ function OnboardingWizard() {
       }
 
       await apiClient.post("/auth/onboarding/complete", {
-        target_role: selectedRoles.join(", ") || "Software Engineer",
+        target_role: selectedRoles.join(", "),
         yoe: parseFloat(yoe) || 0,
-        location: finalLocations.join(", ") || (openToRemote ? "Remote (India)" : "India"),
+        location: finalLocations.join(", "),
         remote_pref: openToRemote ? "REMOTE" : "HYBRID",
         resume_id: resumeId,
       });

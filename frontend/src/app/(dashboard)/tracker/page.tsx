@@ -287,13 +287,14 @@ export default function TrackerPage() {
   const router = useRouter();
   const [columns, setColumns] = useState<KanbanColumns>(EMPTY_COLUMNS);
   const [loading, setLoading] = useState(true);
+  const [deletingIds, setDeletingIds] = useState<Set<string>>(new Set());
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<FilterKey>("ALL");
   const [searchQuery, setSearchQuery] = useState("");
   const [viewMode, setViewMode] = useState<"board" | "list">("board");
 
-  const fetchKanban = async () => {
-    setLoading(true);
+  const fetchKanban = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     setErrorMsg(null);
     try {
       const res = await apiClient.get("/applications/kanban");
@@ -313,20 +314,40 @@ export default function TrackerPage() {
           "Unable to load tracked applications right now."
       );
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchKanban();
+    fetchKanban(true);
   }, []);
 
   const handleStatusChange = async (appId: string, newStatus: ColumnKey) => {
     setErrorMsg(null);
+    const snapshot = columns;
+    setColumns((prev) => {
+      let movedCard: TrackerCard | null = null;
+      const next: KanbanColumns = { ...prev };
+      (Object.keys(prev) as ColumnKey[]).forEach((colKey) => {
+        const filtered = (prev[colKey] || []).filter((c) => {
+          if (c.app_id === appId) {
+            movedCard = { ...c, status: newStatus };
+            return false;
+          }
+          return true;
+        });
+        next[colKey] = filtered;
+      });
+      if (movedCard) {
+        next[newStatus] = [movedCard, ...(next[newStatus] || [])];
+      }
+      return next;
+    });
     try {
       await apiClient.patch(`/applications/${appId}/status`, { status: newStatus });
-      await fetchKanban();
+      await fetchKanban(false);
     } catch (err: any) {
+      setColumns(snapshot);
       setErrorMsg(
         err?.response?.data?.error?.message || "Failed to update application status."
       );
@@ -334,14 +355,30 @@ export default function TrackerPage() {
   };
 
   const handleDelete = async (appId: string) => {
+    if (deletingIds.has(appId)) return;
     setErrorMsg(null);
+    const snapshot = columns;
+    setDeletingIds((prev) => new Set(prev).add(appId));
+    setColumns((prev) => {
+      const next: KanbanColumns = { ...prev };
+      (Object.keys(prev) as ColumnKey[]).forEach((colKey) => {
+        next[colKey] = (prev[colKey] || []).filter((c) => c.app_id !== appId);
+      });
+      return next;
+    });
     try {
       await apiClient.delete(`/applications/${appId}`);
-      await fetchKanban();
     } catch (err: any) {
+      setColumns(snapshot);
       setErrorMsg(
         err?.response?.data?.error?.message || "Failed to delete application."
       );
+    } finally {
+      setDeletingIds((prev) => {
+        const next = new Set(prev);
+        next.delete(appId);
+        return next;
+      });
     }
   };
 
@@ -698,9 +735,10 @@ export default function TrackerPage() {
                       </a>
                       <button
                         type="button"
+                        disabled={deletingIds.has(card.app_id)}
                         onClick={() => handleDelete(card.app_id)}
                         aria-label="Remove application"
-                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition cursor-pointer"
+                        className="p-1.5 rounded-lg text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition cursor-pointer"
                       >
                         <Trash2 className="w-4 h-4" />
                       </button>
@@ -772,10 +810,11 @@ export default function TrackerPage() {
                             </div>
                             <button
                               type="button"
+                              disabled={deletingIds.has(card.app_id)}
                               onClick={() => handleDelete(card.app_id)}
                               title="Remove"
                               aria-label="Remove application"
-                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 transition shrink-0 cursor-pointer"
+                              className="p-1 rounded-md text-slate-400 hover:text-rose-600 hover:bg-rose-50 disabled:opacity-50 transition shrink-0 cursor-pointer"
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>

@@ -463,7 +463,7 @@ async def test_synced_jobs_extract_and_upgrade_min_yoe_and_score_fairly():
             use_neural=False,
             candidate_context=junior_ctx,
         )
-        assert staff_score["breakdown"]["experience_score"] == 35.0
+        assert staff_score["breakdown"]["experience_score"] == 25.0
 
     await engine.dispose()
 

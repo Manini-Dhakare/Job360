@@ -389,19 +389,27 @@ export default function ReferralOutreachStudioPage() {
   };
 
   const handleUpdateStatus = async (logId: string, nextStatus: OutreachStatus) => {
+    const prevLogs = outreachLogs;
+    setOutreachLogs((prev) =>
+      prev.map((l) => (l.log_id === logId ? { ...l, status: nextStatus } : l))
+    );
     try {
       await apiClient.patch(`/agent/outreach/${logId}`, { status: nextStatus });
       await refreshOverview(true);
     } catch {
+      setOutreachLogs(prevLogs);
       showToast("Could not update status.", true);
     }
   };
 
   const handleDeleteLog = async (logId: string) => {
+    const prevLogs = outreachLogs;
+    setOutreachLogs((prev) => prev.filter((l) => l.log_id !== logId));
     try {
       await apiClient.delete(`/agent/outreach/${logId}`);
       await refreshOverview(true);
     } catch {
+      setOutreachLogs(prevLogs);
       showToast("Could not delete outreach entry.", true);
     }
   };

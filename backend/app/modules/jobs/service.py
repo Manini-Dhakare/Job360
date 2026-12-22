@@ -26,141 +26,17 @@ from app.modules.jobs.aggregators import (
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
 from app.modules.matching.service import (
     MatchingService,
+    ROLE_KEYWORDS_MAP,
     build_candidate_match_context,
     compute_job_scores,
+    matches_target_roles,
+    parse_target_roles,
 )
 
 
 def make_dedup_hash(company: str, title: str, location: str) -> str:
     raw = f"{company.strip().lower()}|{title.strip().lower()}|{location.strip().lower()}"
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
-
-
-ROLE_KEYWORDS_MAP: Dict[str, Tuple[str, ...]] = {
-    "software engineer": (
-        "software engineer",
-        "software developer",
-        "software development engineer",
-        "sde",
-        "full-stack",
-        "full stack",
-        "fullstack",
-        "frontend",
-        "front-end",
-        "backend",
-        "back-end",
-        "platform engineer",
-        "product engineer",
-        "systems engineer",
-        "web developer",
-        "application developer",
-        "engineering manager",
-        "director of engineering",
-    ),
-    "full-stack engineer": ("full-stack", "full stack", "fullstack", "software engineer", "web developer", "sde"),
-    "frontend engineer": ("frontend", "front-end", "front end", "react", "next.js", "ui engineer", "web engineer"),
-    "backend engineer": ("backend", "back-end", "back end", "api engineer", "platform engineer", "sde", "distributed systems"),
-    "ai / ml engineer": (
-        "ai",
-        "ml",
-        "machine learning",
-        "deep learning",
-        "artificial intelligence",
-        "applied scientist",
-        "llm",
-        "nlp",
-        "pytorch",
-        "mlops",
-    ),
-    "machine learning engineer": ("machine learning", "ml", "ai", "deep learning", "applied scientist", "pytorch", "nlp"),
-    "python engineer": ("python", "fastapi", "django", "flask", "backend engineer", "software engineer"),
-    "java / spring engineer": ("java", "spring", "spring boot", "backend engineer", "software engineer"),
-    "node.js engineer": ("node", "node.js", "nodejs", "express", "nestjs", "backend engineer", "full-stack"),
-    "mobile engineer (android / ios)": ("mobile", "android", "ios", "react native", "flutter", "kotlin", "swift"),
-    "embedded / systems engineer": ("embedded", "firmware", "systems engineer", "c++", "rtos", "iot"),
-    "blockchain / web3 engineer": ("blockchain", "web3", "solidity", "smart contract", "rust", "defi"),
-    "devops / cloud engineer": ("devops", "cloud", "sre", "site reliability", "kubernetes", "infrastructure", "platform engineer"),
-    "site reliability engineer (sre)": ("sre", "site reliability", "devops", "kubernetes", "observability", "infrastructure"),
-    "cloud architect": ("cloud architect", "solutions architect", "aws", "azure", "gcp", "cloud"),
-    "cyber security engineer": ("cyber security", "cybersecurity", "security engineer", "infosec", "appsec", "soc"),
-    "security analyst / soc": ("security analyst", "soc", "cyber security", "cybersecurity", "siem", "infosec"),
-    "qa / sdet engineer": ("qa", "sdet", "quality assurance", "test engineer", "automation engineer", "testing"),
-    "genai / llm engineer": ("genai", "generative ai", "llm", "rag", "langchain", "ai engineer", "ml engineer"),
-    "data scientist": ("data scientist", "applied scientist", "decision science", "machine learning", "ml"),
-    "data analyst": ("data analyst", "analytics", "business intelligence", "bi analyst", "risk analytics"),
-    "data engineer": ("data engineer", "data infrastructure", "data platform", "etl", "big data", "spark"),
-    "bi / analytics engineer": ("analytics engineer", "bi", "power bi", "tableau", "looker", "dbt", "data analyst"),
-    "product manager": ("product manager", "program manager", "product owner", "apm"),
-    "associate product manager": ("associate product manager", "apm", "product manager", "product analyst"),
-    "technical program manager": ("technical program manager", "tpm", "program manager", "project manager"),
-    "scrum master / agile coach": ("scrum master", "agile coach", "delivery manager", "agile"),
-    "ui/ux designer": ("designer", "ui/ux", "ux", "ui", "product design", "figma"),
-    "product designer": ("product designer", "ui/ux", "ux designer", "product design", "figma"),
-    "graphic / visual designer": ("graphic designer", "visual designer", "brand designer", "creative"),
-    "ux researcher": ("ux researcher", "user researcher", "design research", "ux"),
-    "business analyst": ("business analyst", "analytics", "strategy analyst", "business operations"),
-    "data consultant": ("data consultant", "analytics consultant", "data analyst"),
-    "it consultant": ("it consultant", "technology consultant", "solutions architect"),
-    "cyber security consultant": ("security", "cyber", "infosec", "appsec"),
-    "business strategy consultant": ("strategy", "consultant", "business operations"),
-    "solutions architect": ("solutions architect", "cloud architect", "enterprise architect", "technical architect"),
-    "erp / sap consultant": ("sap", "erp", "functional consultant", "oracle"),
-    "operations manager": ("operations manager", "operations", "program operations", "ops"),
-    "supply chain analyst": ("supply chain", "logistics", "procurement", "inventory"),
-    "project coordinator": ("project coordinator", "project manager", "pmo", "program coordinator"),
-    "digital marketing specialist": ("digital marketing", "performance marketing", "marketing", "seo", "sem"),
-    "seo / performance marketer": ("seo", "sem", "performance marketing", "paid media", "growth marketing"),
-    "content strategist": ("content strategist", "content marketing", "copywriter", "content"),
-    "growth marketer": ("growth", "growth marketing", "acquisition", "lifecycle marketing"),
-    "brand manager": ("brand manager", "brand marketing", "product marketing"),
-    "business development (bde/bdr)": ("business development", "bde", "bdr", "sdr", "sales"),
-    "account executive": ("account executive", "enterprise sales", "sales manager", "ae"),
-    "sales engineer": ("sales engineer", "solutions engineer", "pre-sales", "presales"),
-    "customer success manager": ("customer success", "csm", "account manager", "client success"),
-    "financial analyst": ("financial analyst", "finance", "fp&a", "valuation"),
-    "chartered accountant / finance": ("chartered accountant", "finance", "accounting", "audit", "tax"),
-    "investment / risk analyst": ("investment analyst", "risk analyst", "quantitative", "credit risk"),
-    "hr generalist": ("hr generalist", "human resources", "hrbp", "people operations"),
-    "technical recruiter": ("technical recruiter", "recruiter", "talent acquisition", "hiring"),
-    "talent acquisition specialist": ("talent acquisition", "recruiter", "hiring", "sourcing"),
-    "people operations": ("people operations", "hr", "human resources", "people partner"),
-}
-
-_GENERIC_ROLE_STOPWORDS = {"engineer", "developer", "specialist", "lead", "senior", "junior", "associate", "and", "or"}
-
-
-def parse_target_roles(target_role_str: Optional[str]) -> List[str]:
-    if not target_role_str:
-        return []
-    return [r.strip() for r in target_role_str.split(",") if r.strip()]
-
-
-def matches_target_roles(title: str, description: str, target_role_str: Optional[str]) -> bool:
-    """Return True if the job title matches any of the candidate's selected onboarding roles."""
-    roles = parse_target_roles(target_role_str)
-    if not roles:
-        return True
-
-    title_low = (title or "").lower()
-    for role in roles:
-        role_low = role.lower()
-        if role_low in title_low:
-            return True
-
-        keywords = ROLE_KEYWORDS_MAP.get(role_low)
-        if not keywords:
-            tokens = [
-                tok
-                for tok in re.findall(r"[a-z0-9]+", role_low)
-                if len(tok) > 1 and tok not in _GENERIC_ROLE_STOPWORDS
-            ]
-            keywords = tuple(tokens) if tokens else (role_low,)
-
-        for kw in keywords:
-            if re.search(rf"(?<![a-z0-9]){re.escape(kw)}(?![a-z0-9])", title_low):
-                return True
-
-    return False
 
 
 # Curated India-only multi-portal & company career portal seed listings for instant local testing
@@ -1051,6 +927,7 @@ class JobService:
         sort_by: str = "best_match",
         india_only: bool = True,
         match_roles: bool = True,
+        override_roles: Optional[str] = None,
         page: int = 1,
         page_size: int = 20,
         auto_sync_if_low: bool = True,
@@ -1065,6 +942,8 @@ class JobService:
         profile, resume = await MatchingService.get_candidate_context(db, user)
         target_role_str = profile.target_role if profile else None
         target_roles = parse_target_roles(target_role_str)
+        effective_role_str = override_roles.strip() if override_roles is not None else target_role_str
+        effective_roles = parse_target_roles(effective_role_str)
 
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
@@ -1085,6 +964,7 @@ class JobService:
             sort_by,
             bool(india_only),
             bool(match_roles),
+            (effective_role_str or "").strip().lower(),
         )
 
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
@@ -1157,7 +1037,7 @@ class JobService:
 
                 if india_only and not is_india_job(job.location or "", job.title, job.description):
                     continue
-                if match_roles and target_role_str and not q_low and not matches_target_roles(job.title, job.description, target_role_str):
+                if match_roles and effective_role_str and not q_low and not matches_target_roles(job.title, job.description, effective_role_str):
                     continue
                 if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
                     continue
@@ -1176,8 +1056,8 @@ class JobService:
         filtered = _filter_rows(rows)
 
         auto_synced = 0
-        if auto_sync_if_low and len(filtered) < 5 and not src_low and remote is not True:
-            sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
+        if auto_sync_if_low and len(filtered) < 5 and not src_low and remote is not True and (q_low or effective_roles):
+            sync_term = (query or "").strip() or effective_roles[0]
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             cat_fp = await _catalog_fingerprint(db)
             cache_key = (
@@ -1191,6 +1071,7 @@ class JobService:
                 sort_by,
                 bool(india_only),
                 bool(match_roles),
+                (effective_role_str or "").strip().lower(),
             )
             if auto_synced > 0:
                 rows = await JobService._fetch_candidate_rows(

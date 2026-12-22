@@ -462,10 +462,16 @@ class AuthService:
 
         if payload.headline:
             profile.headline = payload.headline
-        profile.target_role = payload.target_role
+        clean_role = (payload.target_role or "").strip()
+        clean_loc = (payload.location or "").strip()
+        profile.target_role = clean_role or None
         profile.yoe = payload.yoe
-        profile.location = payload.location
+        profile.location = clean_loc or None
         profile.remote_pref = remote_pref
+        eeo_meta = dict(profile.equal_employment or {})
+        eeo_meta["_onboarded"] = True
+        profile.equal_employment = eeo_meta
+        profile.updated_at = datetime.utcnow()
 
         await db.commit()
         await db.refresh(profile)

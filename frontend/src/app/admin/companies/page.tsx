@@ -32,8 +32,8 @@ export default function AdminCompaniesPage() {
   const [cLocation, setCLocation] = useState("Bengaluru");
   const [busy, setBusy] = useState(false);
 
-  const loadCompanies = async () => {
-    setLoading(true);
+  const loadCompanies = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const params = new URLSearchParams();
       if (statusFilter !== "ALL") params.set("status", statusFilter);
@@ -44,19 +44,19 @@ export default function AdminCompaniesPage() {
     } catch {
       setCompanies([]);
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadCompanies();
+    loadCompanies(true);
   }, [statusFilter]);
 
   const handleStatus = async (companyId: string, nextStatus: string) => {
     setBusy(true);
     try {
       await apiClient.patch(`/admin/companies/${companyId}/status`, { status: nextStatus });
-      await loadCompanies();
+      await loadCompanies(false);
     } finally {
       setBusy(false);
     }
@@ -76,7 +76,7 @@ export default function AdminCompaniesPage() {
       setModalOpen(false);
       setCName("");
       setCDomain("");
-      await loadCompanies();
+      await loadCompanies(false);
     } finally {
       setBusy(false);
     }
@@ -90,7 +90,7 @@ export default function AdminCompaniesPage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={loadCompanies}
+            onClick={() => loadCompanies(false)}
             className="inline-flex items-center gap-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${loading ? "animate-spin" : ""}`} />

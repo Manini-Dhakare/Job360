@@ -910,3 +910,410 @@ def test_aggregators_xxe_url_and_html_xss_edges():
 
     parsed_non_ascii = parse_posted_at("١٢٣")
     assert parsed_non_ascii.year >= 2026
+
+
+@pytest.mark.asyncio
+async def test_target_role_not_auto_populated_and_explore_defaults():
+    from app.modules.jobs.service import JobService, _SEARCH_RESULTS_CACHE
+    from app.modules.profiles.schemas import ProfileUpdateRequest
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine, session_maker = await _setup_db()
+    _clear_rate_buckets()
+    prev_db = fastapi_app.dependency_overrides.get(get_db_session)
+
+    async def override_db():
+        async with session_maker() as db:
+            yield db
+
+    fastapi_app.dependency_overrides[get_db_session] = override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "email": "role_owner@example.com",
+                    "password": "Password123!",
+                    "confirm_password": "Password123!",
+                    "full_name": "Role Owner",
+                    "privacy_policy_accepted": True,
+                },
+            )
+            assert reg.status_code == 201
+            token = reg.json()["data"]["access_token"]
+            headers = {"Authorization": f"Bearer {token}"}
+
+            # 1. Default profile has NO target_role, NO location, and yoe == 0.0
+            me_prof = await client.get("/api/v1/profiles/me", headers=headers)
+            assert me_prof.status_code == 200
+            assert me_prof.json()["data"]["target_role"] == ""
+            assert me_prof.json()["data"]["location"] == ""
+            assert me_prof.json()["data"]["yoe"] == 0.0
+
+            # 2. Onboarding allows empty target_role & location without inventing Software Engineer
+            onb = await client.post(
+                "/api/v1/auth/onboarding/complete",
+                headers=headers,
+                json={"target_role": "", "yoe": 0, "location": "", "remote_pref": "REMOTE"},
+            )
+            assert onb.status_code == 200
+            assert onb.json()["data"]["target_role"] is None
+            assert onb.json()["data"]["location"] is None
+
+            me_auth = await client.get("/api/v1/auth/me", headers=headers)
+            assert me_auth.status_code == 200
+            assert me_auth.json()["data"]["onboarding_completed"] is True
+
+            # 3. Explore shows ALL seeded jobs when target_role is empty
+            search_all = await client.get("/api/v1/jobs/search?page_size=50", headers=headers)
+            assert search_all.status_code == 200
+            search_data = search_all.json()["data"]
+            assert search_data["target_roles"] == []
+            assert search_data["total"] == 20
+
+            # 4. Saving roles in Profile filters Explore; temporary roles param only overrides current request
+            saved_roles = await client.put(
+                "/api/v1/profiles/me",
+                headers=headers,
+                json={"target_role": "Backend Engineer, Product Manager", "location": "Bengaluru, India"},
+            )
+            assert saved_roles.status_code == 200
+            _SEARCH_RESULTS_CACHE.clear()
+
+            temp_pm = await client.get(
+                "/api/v1/jobs/search?page_size=50&roles=Product+Manager",
+                headers=headers,
+            )
+            assert temp_pm.status_code == 200
+            pm_data = temp_pm.json()["data"]
+            assert pm_data["target_roles"] == ["Backend Engineer", "Product Manager"]
+            assert pm_data["total"] >= 1
+            assert all("product" in j["title"].lower() or "pm" in j["title"].lower() for j in pm_data["jobs"])
+
+            # 5. Clearing target_role & location in Profile keeps them empty (no auto-readd) & restores all jobs
+            cleared = await client.put(
+                "/api/v1/profiles/me",
+                headers=headers,
+                json={"target_role": "", "location": ""},
+            )
+            assert cleared.status_code == 200
+            assert cleared.json()["data"]["target_role"] == ""
+            assert cleared.json()["data"]["location"] == ""
+
+            _SEARCH_RESULTS_CACHE.clear()
+            after_clear = await client.get("/api/v1/jobs/search?page_size=50", headers=headers)
+            assert after_clear.status_code == 200
+            assert after_clear.json()["data"]["target_roles"] == []
+            assert after_clear.json()["data"]["total"] == 20
+
+        # 6. Lazy ProfileService.get_or_create_profile leaves target_role & location None
+        async with session_maker() as db:
+            lazy_user = User(
+                user_id=uuid.uuid4(),
+                email="lazy_user@example.com",
+                password_hash="h",
+                role="CANDIDATE",
+                status="ACTIVE",
+            )
+            db.add(lazy_user)
+            await db.commit()
+            await db.refresh(lazy_user)
+            prof = await ProfileService.get_or_create_profile(db, lazy_user)
+            assert prof.target_role is None
+            assert prof.location is None
+            assert prof.yoe == 0.0
+
+            # Direct update_profile clearing empty target_role stores None
+            await ProfileService.update_profile(
+                db, lazy_user, ProfileUpdateRequest(target_role="   ", location="  ")
+            )
+            await db.refresh(prof)
+            assert prof.target_role is None
+            assert prof.location is None
+    finally:
+        _clear_rate_buckets()
+        _SEARCH_RESULTS_CACHE.clear()
+        if prev_db is None:
+            fastapi_app.dependency_overrides.pop(get_db_session, None)
+        else:
+            fastapi_app.dependency_overrides[get_db_session] = prev_db
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_strict_role_fit_readiness_gates_and_caps(monkeypatch):
+    from app.modules.matching.service import JobMatch, MatchingService, compute_job_scores
+    from app.modules.resumes.service import ResumeService
+
+    monkeypatch.setattr("app.modules.matching.service.embedding_engine._load_model", lambda: False)
+
+    sample_jd = (
+        "Requirements: Bachelor's degree in Computer Science. 2+ years building FastAPI, Python, "
+        "PostgreSQL, Docker, and Redis backend services in Bengaluru."
+    )
+
+    # 1. Empty resume + empty profile -> 0.0%
+    empty_prof = Profile(target_role=None, location=None, yoe=0.0, skills=[], remote_pref="REMOTE")
+    s0 = compute_job_scores("Backend Engineer", sample_jd, "Bengaluru, India", True, 0, empty_prof, None, use_neural=False)
+    assert s0["job_match_score"] == 0.0
+    assert s0["ats_score"] == 0.0
+
+    # 2. No resume + skills present, missing target_role or location -> still 0.0%
+    no_role_prof = Profile(target_role=None, location="Bengaluru, India", yoe=2.0, skills=["Python", "FastAPI"], remote_pref="REMOTE")
+    s_no_role = compute_job_scores("Backend Engineer", sample_jd, "Bengaluru, India", True, 0, no_role_prof, None, use_neural=False)
+    assert s_no_role["job_match_score"] == 0.0
+
+    no_loc_prof = Profile(target_role="Backend Engineer", location="", yoe=2.0, skills=["Python", "FastAPI"], remote_pref="REMOTE")
+    s_no_loc = compute_job_scores("Backend Engineer", sample_jd, "Bengaluru, India", True, 0, no_loc_prof, None, use_neural=False)
+    assert s_no_loc["job_match_score"] == 0.0
+
+    # 3. No resume, but full profile (skills + target_role + location) matching JD -> capped <= 25.0%
+    full_prof = Profile(
+        target_role="Backend Engineer",
+        location="Bengaluru, India",
+        yoe=3.0,
+        skills=["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"],
+        remote_pref="REMOTE",
+    )
+    s_cap = compute_job_scores("Backend Engineer", sample_jd, "Bengaluru, India", True, 2, full_prof, None, use_neural=False)
+    assert 0.0 < s_cap["job_match_score"] <= 25.0
+    assert s_cap["ats_score"] == 0.0
+
+    # 4. Parsed resume with zero skill overlap -> capped <= 20.0%
+    unrelated_prof = Profile(
+        target_role="Backend Engineer",
+        location="Bengaluru, India",
+        yoe=3.0,
+        skills=["Recruiting", "Payroll"],
+        remote_pref="REMOTE",
+    )
+    unrelated_resume = Resume(
+        raw_text="Executive recruiter experienced in campus hiring, payroll, and employee relations.",
+        parsed_json={"skills": ["Recruiting", "Payroll"], "ats": {"ats_score": 82.0}},
+    )
+    s_zero_skill = compute_job_scores(
+        "Backend Engineer", sample_jd, "Bengaluru, India", False, 2, unrelated_prof, unrelated_resume, use_neural=False
+    )
+    assert s_zero_skill["job_match_score"] <= 20.0
+
+    # 5. Parsed resume with matching skills, but mismatched target_role -> capped <= 35.0%
+    mismatched_role_prof = Profile(
+        target_role="Chartered Accountant / Finance",
+        location="Bengaluru, India",
+        yoe=3.0,
+        skills=["Python", "FastAPI"],
+        remote_pref="REMOTE",
+    )
+    matching_resume = Resume(
+        raw_text="Backend Engineer B.Tech CS 3 years Python FastAPI PostgreSQL Docker Redis Bengaluru.",
+        parsed_json={"skills": ["Python", "FastAPI", "PostgreSQL", "Docker", "Redis"], "ats": {"ats_score": 86.0}},
+    )
+    s_role_mismatch = compute_job_scores(
+        "Backend Engineer", sample_jd, "Bengaluru, India", False, 2, mismatched_role_prof, matching_resume, use_neural=False
+    )
+    assert s_role_mismatch["job_match_score"] <= 35.0
+
+    # 6. Parsed resume + missing target_role -> capped <= 55.0%
+    s_missing_role = compute_job_scores(
+        "Backend Engineer", sample_jd, "Bengaluru, India", False, 2, no_role_prof, matching_resume, use_neural=False
+    )
+    assert s_missing_role["job_match_score"] <= 55.0
+
+    # 7. Parsed resume + full profile alignment -> strong Role Fit (>= 75.0%)
+    s_strong = compute_job_scores(
+        "Backend Engineer", sample_jd, "Bengaluru, India", False, 2, full_prof, matching_resume, use_neural=False
+    )
+    assert s_strong["job_match_score"] >= 75.0
+
+    # 8. Deleting resume bumps profile.updated_at and invalidates cached JobMatch even if backup resume remains
+    engine, session_maker = await _setup_db()
+    try:
+        async with session_maker() as db:
+            u = User(user_id=uuid.uuid4(), email="cache_del@example.com", password_hash="h", role="CANDIDATE", status="ACTIVE")
+            db.add(u)
+            await db.flush()
+            p = Profile(
+                user_id=u.user_id,
+                target_role="Backend Engineer",
+                location="Bengaluru, India",
+                yoe=3.0,
+                skills=["Python", "FastAPI"],
+                updated_at=datetime.utcnow() - timedelta(hours=2),
+            )
+            db.add(p)
+            await db.flush()
+            old_backup = Resume(
+                resume_id=uuid.uuid4(),
+                profile_id=p.profile_id,
+                title="Backup",
+                file_url="uploads/nonexistent_backup.pdf",
+                raw_text="Excel accounting",
+                parsed_json={"skills": ["Excel"], "ats": {"ats_score": 45.0}},
+                is_primary=False,
+                created_at=datetime.utcnow() - timedelta(hours=3),
+            )
+            prim = Resume(
+                resume_id=uuid.uuid4(),
+                profile_id=p.profile_id,
+                title="Primary",
+                file_url="uploads/nonexistent_primary.pdf",
+                raw_text=matching_resume.raw_text,
+                parsed_json=matching_resume.parsed_json,
+                is_primary=True,
+                created_at=datetime.utcnow() - timedelta(hours=2),
+            )
+            j = Job(
+                job_id=uuid.uuid4(),
+                title="Backend Engineer",
+                company_name="CacheTestCo",
+                description=sample_jd,
+                location="Bengaluru, India",
+                min_yoe=2,
+                source_url="https://example.in/job",
+                deduplication_hash=hashlib.md5(b"cache-del-job").hexdigest(),
+                status="ACTIVE",
+                posted_at=datetime.utcnow() - timedelta(hours=2),
+                synced_at=datetime.utcnow() - timedelta(hours=2),
+            )
+            db.add_all([old_backup, prim, j])
+            await db.flush()
+            db.add(
+                JobMatch(
+                    user_id=u.user_id,
+                    job_id=j.job_id,
+                    job_match_score=92.0,
+                    resume_match_score=85.0,
+                    ats_score=86.0,
+                    missing_skills=[],
+                    calculated_at=datetime.utcnow() - timedelta(minutes=5),
+                )
+            )
+            await db.commit()
+
+            await ResumeService.delete_resume(db, u, str(prim.resume_id))
+            recalculated = await MatchingService.calculate_for_job(db, u, str(j.job_id), force_recalculate=False)
+            assert recalculated["from_cache"] is False
+            assert recalculated["job_match_score"] < 92.0
+    finally:
+        await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_ats_collective_keywords_dsa_anomalies_and_profile_clear_skills_yoe():
+    from app.modules.customizer.router import _merge_explicit_skills_into_scores
+    from app.modules.matching.service import compute_job_scores
+    from app.modules.resumes.service import extract_skills_from_text, skill_in_text
+
+    # 1. Algorithms in resume/profile satisfies Data Structures (no false Missing ATS Keyword) and vice versa
+    jd = (
+        "Build distributed microservices with Python, SQL, HTML, CSS, OOP, CI/CD, "
+        "Unit Testing, Monitoring, Generative AI, Strong Data Structures, Algorithms, and WebSockets."
+    )
+    resume_alg = Resume(
+        raw_text=(
+            "Backend engineer skilled in Python, PostgreSQL, HTML5, CSS3, OOPS, GitHub Actions, "
+            "Pytest, Prometheus, GenAI, Algorithms, Microservice architecture, and WebSocket servers."
+        ),
+        parsed_json={"skills": ["Algorithms", "Python"], "ats": {"ats_score": 82.0}},
+    )
+    prof = Profile(
+        target_role="Backend Engineer",
+        location="Bengaluru, India",
+        yoe=3.0,
+        skills=["Algorithms", "PostgreSQL", "Pytest"],
+        remote_pref="REMOTE",
+    )
+    scores = compute_job_scores(
+        "Backend Engineer", jd, "Bengaluru, India", True, 2, prof, resume_alg, use_neural=False
+    )
+    missing_low = {s.lower() for s in scores["missing_skills"]}
+    matched_low = {s.lower() for s in scores["matched_skills"]}
+    assert "data structures" not in missing_low
+    assert "sql" not in missing_low
+    assert "html" not in missing_low
+    assert "css" not in missing_low
+    assert "oop" not in missing_low
+    assert "unit testing" not in missing_low
+    assert "monitoring" not in missing_low
+    assert "microservices" not in missing_low
+    assert "websockets" not in missing_low
+    assert "data structures" in matched_low
+    assert "algorithms" in matched_low
+
+    # DSA phrasing also extracts and satisfies both Data Structures and Algorithms
+    assert skill_in_text("Data Structures", "Strong problem solving in DSA and Python") is True
+    assert skill_in_text("Algorithms", "Strong problem solving in DSA and Python") is True
+    extracted_dsa = extract_skills_from_text("Skills: DSA, HTML5, CSS3, OOPS, Generative AI, greedy algorithm")
+    extracted_low = {s.lower() for s in extracted_dsa}
+    assert "data structures" in extracted_low
+    assert "algorithms" in extracted_low
+    assert "html" in extracted_low
+    assert "css" in extracted_low
+    assert "oop" in extracted_low
+    assert "llm" in extracted_low
+
+    # Customizer explicit skill merge respects collective DSA equivalence
+    merged_matched, merged_missing = _merge_explicit_skills_into_scores(
+        {"matched_skills": ["Algorithms"], "missing_skills": []},
+        ["Data Structures", "Kubernetes"],
+        ["Algorithms"],
+        "Strong in Algorithms",
+    )
+    assert "Data Structures" in merged_matched
+    assert "Data Structures" not in merged_missing
+    assert "Kubernetes" in merged_missing
+
+    # 2. Remove-all-skills & Work Experience YOE API flow works end-to-end
+    engine, session_maker = await _setup_db()
+    _clear_rate_buckets()
+    prev_db = fastapi_app.dependency_overrides.get(get_db_session)
+
+    async def override_db():
+        async with session_maker() as db:
+            yield db
+
+    fastapi_app.dependency_overrides[get_db_session] = override_db
+    try:
+        async with AsyncClient(transport=ASGITransport(app=fastapi_app), base_url="http://test") as client:
+            reg = await client.post(
+                "/api/v1/auth/register",
+                json={
+                    "email": "clear_skills_yoe@example.com",
+                    "password": "Password123!",
+                    "confirm_password": "Password123!",
+                    "full_name": "Skill Yoe User",
+                    "privacy_policy_accepted": True,
+                },
+            )
+            assert reg.status_code == 201
+            headers = {"Authorization": f"Bearer {reg.json()['data']['access_token']}"}
+
+            add_res = await client.put(
+                "/api/v1/profiles/me",
+                headers=headers,
+                json={"skills": ["Python", "SQL", "Algorithms"], "yoe": 3.5},
+            )
+            assert add_res.status_code == 200
+            assert add_res.json()["data"]["skills"] == ["Python", "SQL", "Algorithms"]
+            assert add_res.json()["data"]["yoe"] == 3.5
+
+            clear_res = await client.put(
+                "/api/v1/profiles/me",
+                headers=headers,
+                json={"skills": []},
+            )
+            assert clear_res.status_code == 200
+            assert clear_res.json()["data"]["skills"] == []
+            assert clear_res.json()["data"]["yoe"] == 3.5
+
+            me_after = await client.get("/api/v1/profiles/me", headers=headers)
+            assert me_after.status_code == 200
+            assert me_after.json()["data"]["skills"] == []
+            assert me_after.json()["data"]["yoe"] == 3.5
+    finally:
+        _clear_rate_buckets()
+        if prev_db is None:
+            fastapi_app.dependency_overrides.pop(get_db_session, None)
+        else:
+            fastapi_app.dependency_overrides[get_db_session] = prev_db
+        await engine.dispose()

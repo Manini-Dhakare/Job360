@@ -51,8 +51,8 @@ class ResetPasswordRequest(BaseModel):
 
 class OnboardingCompleteRequest(BaseModel):
     headline: Optional[str] = None
-    target_role: str
+    target_role: Optional[str] = Field(default="", max_length=500)
     yoe: float = Field(default=0.0, ge=0.0, le=60.0)
-    location: str
+    location: Optional[str] = Field(default="", max_length=500)
     remote_pref: str = "REMOTE"
     resume_id: Optional[str] = None

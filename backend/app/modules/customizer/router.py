@@ -45,8 +45,9 @@ from app.modules.matching.service import (
 from app.modules.profiles.models import Education, Experience, Profile, Project
 from app.modules.resumes.models import Resume
 from app.modules.resumes.service import (
-    SKILL_ALIASES,
+    candidate_has_skill,
     compute_ats_structure_score,
+    expand_candidate_skill_set,
     extract_job_title_from_text,
     extract_skills_from_text,
     skill_in_text,
@@ -1235,19 +1236,14 @@ def _merge_explicit_skills_into_scores(
     missing = list(scores.get("missing_skills", []))
     matched_low = {s.lower() for s in matched}
     missing_low = {s.lower() for s in missing}
-    cand_low = {s.lower() for s in candidate_skills}
-    for cs in list(cand_low):
-        mapped = SKILL_ALIASES.get(cs)
-        if mapped:
-            cand_low.add(mapped.lower())
+    cand_low = expand_candidate_skill_set(candidate_skills)
 
     for raw_sk in explicit_skills:
         sk = raw_sk.strip()
         if not sk:
             continue
         sk_low = sk.lower()
-        sk_canon = SKILL_ALIASES.get(sk_low, sk).lower()
-        has_skill = sk_low in cand_low or sk_canon in cand_low or skill_in_text(sk, resume_raw_text)
+        has_skill = candidate_has_skill(sk, cand_low, resume_raw_text)
         if has_skill:
             if sk_low not in matched_low:
                 matched.append(sk)

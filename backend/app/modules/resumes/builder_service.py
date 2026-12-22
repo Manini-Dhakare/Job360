@@ -825,11 +825,13 @@ class ResumeBuilderService:
                 phone=generated.personal.phone.strip() or None,
                 linkedin_url=generated.personal.linkedin_url.strip() or None,
                 headline=target_role or "Candidate",
-                target_role=target_role or None,
                 location=generated.personal.location.strip() or None,
             )
             db.add(profile)
             await db.flush()
+
+        else:
+            profile.updated_at = datetime.utcnow()
 
         raw_text = render_resume_plain_text(generated)
         all_skills: List[str] = []

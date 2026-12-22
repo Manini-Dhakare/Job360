@@ -93,6 +93,7 @@ export default function ExplorePage() {
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(true);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
+  const [dismissedRoles, setDismissedRoles] = useState<string[]>([]);
   const [customSkills, setCustomSkills] = useState<string[]>([]);
   const [showSkillInput, setShowSkillInput] = useState(false);
   const [skillInput, setSkillInput] = useState("");
@@ -202,12 +203,16 @@ export default function ExplorePage() {
       const q = overrideQuery !== undefined ? overrideQuery : query;
       const loc = overrideLocation !== undefined ? overrideLocation : location;
       const activePage = overridePage !== undefined ? overridePage : page;
+      const visibleTargetRoles = targetRoles.filter((r) => !dismissedRoles.includes(r));
       const params: Record<string, string | number | boolean> = {
         sort_by: sortBy,
         match_roles: myRolesOnly,
         page: activePage,
         page_size: 20,
       };
+      if (myRolesOnly && dismissedRoles.length > 0 && visibleTargetRoles.length > 0) {
+        params.roles = visibleTargetRoles.join(", ");
+      }
       if (q.trim()) params.query = q.trim();
       if (loc.trim()) params.location = loc.trim();
       if (sourceFilter) params.source = sourceFilter;
@@ -258,7 +263,7 @@ export default function ExplorePage() {
     }
     setPage(1);
     fetchJobs(undefined, undefined, 1);
-  }, [sortBy, remoteOnly, sourceFilter, myRolesOnly]);
+  }, [sortBy, remoteOnly, sourceFilter, myRolesOnly, dismissedRoles]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -482,6 +487,8 @@ export default function ExplorePage() {
     }
   };
 
+  const visibleTargetRoles = targetRoles.filter((r) => !dismissedRoles.includes(r));
+
   return (
     <div className="space-y-6">
       <PageHeader
@@ -579,13 +586,13 @@ export default function ExplorePage() {
 
         <div className="mt-3 pt-3 border-t border-slate-100 flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap items-center gap-2 min-w-0">
-            {targetRoles.length > 0 ? (
+            {visibleTargetRoles.length > 0 ? (
               <>
                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-brand-muted">
                   <span className="font-semibold text-brand-slate">
                     {myRolesOnly ? "Filtered for your registered roles:" : "Your registered roles:"}
                   </span>
-                  {targetRoles.map((role) => (
+                  {visibleTargetRoles.map((role) => (
                     <Badge key={role} variant={myRolesOnly ? "indigo" : "default"}>
                       <span className="inline-flex items-center gap-1">
                         {role}
@@ -593,9 +600,10 @@ export default function ExplorePage() {
                           type="button"
                           aria-label={`Remove ${role}`}
                           onClick={() => {
-                            const next = targetRoles.filter((r) => r !== role);
-                            setTargetRoles(next);
-                            if (next.length === 0) setMyRolesOnly(false);
+                            const nextDismissed = [...dismissedRoles, role];
+                            const remaining = targetRoles.filter((r) => !nextDismissed.includes(r));
+                            setDismissedRoles(nextDismissed);
+                            if (remaining.length === 0) setMyRolesOnly(false);
                           }}
                           className="ml-0.5 rounded-full p-0.5 hover:bg-black/10 transition cursor-pointer"
                         >

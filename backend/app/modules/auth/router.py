@@ -216,7 +216,19 @@ async def get_me(
             "location": profile.location if profile else None,
             "yoe": float(profile.yoe) if profile and profile.yoe is not None else None,
             "remote_pref": profile.remote_pref if profile else "REMOTE",
-            "onboarding_completed": bool(profile and profile.target_role),
+            "onboarding_completed": bool(
+                profile
+                and (
+                    profile.target_role is not None
+                    or profile.location is not None
+                    or (profile.equal_employment or {}).get("_onboarded")
+                    or (
+                        profile.updated_at is not None
+                        and current_user.created_at is not None
+                        and profile.updated_at > current_user.created_at
+                    )
+                )
+            ),
             "credits": credit.balance,
             "lifetime_granted": credit.lifetime_granted,
             "lifetime_consumed": credit.lifetime_consumed,

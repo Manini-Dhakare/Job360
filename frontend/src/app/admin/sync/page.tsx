@@ -22,27 +22,27 @@ export default function AdminSyncPage() {
   const [loading, setLoading] = useState(true);
   const [syncing, setSyncing] = useState(false);
 
-  const loadLogs = async () => {
-    setLoading(true);
+  const loadLogs = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const res = await apiClient.get("/admin/sync/logs");
       setLogs(res.data?.data?.items || []);
     } catch {
       setLogs([]);
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadLogs();
+    loadLogs(true);
   }, []);
 
   const handleTriggerSync = async () => {
     setSyncing(true);
     try {
       await apiClient.post("/admin/sync/trigger");
-      await loadLogs();
+      await loadLogs(false);
     } finally {
       setSyncing(false);
     }

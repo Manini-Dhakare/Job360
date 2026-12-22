@@ -200,13 +200,25 @@ export default function AdminRevenuePage() {
   };
 
   const handleToggleCoupon = async (id: string) => {
-    await apiClient.patch(`/admin/coupons/${id}/toggle`);
-    await loadAll();
+    const snapshot = coupons;
+    setCoupons((prev) =>
+      prev.map((c) => (c.coupon_id === id ? { ...c, is_active: !c.is_active } : c))
+    );
+    try {
+      await apiClient.patch(`/admin/coupons/${id}/toggle`);
+    } catch {
+      setCoupons(snapshot);
+    }
   };
 
   const handleDeleteCoupon = async (id: string) => {
-    await apiClient.delete(`/admin/coupons/${id}`);
-    await loadAll();
+    const snapshot = coupons;
+    setCoupons((prev) => prev.filter((c) => c.coupon_id !== id));
+    try {
+      await apiClient.delete(`/admin/coupons/${id}`);
+    } catch {
+      setCoupons(snapshot);
+    }
   };
 
   const handleRecordPayment = async (e: React.FormEvent) => {

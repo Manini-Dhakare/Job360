@@ -73,8 +73,8 @@ export default function AdminSubscriptionsPage() {
   const [saving, setSaving] = useState(false);
   const [formError, setFormError] = useState<string | null>(null);
 
-  const loadAll = async () => {
-    setLoading(true);
+  const loadAll = async (showLoading = true) => {
+    if (showLoading) setLoading(true);
     try {
       const subUrl =
         statusFilter !== "ALL"
@@ -91,12 +91,12 @@ export default function AdminSubscriptionsPage() {
     } catch {
       // handled gracefully
     } finally {
-      setLoading(false);
+      if (showLoading) setLoading(false);
     }
   };
 
   useEffect(() => {
-    loadAll();
+    loadAll(true);
   }, [statusFilter]);
 
   const openCreateModal = () => {
@@ -163,7 +163,7 @@ export default function AdminSubscriptionsPage() {
         await apiClient.post("/admin/plans", payload);
       }
       setModalOpen(false);
-      await loadAll();
+      await loadAll(false);
     } catch (err: any) {
       setFormError(
         err?.response?.data?.error?.message ||
@@ -177,18 +177,18 @@ export default function AdminSubscriptionsPage() {
 
   const handleExtend = async (subId: string) => {
     await apiClient.post(`/admin/subscriptions/${subId}/extend`, { days: 30 });
-    await loadAll();
+    await loadAll(false);
   };
 
   const handleChangeTier = async (subId: string, currentTier: string) => {
     const nextTier = currentTier === "PRO" ? "UNLIMITED" : "PRO";
     await apiClient.post(`/admin/subscriptions/${subId}/change-plan`, { tier: nextTier });
-    await loadAll();
+    await loadAll(false);
   };
 
   const handleCancel = async (subId: string) => {
     await apiClient.post(`/admin/subscriptions/${subId}/cancel`);
-    await loadAll();
+    await loadAll(false);
   };
 
   return (

@@ -495,8 +495,8 @@ export default function ProfilePage() {
       }
 
       const res = await apiClient.put("/profiles/me", {
-        target_role: selectedRoles.join(", ") || "Software Engineer",
-        location: finalLocations.join(", ") || "India",
+        target_role: selectedRoles.join(", "),
+        location: finalLocations.join(", "),
         yoe: parseFloat(yoe) || 0,
         remote_pref: remotePref,
       });
@@ -669,6 +669,20 @@ export default function ProfilePage() {
     setSkillInput("");
   };
 
+  const handleSaveExperienceYoe = async () => {
+    setSaving(true);
+    try {
+      const parsedYoe = Math.max(0, Math.min(40, parseFloat(yoe) || 0));
+      const res = await apiClient.put("/profiles/me", { yoe: parsedYoe });
+      hydrateState(res.data.data);
+      showSuccess("Years of experience updated for job matching.", true);
+    } catch {
+      setBanner({ text: "Failed to save years of experience.", isError: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const handleSaveSkills = async () => {
     setSaving(true);
     try {
@@ -680,6 +694,24 @@ export default function ProfilePage() {
       showSuccess("Skills updated.");
     } catch {
       setBanner({ text: "Failed to save skills.", isError: true });
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  const handleRemoveAllSkills = async () => {
+    if (skillsList.length === 0 && (profile?.skills?.length ?? 0) === 0) return;
+    setSaving(true);
+    try {
+      const res = await apiClient.put("/profiles/me", { skills: [] });
+      setSkillInput("");
+      hydrateState(res.data.data);
+      if (res.data?.data?.active_resume) {
+        setActiveResume(res.data.data.active_resume);
+      }
+      showSuccess("All skills removed.");
+    } catch {
+      setBanner({ text: "Failed to remove all skills.", isError: true });
     } finally {
       setSaving(false);
     }
@@ -1017,6 +1049,27 @@ export default function ProfilePage() {
                   >
                     <Plus className="w-3.5 h-3.5" />
                     Add
+                  </button>
+                </div>
+
+                <div className="px-4 py-3 rounded-xl border border-indigo-200/80 bg-indigo-50/70 flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="flex items-center gap-2 text-brand-slate font-medium">
+                    <Lightbulb className="w-4 h-4 text-brand-indigo shrink-0" />
+                    <span>
+                      Mention your total <strong>Years of Experience</strong> from working{" "}
+                      <span className="text-brand-muted">
+                        (currently {profile?.yoe ?? 0} yrs)
+                      </span>{" "}
+                      for better job matching accuracy.
+                    </span>
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab("experience")}
+                    className="font-bold text-brand-indigo hover:underline inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    Update Years of Experience
+                    <ChevronRight className="w-3.5 h-3.5" />
                   </button>
                 </div>
 
@@ -1645,6 +1698,41 @@ export default function ProfilePage() {
                 </Button>
               </div>
 
+              <div className="px-4 py-3.5 rounded-2xl border border-indigo-200/80 bg-indigo-50/70 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <Lightbulb className="w-4 h-4 text-brand-indigo shrink-0 mt-0.5" />
+                  <div className="space-y-0.5">
+                    <p className="text-xs font-bold text-brand-slate">
+                      Mention your total Years of Experience for better job matching accuracy
+                    </p>
+                    <p className="text-xs text-slate-600">
+                      Enter your total working experience (including full-time roles and internships) so Role Fit scores reflect your experience accurately. Currently saved: {profile?.yoe ?? 0} yrs.
+                    </p>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <input
+                    type="number"
+                    min="0"
+                    max="40"
+                    step="0.5"
+                    aria-label="Years of working experience"
+                    value={yoe}
+                    onChange={(e) => setYoe(e.target.value)}
+                    className="w-20 px-3 py-1.5 rounded-xl bg-white border border-indigo-200 text-sm text-brand-slate focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 focus:border-brand-indigo"
+                  />
+                  <span className="text-xs font-medium text-brand-muted">yrs</span>
+                  <Button
+                    type="button"
+                    size="sm"
+                    loading={saving}
+                    onClick={handleSaveExperienceYoe}
+                  >
+                    Save Years
+                  </Button>
+                </div>
+              </div>
+
               {profile?.experience.length ? (
                 <div className="space-y-4">
                   {profile.experience.map((exp) => (
@@ -1700,11 +1788,26 @@ export default function ProfilePage() {
 
           {activeTab === "skills" && (
             <Card className="p-6 space-y-5">
-              <div>
-                <h2 className="text-lg font-bold text-brand-slate">Skills</h2>
-                <p className="text-xs text-brand-muted mt-0.5">
-                  Add your technical and domain skills to improve job matching.
-                </p>
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-bold text-brand-slate">Skills</h2>
+                  <p className="text-xs text-brand-muted mt-0.5">
+                    Add your technical and domain skills to improve job matching.
+                  </p>
+                </div>
+                {skillsList.length > 0 && (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    loading={saving}
+                    onClick={handleRemoveAllSkills}
+                    className="text-rose-600 border-rose-200 hover:bg-rose-50 hover:border-rose-300"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Remove All Skills
+                  </Button>
+                )}
               </div>
 
               <div className="flex gap-2">
