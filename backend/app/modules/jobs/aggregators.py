@@ -492,12 +492,118 @@ def _normalize_location(location: str) -> str:
     return clean
 
 
+def _extract_jsearch_jobs_list(payload: Any) -> List[Dict[str, Any]]:
+    raw_data = payload.get("data") if isinstance(payload, dict) else None
+    if isinstance(raw_data, dict):
+        jobs = raw_data.get("jobs", [])
+        return jobs if isinstance(jobs, list) else []
+    if isinstance(raw_data, list):
+        return raw_data
+    return []
+
+
+def _resolve_jsearch_source(j: Dict[str, Any]) -> Tuple[str, str]:
+    """Identify canonical JSearch source name & safe apply URL, normalizing Sulekha and QuikrJobs."""
+    raw_pub = (j.get("job_publisher") or "").strip()
+    employer_low = (j.get("employer_name") or "").strip().lower()
+    primary_link = j.get("job_apply_link") or j.get("job_google_link") or ""
+    apply_options = j.get("apply_options") if isinstance(j.get("apply_options"), list) else []
+
+    for portal_name, tokens, exact_employers, fallback_url in (
+        (
+            "Sulekha",
+            ("sulekha",),
+            ("sulekha", "sulekha.com", "sulekha india", "sulekha jobs", "sulekha yellow pages"),
+            "https://www.sulekha.com/jobs",
+        ),
+        (
+            "QuikrJobs",
+            ("quikrjobs", "quikr"),
+            ("quikr", "quikr.com", "quikrjobs", "quikr india", "quikr india pvt ltd"),
+            "https://www.quikr.com/jobs",
+        ),
+    ):
+        matched_opt_link = ""
+        has_opt = False
+        for opt in apply_options:
+            if not isinstance(opt, dict):
+                continue
+            opt_pub = str(opt.get("publisher") or "").strip().lower()
+            opt_link = str(opt.get("apply_link") or "").strip()
+            opt_link_low = opt_link.lower()
+            if any(tok in opt_pub or f"{tok}." in opt_link_low for tok in tokens):
+                has_opt = True
+                if opt_link:
+                    matched_opt_link = opt_link
+                break
+
+        raw_low = raw_pub.lower()
+        primary_low = str(primary_link).lower()
+        if (
+            has_opt
+            or employer_low in exact_employers
+            or any(tok in raw_low or f"{tok}." in primary_low for tok in tokens)
+        ):
+            chosen_url = matched_opt_link or primary_link
+            return portal_name, _safe_job_url(chosen_url, fallback_url)
+
+    return (
+        raw_pub or "Google Jobs India",
+        _safe_job_url(primary_link, "https://www.linkedin.com/jobs"),
+    )
+
+
+def _normalize_jsearch_item(j: Dict[str, Any]) -> Optional[Tuple[Tuple[str, ...], Dict[str, Any]]]:
+    city = j.get("job_city") or ""
+    state = j.get("job_state") or ""
+    raw_country = (j.get("job_country") or "India").strip()
+    country = "India" if raw_country.upper() == "IN" else raw_country
+    loc = ", ".join(part for part in (city, state, country) if part) or "India"
+    title = j.get("job_title") or "Software Engineer"
+    desc = strip_html(j.get("job_description") or title)
+    if not is_india_job(loc, title, desc):
+        return None
+
+    posted_raw = j.get("job_posted_at_datetime_utc") or j.get("job_posted_at_timestamp")
+    source_name, source_url = _resolve_jsearch_source(j)
+    exp_obj = j.get("job_required_experience")
+    exp_months = (
+        exp_obj.get("required_experience_in_months")
+        if isinstance(exp_obj, dict)
+        else None
+    )
+    full_desc = desc or title
+    company = j.get("employer_name") or "Company"
+    norm_loc = _normalize_location(loc)
+    raw_job_id = str(j.get("job_id") or "").strip()
+    dedup_key = (
+        ("id", raw_job_id)
+        if raw_job_id
+        else ("sig", company.strip().lower(), title.strip().lower(), norm_loc.strip().lower())
+    )
+    return dedup_key, {
+        "company": company,
+        "domain": "",
+        "source_name": source_name,
+        "source_type": "API",
+        "title": title,
+        "location": norm_loc,
+        "is_remote": bool(j.get("job_is_remote")),
+        "min_yoe": extract_required_yoe(title, full_desc, explicit_months=exp_months),
+        "salary_min": j.get("job_min_salary"),
+        "salary_max": j.get("job_max_salary"),
+        "source_url": source_url,
+        "description": full_desc,
+        "posted_at": parse_posted_at(posted_raw),
+    }
+
+
 async def fetch_jsearch_india(
     client: httpx.AsyncClient,
     query: str,
     api_key: str,
 ) -> List[Dict[str, Any]]:
-    """Fetch India jobs via JSearch (aggregates Naukri, LinkedIn, Indeed, Glassdoor, Foundit, etc.)."""
+    """Fetch India jobs via RapidAPI JSearch (aggregates Naukri, LinkedIn, Indeed, Glassdoor, Foundit)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
@@ -520,52 +626,123 @@ async def fetch_jsearch_india(
                 f"JSearch India returned {resp.status_code}: {resp.text[:200]}"
             )
             return []
-        raw_data = resp.json().get("data")
-        jobs_list = (
-            raw_data.get("jobs", [])
-            if isinstance(raw_data, dict)
-            else (raw_data if isinstance(raw_data, list) else [])
-        )
-        for j in jobs_list[:50]:
-            city = j.get("job_city") or ""
-            state = j.get("job_state") or ""
-            raw_country = (j.get("job_country") or "India").strip()
-            country = "India" if raw_country.upper() == "IN" else raw_country
-            loc = ", ".join(part for part in (city, state, country) if part) or "India"
-            title = j.get("job_title") or "Software Engineer"
-            desc = strip_html(j.get("job_description") or title)
-            if not is_india_job(loc, title, desc):
+        for raw_item in _extract_jsearch_jobs_list(resp.json())[:50]:
+            if not isinstance(raw_item, dict):
                 continue
-
-            posted_raw = j.get("job_posted_at_datetime_utc") or j.get("job_posted_at_timestamp")
-            publisher = (j.get("job_publisher") or "Google Jobs India").strip()
-            exp_obj = j.get("job_required_experience")
-            exp_months = (
-                exp_obj.get("required_experience_in_months")
-                if isinstance(exp_obj, dict)
-                else None
-            )
-            full_desc = desc or title
-            items.append(
-                {
-                    "company": j.get("employer_name") or "Company",
-                    "domain": "",
-                    "source_name": publisher,
-                    "source_type": "API",
-                    "title": title,
-                    "location": _normalize_location(loc),
-                    "is_remote": bool(j.get("job_is_remote")),
-                    "min_yoe": extract_required_yoe(title, full_desc, explicit_months=exp_months),
-                    "salary_min": j.get("job_min_salary"),
-                    "salary_max": j.get("job_max_salary"),
-                    "source_url": _safe_job_url(j.get("job_apply_link") or j.get("job_google_link"), "https://www.linkedin.com/jobs"),
-                    "description": full_desc,
-                    "posted_at": parse_posted_at(posted_raw),
-                }
-            )
+            parsed = _normalize_jsearch_item(raw_item)
+            if parsed:
+                items.append(parsed[1])
     except Exception as exc:
         logger.warning(f"JSearch India fetch error: {type(exc).__name__}")
     return items
+
+
+async def _fetch_openweb_portal_india(
+    client: httpx.AsyncClient,
+    *,
+    query: str,
+    api_key: str,
+    portal_name: str,
+    via_token: str,
+) -> List[Dict[str, Any]]:
+    """Fetch India listings for a dedicated Indian job portal via OpenWebNinja JSearch x-api-key."""
+    if not api_key:
+        return []
+    items: List[Dict[str, Any]] = []
+    seen_idx: Dict[Tuple[str, ...], int] = {}
+    headers = {"x-api-key": api_key}
+    clean_query = (query or "").strip()
+    search_specs: List[Tuple[str, str, int]] = []
+    if clean_query and clean_query.lower() not in (
+        "jobs",
+        "software engineer",
+        "non it",
+        "non-it",
+        "non it jobs",
+    ):
+        search_specs.append((f"{clean_query} in India via {via_token}", "1", 25))
+    search_specs.append((f"jobs in India via {via_token}", "2", 30))
+
+    try:
+        responses = await asyncio.gather(
+            *(
+                client.get(
+                    "https://api.openwebninja.com/jsearch/search-v2",
+                    params={
+                        "query": search_q,
+                        "num_pages": pages,
+                        "country": "in",
+                        "language": "en",
+                    },
+                    headers=headers,
+                )
+                for search_q, pages, _ in search_specs
+            ),
+            return_exceptions=True,
+        )
+        for idx, resp in enumerate(responses):
+            if not isinstance(resp, httpx.Response):
+                continue
+            if resp.status_code != 200:
+                logger.warning(
+                    f"OpenWebNinja {portal_name} ({search_specs[idx][0]}) returned {resp.status_code}: {resp.text[:200]}"
+                )
+                continue
+            limit = search_specs[idx][2]
+            for raw_item in _extract_jsearch_jobs_list(resp.json())[:limit]:
+                if not isinstance(raw_item, dict):
+                    continue
+                parsed = _normalize_jsearch_item(raw_item)
+                if not parsed:
+                    continue
+                dedup_key, entry = parsed
+                if entry["source_name"] != portal_name:
+                    continue
+                sig_key = (
+                    "sig",
+                    entry["company"].strip().lower(),
+                    entry["title"].strip().lower(),
+                    entry["location"].strip().lower(),
+                )
+                if dedup_key in seen_idx or sig_key in seen_idx:
+                    continue
+                pos = len(items)
+                items.append(entry)
+                seen_idx[dedup_key] = pos
+                seen_idx[sig_key] = pos
+    except Exception as exc:
+        logger.warning(f"OpenWebNinja {portal_name} fetch error: {type(exc).__name__}")
+    return items
+
+
+async def fetch_sulekha_india(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs from Sulekha using the dedicated OpenWebNinja x-api-key."""
+    return await _fetch_openweb_portal_india(
+        client,
+        query=query,
+        api_key=api_key,
+        portal_name="Sulekha",
+        via_token="sulekha",
+    )
+
+
+async def fetch_quikr_india(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs from QuikrJobs using the dedicated OpenWebNinja x-api-key."""
+    return await _fetch_openweb_portal_india(
+        client,
+        query=query,
+        api_key=api_key,
+        portal_name="QuikrJobs",
+        via_token="quikr",
+    )
 
 
 async def fetch_adzuna_india(
@@ -897,20 +1074,37 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
+    openweb_jsearch_key: str = "",
     adzuna_app_id: str = "",
     adzuna_app_key: str = "",
     jooble_key: str = "",
+    include_static_feeds: bool = True,
+    include_openweb_portals: bool = True,
+    source_filter: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
-    """Concurrently collect and normalize India-only jobs across all configured providers."""
-    async with httpx.AsyncClient(timeout=15.0, follow_redirects=False) as client:
-        tasks = [
-            fetch_greenhouse_india(client),
-            fetch_lever_india(client),
-            fetch_india_remote_boards(client, query),
-            fetch_jsearch_india(client, query, jsearch_key),
-            fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
-            fetch_jooble_india(client, query, jooble_key),
-        ]
+    """Concurrently collect and normalize India-only jobs across configured providers."""
+    src_low = (source_filter or "").strip().lower()
+    async with httpx.AsyncClient(timeout=18.0, follow_redirects=False) as client:
+        if src_low == "sulekha":
+            tasks = [fetch_sulekha_india(client, query, openweb_jsearch_key)]
+        elif src_low in ("quikr", "quikrjobs"):
+            tasks = [fetch_quikr_india(client, query, openweb_jsearch_key)]
+        else:
+            tasks = [
+                fetch_india_remote_boards(client, query),
+                fetch_jsearch_india(client, query, jsearch_key),
+                fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
+                fetch_jooble_india(client, query, jooble_key),
+            ]
+            if include_static_feeds:
+                tasks.extend([fetch_greenhouse_india(client), fetch_lever_india(client)])
+            if include_openweb_portals:
+                tasks.extend(
+                    [
+                        fetch_sulekha_india(client, query, openweb_jsearch_key),
+                        fetch_quikr_india(client, query, openweb_jsearch_key),
+                    ]
+                )
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
     collected: List[Dict[str, Any]] = []

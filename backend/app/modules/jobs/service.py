@@ -701,9 +701,12 @@ class JobService:
         return closed
 
     @staticmethod
-    async def _maybe_sync_on_demand(db: AsyncSession, sync_query: str) -> int:
+    async def _maybe_sync_on_demand(
+        db: AsyncSession, sync_query: str, source_filter: Optional[str] = None
+    ) -> int:
         """Run a throttled live fetch for a rare/new role or search query (15-min cooldown)."""
-        key = (sync_query or "software engineer").strip().lower()
+        src_low = (source_filter or "").strip().lower()
+        key = f"{src_low}:{(sync_query or 'software engineer').strip().lower()}"
         now = datetime.utcnow()
         last = _RECENT_SYNC_CACHE.get(key)
         if last and (now - last) < _SYNC_COOLDOWN:
@@ -711,7 +714,9 @@ class JobService:
         if len(_RECENT_SYNC_CACHE) >= 100:
             _RECENT_SYNC_CACHE.clear()
         _RECENT_SYNC_CACHE[key] = now
-        return await JobService.sync_external_sources(db, query=sync_query)
+        return await JobService.sync_external_sources(
+            db, query=sync_query, source_filter=source_filter
+        )
 
     @staticmethod
     async def ensure_seed_jobs(db: AsyncSession) -> None:
@@ -763,9 +768,11 @@ class JobService:
         db: AsyncSession,
         query: str = "Software Engineer",
         extra_queries: Optional[List[str]] = None,
+        source_filter: Optional[str] = None,
     ) -> int:
-        """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Adzuna India, and Jooble."""
+        """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Sulekha, QuikrJobs, Adzuna India, and Jooble."""
         jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
+        openweb_jsearch_key = (settings.OPENWEB_JSEARCH_API_KEY or os.getenv("OPENWEB_JSEARCH_API_KEY", "")).strip()
         adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
         adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
         jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
@@ -778,18 +785,50 @@ class JobService:
         if not queries_to_run:
             queries_to_run = ["Software Engineer"]
 
-        items_to_insert: List[Dict[str, Any]] = []
-        for idx, q in enumerate(queries_to_run[:3]):
-            batch = await collect_all_india_jobs(
-                query=q,
-                jsearch_key=jsearch_key,
-                adzuna_app_id=adzuna_id,
-                adzuna_app_key=adzuna_key,
-                jooble_key=jooble_key,
+        src_low = (source_filter or "").strip().lower()
+        if src_low in ("sulekha", "quikr", "quikrjobs"):
+            selected_queries = queries_to_run[:1]
+        elif jsearch_key or openweb_jsearch_key or adzuna_id or jooble_key:
+            selected_queries = queries_to_run[:3]
+        else:
+            selected_queries = queries_to_run[:1]
+
+        if len(selected_queries) == 1:
+            items_to_insert = list(
+                await collect_all_india_jobs(
+                    query=selected_queries[0],
+                    jsearch_key=jsearch_key,
+                    openweb_jsearch_key=openweb_jsearch_key,
+                    adzuna_app_id=adzuna_id,
+                    adzuna_app_key=adzuna_key,
+                    jooble_key=jooble_key,
+                    include_static_feeds=True,
+                    include_openweb_portals=True,
+                    source_filter=source_filter,
+                )
             )
-            items_to_insert.extend(batch)
-            if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
-                break
+        else:
+            batches = await asyncio.gather(
+                *(
+                    collect_all_india_jobs(
+                        query=q,
+                        jsearch_key=jsearch_key,
+                        openweb_jsearch_key=openweb_jsearch_key,
+                        adzuna_app_id=adzuna_id,
+                        adzuna_app_key=adzuna_key,
+                        jooble_key=jooble_key,
+                        include_static_feeds=(idx == 0),
+                        include_openweb_portals=(idx == 0),
+                        source_filter=source_filter,
+                    )
+                    for idx, q in enumerate(selected_queries)
+                ),
+                return_exceptions=True,
+            )
+            items_to_insert = []
+            for batch in batches:
+                if isinstance(batch, list):
+                    items_to_insert.extend(batch)
 
         inserted = 0
         seen_hashes: set[str] = set()
@@ -1037,7 +1076,7 @@ class JobService:
 
                 if india_only and not is_india_job(job.location or "", job.title, job.description):
                     continue
-                if match_roles and effective_role_str and not q_low and not matches_target_roles(job.title, job.description, effective_role_str):
+                if match_roles and effective_role_str and not q_low and src_low not in ("sulekha", "quikr", "quikrjobs") and not matches_target_roles(job.title, job.description, effective_role_str):
                     continue
                 if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
                     continue
@@ -1056,9 +1095,12 @@ class JobService:
         filtered = _filter_rows(rows)
 
         auto_synced = 0
-        if auto_sync_if_low and len(filtered) < 5 and not src_low and remote is not True and (q_low or effective_roles):
-            sync_term = (query or "").strip() or effective_roles[0]
-            auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
+        portal_specific_sync = src_low in ("sulekha", "quikr", "quikrjobs")
+        if auto_sync_if_low and len(filtered) < 5 and (not src_low or portal_specific_sync) and remote is not True and (q_low or effective_roles or portal_specific_sync):
+            sync_term = (query or "").strip() or ("jobs" if portal_specific_sync else effective_roles[0])
+            auto_synced = await JobService._maybe_sync_on_demand(
+                db, sync_term, source_filter=source_filter if portal_specific_sync else None
+            )
             cat_fp = await _catalog_fingerprint(db)
             cache_key = (
                 cand_fp,

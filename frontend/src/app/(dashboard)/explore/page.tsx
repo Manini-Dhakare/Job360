@@ -280,9 +280,11 @@ export default function ExplorePage() {
   const handleSyncLive = async () => {
     setSyncing(true);
     try {
-      const syncParams = query.trim() ? { query: query.trim() } : undefined;
+      const syncParams: Record<string, string> = {};
+      if (query.trim()) syncParams.query = query.trim();
+      if (sourceFilter) syncParams.source = sourceFilter;
       const res = await apiClient.post("/jobs/sync", null, {
-        params: syncParams,
+        params: Object.keys(syncParams).length > 0 ? syncParams : undefined,
       });
       const inserted = res.data?.data?.inserted ?? 0;
       await fetchJobs();
@@ -494,7 +496,7 @@ export default function ExplorePage() {
       <PageHeader
         title="Explore India Jobs"
         badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
-        description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
+        description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
         actions={
           <Button
             variant="outline"
@@ -538,7 +540,13 @@ export default function ExplorePage() {
           <div className="md:col-span-2">
             <select
               value={sourceFilter}
-              onChange={(e) => setSourceFilter(e.target.value)}
+              onChange={(e) => {
+                const nextSource = e.target.value;
+                setSourceFilter(nextSource);
+                if (nextSource === "Sulekha" || nextSource === "Quikr") {
+                  setMyRolesOnly(false);
+                }
+              }}
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
               <option value="">All India Portals</option>
@@ -546,6 +554,8 @@ export default function ExplorePage() {
               <option value="LinkedIn">LinkedIn India</option>
               <option value="Indeed">Indeed India</option>
               <option value="Foundit">Foundit</option>
+              <option value="Sulekha">Sulekha</option>
+              <option value="Quikr">QuikrJobs</option>
               <option value="Adzuna">Adzuna India</option>
               <option value="Jooble">Jooble India</option>
               <option value="Greenhouse">Greenhouse ATS</option>

@@ -90,6 +90,7 @@ class Settings(BaseSettings):
     ADZUNA_APP_KEY: str = ""
     JOOBLE_API_KEY: str = ""
     JSEARCH_RAPIDAPI_KEY: str = ""
+    OPENWEB_JSEARCH_API_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 
     # Email & SMS OTP Delivery

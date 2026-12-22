@@ -914,7 +914,7 @@ def test_aggregators_xxe_url_and_html_xss_edges():
 
 @pytest.mark.asyncio
 async def test_target_role_not_auto_populated_and_explore_defaults():
-    from app.modules.jobs.service import JobService, _SEARCH_RESULTS_CACHE
+    from app.modules.jobs.service import JobService, SEED_JOBS, _SEARCH_RESULTS_CACHE
     from app.modules.profiles.schemas import ProfileUpdateRequest
 
     _SEARCH_RESULTS_CACHE.clear()
@@ -969,7 +969,7 @@ async def test_target_role_not_auto_populated_and_explore_defaults():
             assert search_all.status_code == 200
             search_data = search_all.json()["data"]
             assert search_data["target_roles"] == []
-            assert search_data["total"] == 20
+            assert search_data["total"] == len(SEED_JOBS)
 
             # 4. Saving roles in Profile filters Explore; temporary roles param only overrides current request
             saved_roles = await client.put(
@@ -1004,7 +1004,7 @@ async def test_target_role_not_auto_populated_and_explore_defaults():
             after_clear = await client.get("/api/v1/jobs/search?page_size=50", headers=headers)
             assert after_clear.status_code == 200
             assert after_clear.json()["data"]["target_roles"] == []
-            assert after_clear.json()["data"]["total"] == 20
+            assert after_clear.json()["data"]["total"] == len(SEED_JOBS)
 
         # 6. Lazy ProfileService.get_or_create_profile leaves target_role & location None
         async with session_maker() as db:

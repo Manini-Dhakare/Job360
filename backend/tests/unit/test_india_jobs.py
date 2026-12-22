@@ -10,15 +10,18 @@ from app.core.database import Base
 from app.modules.auth.models import User
 from app.modules.jobs.models import Job
 from app.modules.jobs.aggregators import (
+    collect_all_india_jobs,
     fetch_adzuna_india,
     fetch_jsearch_india,
     fetch_jooble_india,
+    fetch_quikr_india,
+    fetch_sulekha_india,
     is_india_job,
     parse_posted_at,
     parse_rss_jobs,
     strip_html,
 )
-from app.modules.jobs.service import JobService, matches_target_roles
+from app.modules.jobs.service import JobService, SEED_JOBS, matches_target_roles
 from app.modules.tracker.service import TrackerService
 
 
@@ -345,8 +348,8 @@ async def test_pagination_auto_expiry_and_throttled_sync():
         page2 = await JobService.search_jobs_paginated(
             db, user=user, page=2, page_size=4, auto_sync_if_low=False
         )
-        assert page1["total"] == 20
-        assert page1["total_pages"] == 5
+        assert page1["total"] == len(SEED_JOBS)
+        assert page1["total_pages"] == (len(SEED_JOBS) + 3) // 4
         assert len(page1["jobs"]) == 4
         assert len(page2["jobs"]) == 4
         assert page1["jobs"][0]["job_id"] != page2["jobs"][0]["job_id"]
@@ -362,4 +365,220 @@ async def test_pagination_auto_expiry_and_throttled_sync():
             assert second_call == 0
             assert mocked_sync.await_count == 1
 
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_sulekha_and_quikr_openweb_fetchers_use_separate_key():
+    seen_requests = []
+
+    def openweb_handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(
+            (
+                str(request.url.host),
+                str(request.url.path),
+                request.headers.get("x-api-key", ""),
+                request.headers.get("X-RapidAPI-Key", ""),
+                request.url.params.get("query", ""),
+                request.url.params.get("country", ""),
+            )
+        )
+        q = request.url.params.get("query", "").lower()
+        if "via sulekha" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "sulekha-1",
+                                "employer_name": "Zoho",
+                                "job_publisher": "Sulekha.com",
+                                "job_title": "Python Backend Developer",
+                                "job_city": "Chennai",
+                                "job_state": "TN",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.sulekha.com/jobs/zoho-python",
+                                "job_description": "FastAPI PostgreSQL in Chennai",
+                                "job_posted_at_datetime_utc": "2026-12-01T10:00:00.000Z",
+                            },
+                            {
+                                "job_id": "sulekha-employer-2",
+                                "employer_name": "SULEKHA",
+                                "job_publisher": "WorkIndia",
+                                "job_title": "Account Executive",
+                                "job_city": "Hyderabad",
+                                "job_state": "TS",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.workindia.in/jobs/account-exec",
+                                "job_description": "Account executive role in Hyderabad, India",
+                                "job_posted_at_datetime_utc": "2026-12-01T10:30:00.000Z",
+                            },
+                            {
+                                "job_id": "non-sulekha-person",
+                                "employer_name": "Sulekha Singhal",
+                                "job_publisher": "Rockerstop",
+                                "job_title": "Architect Draft",
+                                "job_city": "Pune",
+                                "job_state": "MH",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.rockerstop.com/jobs/1",
+                                "job_description": "Pune India",
+                                "job_posted_at_datetime_utc": "2026-12-01T10:30:00.000Z",
+                            },
+                            {
+                                "job_id": "non-india-1",
+                                "employer_name": "US Corp",
+                                "job_publisher": "Sulekha",
+                                "job_title": "Python Developer",
+                                "job_city": "Austin",
+                                "job_state": "TX",
+                                "job_country": "US",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.sulekha.com/us-job",
+                                "job_description": "Austin Texas office only",
+                                "job_posted_at_datetime_utc": "2026-12-01T11:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        if "via quikr" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "quikr-1",
+                                "employer_name": "Quikr",
+                                "job_publisher": "Quikr",
+                                "job_title": "QuikrJobs is hiring for Enterprise Sales",
+                                "job_city": "Bengaluru",
+                                "job_state": "KA",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.quikr.com/jobs/enterprise-sales",
+                                "apply_options": [
+                                    {"publisher": "Quikr", "apply_link": "https://www.quikr.com/jobs/enterprise-sales"}
+                                ],
+                                "job_description": "Enterprise B2B sales role in Bengaluru, India",
+                                "job_posted_at_datetime_utc": "2026-12-01T12:00:00.000Z",
+                            },
+                            {
+                                "job_id": "other-board-1",
+                                "employer_name": "OtherCo",
+                                "job_publisher": "Indeed",
+                                "job_title": "Inside Sales Executive",
+                                "job_city": "Mumbai",
+                                "job_state": "MH",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://in.indeed.com/job/99",
+                                "job_description": "Sales Mumbai India",
+                                "job_posted_at_datetime_utc": "2026-12-01T12:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(200, json={"data": {"jobs": []}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(openweb_handler)) as client:
+        sulekha_jobs = await fetch_sulekha_india(client, "Python", "openweb-key-only")
+        quikr_jobs = await fetch_quikr_india(client, "Sales", "openweb-key-only")
+
+    # Separate OpenWebNinja host & x-api-key header (never uses X-RapidAPI-Key)
+    assert all(req[0] == "api.openwebninja.com" for req in seen_requests)
+    assert all(req[1] == "/jsearch/search-v2" for req in seen_requests)
+    assert all(req[2] == "openweb-key-only" for req in seen_requests)
+    assert all(req[3] == "" for req in seen_requests)
+    assert all(req[5] == "in" for req in seen_requests)
+
+    assert len(sulekha_jobs) == 2
+    sulekha_titles = {j["title"]: j for j in sulekha_jobs}
+    assert sulekha_titles["Python Backend Developer"]["source_name"] == "Sulekha"
+    assert sulekha_titles["Python Backend Developer"]["source_url"] == "https://www.sulekha.com/jobs/zoho-python"
+    assert sulekha_titles["Account Executive"]["source_name"] == "Sulekha"
+    assert "Architect Draft" not in sulekha_titles
+
+    # Dedicated QuikrJobs fetcher accepts Quikr/QuikrJobs India jobs only (ignores non-Quikr echoes)
+    assert len(quikr_jobs) == 1
+    assert quikr_jobs[0]["source_name"] == "QuikrJobs"
+    assert quikr_jobs[0]["title"] == "QuikrJobs is hiring for Enterprise Sales"
+    assert quikr_jobs[0]["source_url"] == "https://www.quikr.com/jobs/enterprise-sales"
+
+    # Live-only: zero hardcoded SEED_JOBS entries for Sulekha or QuikrJobs
+    seeded_sulekha = sum(1 for item in SEED_JOBS if item.get("source_name") == "Sulekha")
+    seeded_quikr = sum(1 for item in SEED_JOBS if item.get("source_name") == "QuikrJobs")
+    assert seeded_sulekha == 0
+    assert seeded_quikr == 0
+
+    # Filtering by source_filter="Sulekha" & source_filter="Quikr" works end-to-end
+    from app.modules.jobs.service import _SEARCH_RESULTS_CACHE
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="portals@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        with patch(
+            "app.modules.jobs.service.collect_all_india_jobs",
+            new=AsyncMock(return_value=[*sulekha_jobs, *quikr_jobs]),
+        ):
+            inserted = await JobService.sync_external_sources(db, query="Sales")
+            assert inserted == 3
+
+        sulekha_filtered = await JobService.search_jobs(db, user=user, source_filter="Sulekha")
+        assert len(sulekha_filtered) == 2
+        assert all(item["source_name"] == "Sulekha" for item in sulekha_filtered)
+
+        quikr_filtered = await JobService.search_jobs(db, user=user, source_filter="Quikr")
+        assert len(quikr_filtered) == 1
+        assert all(item["source_name"] == "QuikrJobs" for item in quikr_filtered)
+        assert "QuikrJobs is hiring for Enterprise Sales" in {j["title"] for j in quikr_filtered}
+
+        # Even with saved tech target_role and match_roles=True, filtering by Sulekha or Quikr shows those portal jobs
+        from app.modules.profiles.models import Profile
+
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                target_role="Software Engineer, Backend Engineer",
+                location="Bengaluru, India",
+                yoe=3.0,
+                skills=["Python"],
+            )
+        )
+        await db.commit()
+        _SEARCH_RESULTS_CACHE.clear()
+
+        sulekha_with_swe_profile = await JobService.search_jobs(
+            db, user=user, source_filter="Sulekha", match_roles=True
+        )
+        assert len(sulekha_with_swe_profile) == 2
+
+        quikr_with_swe_profile = await JobService.search_jobs(
+            db, user=user, source_filter="Quikr", match_roles=True
+        )
+        assert len(quikr_with_swe_profile) == 1
+
+        # source_filter on collect_all_india_jobs routes solely to the requested portal
+        mocked_http = httpx.AsyncClient(transport=httpx.MockTransport(openweb_handler))
+        with patch("app.modules.jobs.aggregators.httpx.AsyncClient", return_value=mocked_http):
+            quikr_only = await collect_all_india_jobs(
+                query="jobs",
+                openweb_jsearch_key="openweb-key-only",
+                source_filter="Quikr",
+            )
+            assert len(quikr_only) == 1
+            assert quikr_only[0]["source_name"] == "QuikrJobs"
     await engine.dispose()

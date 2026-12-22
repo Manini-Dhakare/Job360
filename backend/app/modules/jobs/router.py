@@ -56,6 +56,7 @@ async def search_jobs(
 @router.post("/sync")
 async def sync_jobs(
     query: Optional[str] = Query(default=None),
+    source: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
@@ -67,11 +68,16 @@ async def sync_jobs(
             status_code=status.HTTP_429_TOO_MANY_REQUESTS,
             detail="Job sync rate limit reached. Please wait a few minutes before syncing again.",
         )
-    target_roles = await JobService.get_user_target_roles(db, current_user)
-    primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
-    extra_queries = [] if (query and query.strip()) else target_roles[1:]
+    src_low = (source or "").strip().lower()
+    if src_low in ("sulekha", "quikr", "quikrjobs") and not (query and query.strip()):
+        primary_query = "jobs"
+        extra_queries: list[str] = []
+    else:
+        target_roles = await JobService.get_user_target_roles(db, current_user)
+        primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
+        extra_queries = [] if (query and query.strip()) else target_roles[1:]
     inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries
+        db, query=primary_query, extra_queries=extra_queries, source_filter=source
     )
     return standard_success_response({"inserted": inserted})
 
