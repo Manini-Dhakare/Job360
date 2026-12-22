@@ -1,7 +1,7 @@
 """Job Exploration & Ingestion Router (Developer Squad 3)"""
 from typing import Optional
 import uuid
-from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, status
 from sqlalchemy import or_, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
@@ -53,28 +53,18 @@ async def search_jobs(
 
 @router.post("/sync")
 async def sync_jobs(
-    background_tasks: BackgroundTasks,
     query: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Pull fresh India listings from ATS feeds & configured aggregator APIs in the background."""
-    import logging
-    from app.core.database import AsyncSessionLocal
-
+    """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
     target_roles = await JobService.get_user_target_roles(db, current_user)
     primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
     extra_queries = [] if (query and query.strip()) else target_roles[1:]
-
-    async def _run_sync_bg(pq: str, eq: list[str]) -> None:
-        try:
-            async with AsyncSessionLocal() as bg_db:
-                await JobService.sync_external_sources(bg_db, query=pq, extra_queries=eq)
-        except Exception as exc:
-            logging.getLogger("job360").warning(f"Background job sync failed: {exc}")
-
-    background_tasks.add_task(_run_sync_bg, primary_query, extra_queries)
-    return standard_success_response({"inserted": 0, "status": "syncing"})
+    inserted = await JobService.sync_external_sources(
+        db, query=primary_query, extra_queries=extra_queries
+    )
+    return standard_success_response({"inserted": inserted})
 
 
 @router.get("/{job_id}")
