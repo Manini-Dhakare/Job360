@@ -132,13 +132,71 @@ GREENHOUSE_INDIA_BOARDS = (
     "gitlab",
     "coinbase",
     "notion",
+    "figma",
+    "airbnb",
+    "reddit",
+    "scaleai",
+    "vercel",
+    "retool",
+    "gusto",
+    "brex",
+    "rippling",
 )
 
 LEVER_INDIA_BOARDS = (
     "meesho",
     "cred",
     "hevodata",
+    "palantir",
+    "spotify",
+    "wealthfront",
+    "ro",
 )
+
+# Public Ashby job board slugs (keyless JSON API with compensation data)
+ASHBY_BOARDS = (
+    "linear",
+    "ramp",
+    "supabase",
+    "langchain",
+    "replit",
+    "openai",
+    "anthropic",
+    "perplexity",
+    "posthog",
+    "resend",
+    "cal",
+    "coder",
+    "neon",
+    "modal",
+    "cursor",
+    "lovable",
+)
+
+# Official We Work Remotely public RSS feeds (attribution links retained in source_url)
+WWR_RSS_FEEDS = (
+    "https://weworkremotely.com/categories/remote-programming-jobs.rss",
+    "https://weworkremotely.com/categories/remote-devops-sysadmin-jobs.rss",
+    "https://weworkremotely.com/categories/remote-product-jobs.rss",
+    "https://weworkremotely.com/categories/remote-design-jobs.rss",
+    "https://weworkremotely.com/categories/remote-sales-and-marketing-jobs.rss",
+    "https://weworkremotely.com/categories/remote-management-and-finance-jobs.rss",
+    "https://weworkremotely.com/categories/remote-customer-support-jobs.rss",
+)
+
+WORLDWIDE_REMOTE_MARKERS = (
+    "anywhere",
+    "worldwide",
+    "global",
+    "work from anywhere",
+    "remote - anywhere",
+    "anywhere in the world",
+    "all locations",
+    "100% remote",
+    "fully remote",
+)
+
+_DEFAULT_USER_AGENT = "Job360Aggregator/1.0 (+https://job360.ai)"
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
 _WHITESPACE_RE = re.compile(r"[ \t]+")
@@ -187,6 +245,33 @@ def is_india_job(location: str, title: str = "", description: str = "") -> bool:
     if "remote" in loc_low or "work from home" in loc_low or "anywhere" in loc_low:
         title_low = (title or "").lower()
         return _contains_word_or_phrase(title_low, INDIA_LOCATIONS)
+
+    return False
+
+
+def is_india_or_global_remote_job(
+    location: str,
+    title: str = "",
+    description: str = "",
+    is_remote: bool = False,
+) -> bool:
+    """Return True for India-based jobs OR worldwide/unrestricted remote roles."""
+    if is_india_job(location, title, description):
+        return True
+
+    loc_low = (location or "").strip().lower()
+    if not loc_low:
+        return bool(is_remote)
+
+    # Explicitly reject region-locked remote roles that don't include India
+    if _contains_word_or_phrase(loc_low, NON_INDIA_MARKERS):
+        return False
+
+    if _contains_word_or_phrase(loc_low, WORLDWIDE_REMOTE_MARKERS):
+        return True
+
+    if is_remote and loc_low in ("remote", "remote role", "work from home", "wfh", "global remote"):
+        return True
 
     return False
 
@@ -335,6 +420,78 @@ async def fetch_jsearch_india(
     return items
 
 
+async def fetch_careerjet_india(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str,
+    locale_code: str = "en_IN",
+    user_ip: str = "127.0.0.1",
+    referer_url: str = "https://job360.ai/explore",
+    page_size: int = 100,
+    max_pages: int = 2,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs via Careerjet Public API v4 (HTTP Basic Auth)."""
+    if not api_key:
+        return []
+    items: List[Dict[str, Any]] = []
+    headers = {
+        "content-type": "application/json",
+        "Referer": referer_url,
+    }
+    try:
+        for page in range(1, max_pages + 1):
+            resp = await client.get(
+                "https://search.api.careerjet.net/v4/query",
+                params={
+                    "locale_code": locale_code or "en_IN",
+                    "keywords": query or "software engineer",
+                    "location": "India",
+                    "sort": "date",
+                    "page": page,
+                    "page_size": page_size,
+                    "user_ip": user_ip or "127.0.0.1",
+                    "user_agent": _DEFAULT_USER_AGENT,
+                },
+                auth=(api_key, ""),
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                logger.warning(
+                    f"Careerjet v4 returned {resp.status_code}: {resp.text[:200]}"
+                )
+                break
+            jobs = resp.json().get("jobs", [])
+            if not isinstance(jobs, list) or not jobs:
+                break
+            for j in jobs:
+                if not isinstance(j, dict):
+                    continue
+                loc = (j.get("locations") or "India").strip()
+                title = strip_html(j.get("title") or "Software Engineer")
+                desc = strip_html(j.get("description") or title)
+                if not is_india_job(loc, title, desc):
+                    continue
+                items.append(
+                    {
+                        "company": (j.get("company") or "Company").strip()[:255],
+                        "domain": "",
+                        "source_name": "Careerjet India",
+                        "source_type": "API",
+                        "title": title[:255],
+                        "location": _normalize_location(loc)[:255],
+                        "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                        "salary_min": j.get("salary_min"),
+                        "salary_max": j.get("salary_max"),
+                        "source_url": j.get("url") or "https://www.careerjet.co.in",
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("date")),
+                    }
+                )
+    except Exception as exc:
+        logger.warning(f"Careerjet India fetch error: {exc}")
+    return items
+
+
 async def fetch_adzuna_india(
     client: httpx.AsyncClient,
     query: str,
@@ -440,7 +597,23 @@ async def fetch_jooble_india(
     return items
 
 
-async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) -> List[Dict[str, Any]]:
+def _location_allowed(
+    location: str,
+    title: str = "",
+    description: str = "",
+    is_remote: bool = False,
+    include_global_remote: bool = False,
+) -> bool:
+    if include_global_remote:
+        return is_india_or_global_remote_job(location, title, description, is_remote=is_remote)
+    return is_india_job(location, title, description)
+
+
+async def _fetch_single_greenhouse_board(
+    client: httpx.AsyncClient,
+    board: str,
+    include_global_remote: bool = False,
+) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     try:
         resp = await client.get(
@@ -453,7 +626,8 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
             loc = (j.get("location") or {}).get("name") or ""
             title = j.get("title") or "Engineer"
             desc = strip_html(j.get("content") or f"{title} at {board.capitalize()} ({loc}).")
-            if not is_india_job(loc, title, desc):
+            is_rem = "remote" in loc.lower()
+            if not _location_allowed(loc, title, desc, is_remote=is_rem, include_global_remote=include_global_remote):
                 continue
 
             posted_raw = j.get("updated_at") or j.get("first_published")
@@ -465,7 +639,7 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "source_type": "FEED",
                     "title": title,
                     "location": _normalize_location(loc),
-                    "is_remote": "remote" in loc.lower(),
+                    "is_remote": is_rem,
                     "salary_min": None,
                     "salary_max": None,
                     "source_url": j.get("absolute_url") or f"https://boards.greenhouse.io/{board}",
@@ -473,17 +647,20 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
-            if len(items) >= 30:
+            if len(items) >= 40:
                 break
     except Exception as exc:
         logger.debug(f"Greenhouse board {board} skipped: {exc}")
     return items
 
 
-async def fetch_greenhouse_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
-    """Fetch India-based roles from public Greenhouse company career portals."""
+async def fetch_greenhouse_india(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = False,
+) -> List[Dict[str, Any]]:
+    """Fetch India-based (and optionally global remote) roles from public Greenhouse portals."""
     batches = await asyncio.gather(
-        *[_fetch_single_greenhouse_board(client, b) for b in GREENHOUSE_INDIA_BOARDS],
+        *[_fetch_single_greenhouse_board(client, b, include_global_remote=include_global_remote) for b in GREENHOUSE_INDIA_BOARDS],
         return_exceptions=True,
     )
     items: List[Dict[str, Any]] = []
@@ -493,7 +670,11 @@ async def fetch_greenhouse_india(client: httpx.AsyncClient) -> List[Dict[str, An
     return items
 
 
-async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> List[Dict[str, Any]]:
+async def _fetch_single_lever_board(
+    client: httpx.AsyncClient,
+    board: str,
+    include_global_remote: bool = False,
+) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     try:
         resp = await client.get(f"https://api.lever.co/v0/postings/{board}", params={"mode": "json"})
@@ -507,7 +688,8 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
             loc = cats.get("location") or ""
             title = j.get("text") or "Engineer"
             desc = strip_html(j.get("descriptionPlain") or j.get("description") or title)
-            if not is_india_job(loc, title, desc):
+            is_rem = "remote" in loc.lower() or "remote" in (j.get("workplaceType") or "").lower()
+            if not _location_allowed(loc, title, desc, is_remote=is_rem, include_global_remote=include_global_remote):
                 continue
 
             items.append(
@@ -518,7 +700,7 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "source_type": "FEED",
                     "title": title,
                     "location": _normalize_location(loc),
-                    "is_remote": "remote" in loc.lower() or "remote" in (j.get("workplaceType") or "").lower(),
+                    "is_remote": is_rem,
                     "salary_min": None,
                     "salary_max": None,
                     "source_url": j.get("hostedUrl") or j.get("applyUrl") or f"https://jobs.lever.co/{board}",
@@ -526,17 +708,20 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "posted_at": parse_posted_at(j.get("createdAt")),
                 }
             )
-            if len(items) >= 30:
+            if len(items) >= 40:
                 break
     except Exception as exc:
         logger.debug(f"Lever board {board} skipped: {exc}")
     return items
 
 
-async def fetch_lever_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
-    """Fetch India-based roles from public Lever company career portals."""
+async def fetch_lever_india(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = False,
+) -> List[Dict[str, Any]]:
+    """Fetch India-based (and optionally global remote) roles from public Lever portals."""
     batches = await asyncio.gather(
-        *[_fetch_single_lever_board(client, b) for b in LEVER_INDIA_BOARDS],
+        *[_fetch_single_lever_board(client, b, include_global_remote=include_global_remote) for b in LEVER_INDIA_BOARDS],
         return_exceptions=True,
     )
     items: List[Dict[str, Any]] = []
@@ -546,29 +731,112 @@ async def fetch_lever_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
     return items
 
 
-async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> List[Dict[str, Any]]:
-    """Fetch public Remotive & Arbeitnow listings strictly filtered for India."""
+async def _fetch_single_ashby_board(
+    client: httpx.AsyncClient,
+    board: str,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch jobs from a public keyless Ashby ATS job board JSON API."""
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.get(
+            f"https://api.ashbyhq.com/posting-api/job-board/{board}",
+            params={"includeCompensation": "true"},
+        )
+        if resp.status_code != 200:
+            return []
+        jobs = resp.json().get("jobs", [])
+        if not isinstance(jobs, list):
+            return []
+        for j in jobs:
+            loc = (j.get("location") or "").strip()
+            workplace = (j.get("workplaceType") or "").strip().lower()
+            is_rem = bool(j.get("isRemote")) or "remote" in workplace or "remote" in loc.lower()
+            title = j.get("title") or "Engineer"
+            desc = strip_html(
+                j.get("descriptionPlain") or j.get("descriptionHtml") or f"{title} at {board.capitalize()}."
+            )
+            if not _location_allowed(loc, title, desc, is_remote=is_rem, include_global_remote=include_global_remote):
+                continue
+
+            sal_min = None
+            sal_max = None
+            comp = j.get("compensation") or {}
+            tiers = comp.get("compensationTiers") or []
+            if tiers and isinstance(tiers, list):
+                components = (tiers[0] or {}).get("components") or []
+                for c in components:
+                    if isinstance(c, dict) and c.get("minValue") is not None:
+                        sal_min = c.get("minValue")
+                        sal_max = c.get("maxValue")
+                        break
+
+            items.append(
+                {
+                    "company": board.capitalize(),
+                    "domain": f"{board}.com",
+                    "source_name": "Ashby ATS",
+                    "source_type": "FEED",
+                    "title": title,
+                    "location": _normalize_location(loc or ("Remote (Global)" if is_rem else "India")),
+                    "is_remote": is_rem,
+                    "salary_min": sal_min,
+                    "salary_max": sal_max,
+                    "source_url": j.get("jobUrl") or j.get("applyUrl") or f"https://jobs.ashbyhq.com/{board}",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("publishedAt")),
+                }
+            )
+            if len(items) >= 40:
+                break
+    except Exception as exc:
+        logger.debug(f"Ashby board {board} skipped: {exc}")
+    return items
+
+
+async def fetch_ashby_jobs(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch roles from public keyless Ashby startup career portals."""
+    batches = await asyncio.gather(
+        *[_fetch_single_ashby_board(client, b, include_global_remote=include_global_remote) for b in ASHBY_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def fetch_india_remote_boards(
+    client: httpx.AsyncClient,
+    query: str,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch public Remotive & Arbeitnow listings filtered for India or global remote."""
     items: List[Dict[str, Any]] = []
     try:
         remotive = await client.get(
             "https://remotive.com/api/remote-jobs",
-            params={"search": query, "limit": 25},
+            params={"search": query, "limit": 50},
         )
         if remotive.status_code == 200:
             for j in remotive.json().get("jobs", []):
                 loc = j.get("candidate_required_location") or ""
                 title = j.get("title") or "Software Engineer"
                 desc = strip_html(j.get("description") or title)
-                if not is_india_job(loc, title, desc):
+                if not _location_allowed(loc, title, desc, is_remote=True, include_global_remote=include_global_remote):
                     continue
                 items.append(
                     {
                         "company": j.get("company_name") or "Remote Company",
                         "domain": "",
-                        "source_name": "Remotive India",
+                        "source_name": "Remotive",
                         "source_type": "API",
                         "title": title,
-                        "location": _normalize_location(loc),
+                        "location": _normalize_location(loc or "Remote (Global)"),
                         "is_remote": True,
                         "salary_min": None,
                         "salary_max": None,
@@ -587,17 +855,18 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
                 loc = j.get("location") or ""
                 title = j.get("title") or "Software Engineer"
                 desc = strip_html(j.get("description") or title)
-                if not is_india_job(loc, title, desc):
+                is_rem = bool(j.get("remote"))
+                if not _location_allowed(loc, title, desc, is_remote=is_rem, include_global_remote=include_global_remote):
                     continue
                 items.append(
                     {
                         "company": j.get("company_name") or "Company",
                         "domain": "",
-                        "source_name": "Arbeitnow India",
+                        "source_name": "Arbeitnow",
                         "source_type": "API",
                         "title": title,
                         "location": _normalize_location(loc),
-                        "is_remote": bool(j.get("remote")),
+                        "is_remote": is_rem,
                         "salary_min": None,
                         "salary_max": None,
                         "source_url": j.get("url") or "https://www.arbeitnow.com",
@@ -608,6 +877,181 @@ async def fetch_india_remote_boards(client: httpx.AsyncClient, query: str) -> Li
     except Exception as exc:
         logger.debug(f"Arbeitnow fetch skipped: {exc}")
 
+    return items
+
+
+def parse_wwr_rss(
+    xml_text: str,
+    include_global_remote: bool = True,
+    max_items: int = 40,
+) -> List[Dict[str, Any]]:
+    """Parse We Work Remotely RSS feed into normalized job dicts."""
+    items: List[Dict[str, Any]] = []
+    if not xml_text:
+        return items
+    try:
+        root = ET.fromstring(xml_text)
+    except ET.ParseError:
+        return items
+
+    for elem in root.findall(".//item")[:max_items]:
+        raw_title = (elem.findtext("title") or "").strip()
+        if not raw_title:
+            continue
+
+        # WWR format is typically "Company Name: Job Title"
+        if ":" in raw_title:
+            company_part, title_part = raw_title.split(":", 1)
+            company = company_part.strip() or "Remote Company"
+            title = title_part.strip() or raw_title
+        else:
+            company = "Remote Company"
+            title = raw_title
+
+        region = (elem.findtext("region") or "").strip()
+        loc = region or "Anywhere in the World"
+        link = (elem.findtext("link") or "https://weworkremotely.com").strip()
+        desc = strip_html(elem.findtext("description") or title)
+        pub_date = elem.findtext("pubDate")
+
+        if not _location_allowed(loc, title, desc, is_remote=True, include_global_remote=include_global_remote):
+            continue
+
+        items.append(
+            {
+                "company": company[:255],
+                "domain": "",
+                "source_name": "We Work Remotely",
+                "source_type": "FEED",
+                "title": title[:255],
+                "location": _normalize_location(loc),
+                "is_remote": True,
+                "salary_min": None,
+                "salary_max": None,
+                "source_url": link,
+                "description": desc[:3500],
+                "posted_at": parse_posted_at(pub_date),
+            }
+        )
+    return items
+
+
+async def fetch_weworkremotely_jobs(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch remote jobs from official We Work Remotely public RSS feeds."""
+    responses = await asyncio.gather(
+        *(
+            client.get(url, headers={"User-Agent": _DEFAULT_USER_AGENT})
+            for url in WWR_RSS_FEEDS
+        ),
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for resp in responses:
+        if isinstance(resp, httpx.Response) and resp.status_code == 200:
+            items.extend(parse_wwr_rss(resp.text, include_global_remote=include_global_remote))
+    return items
+
+
+async def fetch_remoteok_jobs(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch remote tech jobs from the public keyless RemoteOK JSON API."""
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.get(
+            "https://remoteok.com/api",
+            headers={"User-Agent": _DEFAULT_USER_AGENT},
+        )
+        if resp.status_code != 200:
+            return []
+        payload = resp.json()
+        if not isinstance(payload, list):
+            return []
+        # First entry is RemoteOK legal/metadata notice
+        for j in payload[1:80]:
+            if not isinstance(j, dict):
+                continue
+            title = (j.get("position") or "").strip()
+            if not title:
+                continue
+            loc = (j.get("location") or "").strip() or "Remote (Global)"
+            desc = strip_html(j.get("description") or title)
+            if not _location_allowed(loc, title, desc, is_remote=True, include_global_remote=include_global_remote):
+                continue
+
+            sal_min = j.get("salary_min") or None
+            sal_max = j.get("salary_max") or None
+            items.append(
+                {
+                    "company": (j.get("company") or "Remote Company").strip()[:255],
+                    "domain": "",
+                    "source_name": "RemoteOK",
+                    "source_type": "API",
+                    "title": title[:255],
+                    "location": _normalize_location(loc),
+                    "is_remote": True,
+                    "salary_min": sal_min if sal_min else None,
+                    "salary_max": sal_max if sal_max else None,
+                    "source_url": j.get("apply_url") or j.get("url") or "https://remoteok.com",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("date") or j.get("epoch")),
+                }
+            )
+    except Exception as exc:
+        logger.debug(f"RemoteOK fetch skipped: {exc}")
+    return items
+
+
+async def fetch_jobicy_jobs(
+    client: httpx.AsyncClient,
+    include_global_remote: bool = True,
+) -> List[Dict[str, Any]]:
+    """Fetch remote jobs from the public keyless Jobicy JSON API."""
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.get(
+            "https://jobicy.com/api/jobs",
+            params={"count": 50, "geo": "anywhere"},
+            headers={"User-Agent": _DEFAULT_USER_AGENT},
+        )
+        if resp.status_code != 200:
+            return []
+        jobs = resp.json().get("jobs", [])
+        if not isinstance(jobs, list):
+            return []
+        for j in jobs:
+            title = (j.get("jobTitle") or "").strip()
+            if not title:
+                continue
+            loc = (j.get("jobGeo") or "Anywhere").strip()
+            desc = strip_html(j.get("jobDescription") or j.get("jobExcerpt") or title)
+            if not _location_allowed(loc, title, desc, is_remote=True, include_global_remote=include_global_remote):
+                continue
+
+            sal_min = j.get("annualSalaryMin") or j.get("salaryMin") or None
+            sal_max = j.get("annualSalaryMax") or j.get("salaryMax") or None
+            items.append(
+                {
+                    "company": (j.get("companyName") or "Remote Company").strip()[:255],
+                    "domain": "",
+                    "source_name": "Jobicy",
+                    "source_type": "API",
+                    "title": title[:255],
+                    "location": _normalize_location(loc),
+                    "is_remote": True,
+                    "salary_min": sal_min,
+                    "salary_max": sal_max,
+                    "source_url": j.get("url") or "https://jobicy.com",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("pubDate")),
+                }
+            )
+    except Exception as exc:
+        logger.debug(f"Jobicy fetch skipped: {exc}")
     return items
 
 
@@ -647,23 +1091,273 @@ def parse_rss_jobs(xml_text: str, source_name: str, default_url: str) -> List[Di
     return items
 
 
+async def fetch_themuse_jobs(
+    client: httpx.AsyncClient,
+    api_key: str = "",
+    include_global_remote: bool = True,
+    max_pages: int = 3,
+) -> List[Dict[str, Any]]:
+    """Fetch jobs from The Muse public API (works free; optional API key raises rate limit)."""
+    items: List[Dict[str, Any]] = []
+    headers: Dict[str, str] = {"User-Agent": _DEFAULT_USER_AGENT}
+    if api_key:
+        headers["X-Muse-Api-Key"] = api_key
+
+    try:
+        for page in range(1, max_pages + 1):
+            params: Dict[str, Any] = {"page": page}
+            if api_key:
+                params["api_key"] = api_key
+            resp = await client.get(
+                "https://www.themuse.com/api/public/jobs",
+                params=params,
+                headers=headers,
+            )
+            if resp.status_code != 200:
+                break
+            results = resp.json().get("results", [])
+            if not isinstance(results, list) or not results:
+                break
+            for j in results:
+                title = (j.get("name") or "").strip()
+                if not title:
+                    continue
+                locations = j.get("locations") or []
+                loc_names = [
+                    (l.get("name") or "").strip()
+                    for l in locations
+                    if isinstance(l, dict) and l.get("name")
+                ]
+                loc = ", ".join(loc_names) or "Remote"
+                is_rem = "remote" in loc.lower() or "flexible" in loc.lower()
+                desc = strip_html(j.get("contents") or title)
+                if not _location_allowed(
+                    loc,
+                    title,
+                    desc,
+                    is_remote=is_rem,
+                    include_global_remote=include_global_remote,
+                ):
+                    continue
+
+                company_obj = j.get("company") or {}
+                refs = j.get("refs") or {}
+                items.append(
+                    {
+                        "company": (company_obj.get("name") or "Company").strip()[:255],
+                        "domain": "",
+                        "source_name": "The Muse",
+                        "source_type": "API",
+                        "title": title[:255],
+                        "location": _normalize_location(loc)[:255],
+                        "is_remote": is_rem,
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": refs.get("landing_page") or "https://www.themuse.com/jobs",
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("publication_date")),
+                    }
+                )
+    except Exception as exc:
+        logger.debug(f"The Muse fetch skipped: {exc}")
+    return items
+
+
+async def fetch_apify_naukri_jobs(
+    client: httpx.AsyncClient,
+    query: str,
+    api_token: str = "",
+    actor_id: str = "blackfalcondata~naukri-jobs-feed",
+    max_results: int = 30,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs from Naukri via Apify Actor (low-cost pay-per-result)."""
+    if not api_token or not actor_id:
+        return []
+    items: List[Dict[str, Any]] = []
+    try:
+        actor_timeout = "120" if max_results > 50 else "45"
+        http_timeout = 135.0 if max_results > 50 else 50.0
+        resp = await client.post(
+            f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items",
+            params={"token": api_token, "timeout": actor_timeout},
+            json={
+                "keyword": query or "software engineer",
+                "location": "India",
+                "maxResults": max_results,
+                "fetchDetails": False,
+            },
+            timeout=http_timeout,
+        )
+        if resp.status_code not in (200, 201):
+            logger.warning(f"Apify Naukri returned {resp.status_code}: {resp.text[:200]}")
+            return []
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return []
+        for j in rows:
+            if not isinstance(j, dict):
+                continue
+            title = (j.get("title") or "").strip()
+            if not title:
+                continue
+            loc = (j.get("location") or "India").strip()
+            skills_list = j.get("skills") or []
+            skills_str = ", ".join(str(s) for s in skills_list if s)
+            exp_text = (j.get("experienceText") or "").strip()
+            desc_parts = [f"{title} at {j.get('companyName') or 'Company'} ({loc})."]
+            if exp_text:
+                desc_parts.append(f"Experience: {exp_text}.")
+            if skills_str:
+                desc_parts.append(f"Skills: {skills_str}.")
+            if j.get("description"):
+                desc_parts.append(strip_html(str(j.get("description"))))
+            desc = " ".join(desc_parts)
+
+            if not is_india_job(loc, title, desc):
+                continue
+
+            items.append(
+                {
+                    "company": (j.get("companyName") or "Company").strip()[:255],
+                    "domain": "",
+                    "source_name": "Naukri",
+                    "source_type": "API",
+                    "title": title[:255],
+                    "location": _normalize_location(loc)[:255],
+                    "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                    "salary_min": j.get("salaryMin"),
+                    "salary_max": j.get("salaryMax"),
+                    "source_url": j.get("portalUrl") or "https://www.naukri.com",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("createdDate")),
+                }
+            )
+    except Exception as exc:
+        logger.warning(f"Apify Naukri fetch skipped: {exc}")
+    return items
+
+
+async def fetch_apify_linkedin_jobs(
+    client: httpx.AsyncClient,
+    query: str,
+    api_token: str = "",
+    actor_id: str = "valig~linkedin-jobs-scraper",
+    limit: int = 30,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs from LinkedIn via Apify Actor (low-cost pay-per-result)."""
+    if not api_token or not actor_id:
+        return []
+    items: List[Dict[str, Any]] = []
+    try:
+        actor_timeout = "120" if limit > 50 else "60"
+        http_timeout = 135.0 if limit > 50 else 75.0
+        resp = await client.post(
+            f"https://api.apify.com/v2/acts/{actor_id}/run-sync-get-dataset-items",
+            params={"token": api_token, "timeout": actor_timeout},
+            json={
+                "keywords": query or "software engineer",
+                "location": "India",
+                "limit": limit,
+            },
+            timeout=http_timeout,
+        )
+        if resp.status_code not in (200, 201):
+            logger.warning(f"Apify LinkedIn returned {resp.status_code}: {resp.text[:200]}")
+            return []
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return []
+        for j in rows:
+            if not isinstance(j, dict):
+                continue
+            title = (j.get("title") or "").strip()
+            if not title:
+                continue
+            loc = (j.get("location") or "India").strip()
+            desc = strip_html(str(j.get("description") or title))
+            if not is_india_job(loc, title, desc):
+                continue
+
+            items.append(
+                {
+                    "company": (j.get("companyName") or "Company").strip()[:255],
+                    "domain": "",
+                    "source_name": "LinkedIn",
+                    "source_type": "API",
+                    "title": title[:255],
+                    "location": _normalize_location(loc)[:255],
+                    "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "source_url": j.get("url") or "https://in.linkedin.com/jobs",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("postedDate") or j.get("postedTimeAgo")),
+                }
+            )
+    except Exception as exc:
+        logger.warning(f"Apify LinkedIn fetch skipped: {exc}")
+    return items
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
     adzuna_app_id: str = "",
     adzuna_app_key: str = "",
     jooble_key: str = "",
+    careerjet_key: str = "",
+    careerjet_locale: str = "en_IN",
+    careerjet_user_ip: str = "127.0.0.1",
+    themuse_key: str = "",
+    apify_token: str = "",
+    apify_naukri_actor_id: str = "",
+    apify_linkedin_actor_id: str = "",
+    include_global_remote: bool = True,
+    include_static_sources: bool = True,
 ) -> List[Dict[str, Any]]:
-    """Concurrently collect and normalize India-only jobs across all configured providers."""
+    """Concurrently collect and normalize India + global-remote jobs across all providers."""
     async with httpx.AsyncClient(timeout=15.0, follow_redirects=True) as client:
         tasks = [
-            fetch_greenhouse_india(client),
-            fetch_lever_india(client),
-            fetch_india_remote_boards(client, query),
             fetch_jsearch_india(client, query, jsearch_key),
             fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
             fetch_jooble_india(client, query, jooble_key),
+            fetch_careerjet_india(
+                client,
+                query,
+                careerjet_key,
+                locale_code=careerjet_locale,
+                user_ip=careerjet_user_ip,
+            ),
         ]
+        if include_static_sources:
+            tasks.extend(
+                [
+                    fetch_greenhouse_india(client, include_global_remote=include_global_remote),
+                    fetch_lever_india(client, include_global_remote=include_global_remote),
+                    fetch_ashby_jobs(client, include_global_remote=include_global_remote),
+                    fetch_india_remote_boards(client, query, include_global_remote=include_global_remote),
+                    fetch_weworkremotely_jobs(client, include_global_remote=include_global_remote),
+                    fetch_remoteok_jobs(client, include_global_remote=include_global_remote),
+                    fetch_jobicy_jobs(client, include_global_remote=include_global_remote),
+                    fetch_themuse_jobs(
+                        client,
+                        api_key=themuse_key,
+                        include_global_remote=include_global_remote,
+                    ),
+                    fetch_apify_naukri_jobs(
+                        client,
+                        query=query,
+                        api_token=apify_token,
+                        actor_id=apify_naukri_actor_id,
+                    ),
+                    fetch_apify_linkedin_jobs(
+                        client,
+                        query=query,
+                        api_token=apify_token,
+                        actor_id=apify_linkedin_actor_id,
+                    ),
+                ]
+            )
         results = await asyncio.gather(*tasks, return_exceptions=True)
 
     collected: List[Dict[str, Any]] = []
