@@ -597,14 +597,23 @@ export default function ExplorePage() {
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
               <option value="">All India Portals</option>
-              <option value="Naukri">Naukri</option>
-              <option value="LinkedIn">LinkedIn India</option>
+              <option value="Naukri">Naukri (Apify)</option>
+              <option value="LinkedIn">LinkedIn (Apify)</option>
+              <option value="We Work Remotely">We Work Remotely</option>
               <option value="Indeed">Indeed India</option>
               <option value="Foundit">Foundit</option>
               <option value="Adzuna">Adzuna India</option>
+              <option value="Careerjet">Careerjet India</option>
               <option value="Jooble">Jooble India</option>
               <option value="Greenhouse">Greenhouse ATS</option>
               <option value="Lever">Lever ATS</option>
+              <option value="Ashby">Ashby ATS</option>
+              <option value="SmartRecruiters">SmartRecruiters ATS</option>
+              <option value="Workday">Workday ATS</option>
+              <option value="Jobicy">Jobicy</option>
+              <option value="RemoteOK">RemoteOK</option>
+              <option value="Remotive">Remotive</option>
+              <option value="Arbeitnow">Arbeitnow</option>
               <option value="Company Career">Company Portals</option>
             </select>
           </div>

@@ -89,6 +89,13 @@ class Settings(BaseSettings):
     ADZUNA_APP_KEY: str = ""
     JOOBLE_API_KEY: str = ""
     JSEARCH_RAPIDAPI_KEY: str = ""
+    CAREERJET_API_KEY: str = ""
+    CAREERJET_LOCALE: str = "en_IN"
+    CAREERJET_USER_IP: str = "127.0.0.1"
+    THEMUSE_API_KEY: str = ""
+    APIFY_API_TOKEN: str = ""
+    APIFY_NAUKRI_ACTOR_ID: str = ""
+    APIFY_LINKEDIN_ACTOR_ID: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 
     # Email & SMS OTP Delivery

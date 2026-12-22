@@ -6,14 +6,23 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import or_, select, update
+from sqlalchemy import func, or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.modules.auth.models import User
-from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, strip_html
+from app.modules.jobs.aggregators import (
+    collect_all_india_jobs,
+    is_india_job,
+    is_india_or_global_remote_job,
+    strip_html,
+)
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
-from app.modules.matching.service import MatchingService, compute_job_scores
+from app.modules.matching.service import (
+    MatchingService,
+    build_candidate_match_context,
+    compute_job_scores,
+)
 
 
 def make_dedup_hash(company: str, title: str, location: str) -> str:
@@ -589,6 +598,13 @@ class JobService:
         adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
         adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
         jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
+        careerjet_key = (settings.CAREERJET_API_KEY or os.getenv("CAREERJET_API_KEY", "")).strip()
+        careerjet_locale = (settings.CAREERJET_LOCALE or os.getenv("CAREERJET_LOCALE", "en_IN")).strip()
+        careerjet_user_ip = (settings.CAREERJET_USER_IP or os.getenv("CAREERJET_USER_IP", "127.0.0.1")).strip()
+        themuse_key = (settings.THEMUSE_API_KEY or os.getenv("THEMUSE_API_KEY", "")).strip()
+        apify_token = (settings.APIFY_API_TOKEN or os.getenv("APIFY_API_TOKEN", "")).strip()
+        apify_naukri_actor_id = (settings.APIFY_NAUKRI_ACTOR_ID or os.getenv("APIFY_NAUKRI_ACTOR_ID", "")).strip()
+        apify_linkedin_actor_id = (settings.APIFY_LINKEDIN_ACTOR_ID or os.getenv("APIFY_LINKEDIN_ACTOR_ID", "")).strip()
 
         queries_to_run: List[str] = []
         for q in [query, *(extra_queries or [])]:
@@ -606,9 +622,17 @@ class JobService:
                 adzuna_app_id=adzuna_id,
                 adzuna_app_key=adzuna_key,
                 jooble_key=jooble_key,
+                careerjet_key=careerjet_key,
+                careerjet_locale=careerjet_locale,
+                careerjet_user_ip=careerjet_user_ip,
+                themuse_key=themuse_key,
+                apify_token=apify_token,
+                apify_naukri_actor_id=apify_naukri_actor_id,
+                apify_linkedin_actor_id=apify_linkedin_actor_id,
+                include_static_sources=(idx == 0),
             )
             items_to_insert.extend(batch)
-            if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
+            if idx == 0 and not (jsearch_key or adzuna_id or jooble_key or careerjet_key):
                 break
 
         inserted = 0
@@ -617,7 +641,8 @@ class JobService:
             loc = item.get("location") or ""
             title = item.get("title") or ""
             desc = item.get("description") or ""
-            if not is_india_job(loc, title, desc):
+            is_rem = bool(item.get("is_remote"))
+            if not is_india_or_global_remote_job(loc, title, desc, is_remote=is_rem):
                 continue
 
             d_hash = make_dedup_hash(item["company"], title, loc)
@@ -723,13 +748,26 @@ class JobService:
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
 
+        def _source_matches(source_name: str, filter_low: str) -> bool:
+            if not filter_low:
+                return True
+            s_low = (source_name or "").lower()
+            if filter_low == "apify":
+                return "naukri" in s_low or "linkedin" in s_low
+            return (
+                filter_low in s_low
+                or filter_low.replace(" ", "") in s_low.replace(" ", "")
+            )
+
         def _filter_rows(raw_rows):
             matched = []
             for job, company, source in raw_rows:
                 company_name = (company.name if company else None) or job.company_name or "Company"
                 source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
 
-                if india_only and not is_india_job(job.location or "", job.title, job.description):
+                if india_only and not is_india_or_global_remote_job(
+                    job.location or "", job.title, job.description, is_remote=bool(job.is_remote)
+                ):
                     continue
                 if match_roles and target_role_str and not q_low and not matches_target_roles(job.title, job.description, target_role_str):
                     continue
@@ -739,7 +777,7 @@ class JobService:
                     continue
                 if remote is True and not job.is_remote:
                     continue
-                if src_low and src_low not in source_name.lower():
+                if not _source_matches(source_name, src_low):
                     continue
                 matched.append((job, company_name, source_name))
             return matched
@@ -775,6 +813,7 @@ class JobService:
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
         saved_ids = {str(jid) for jid in saved_res.scalars().all()}
 
+        candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
         scored: List[dict] = []
         for job, company_name, source_name in filtered:
             scores = compute_job_scores(
@@ -786,6 +825,7 @@ class JobService:
                 profile,
                 resume,
                 use_neural=False,
+                candidate_context=candidate_ctx,
             )
             if scores["best_match_score"] < min_score:
                 continue
@@ -818,8 +858,57 @@ class JobService:
             scored.sort(key=lambda x: x["best_match_score"], reverse=True)
 
         total = len(scored)
+        # Report true DB total instead of capping the badge at _MAX_CANDIDATE_SCAN (300)
+        if not (match_roles and target_role_str and not q_low) and min_score <= 0 and len(rows) >= _MAX_CANDIDATE_SCAN:
+            count_stmt = (
+                select(func.count(Job.job_id))
+                .outerjoin(Company, Job.company_id == Company.company_id)
+                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                .where(
+                    Job.status == "ACTIVE",
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+                )
+            )
+            if remote is True:
+                count_stmt = count_stmt.where(Job.is_remote.is_(True))
+            if loc_terms:
+                count_stmt = count_stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
+            if q_low:
+                like_q = f"%{q_low}%"
+                count_stmt = count_stmt.where(
+                    or_(
+                        Job.title.ilike(like_q),
+                        Company.name.ilike(like_q),
+                        Job.company_name.ilike(like_q),
+                        Job.description.ilike(like_q),
+                    )
+                )
+            if src_low:
+                if src_low == "apify":
+                    count_stmt = count_stmt.where(
+                        or_(
+                            JobSource.source_name.ilike("%naukri%"),
+                            Job.source_platform.ilike("%naukri%"),
+                            JobSource.source_name.ilike("%linkedin%"),
+                            Job.source_platform.ilike("%linkedin%"),
+                        )
+                    )
+                else:
+                    like_s = f"%{src_low}%"
+                    like_s_compact = f"%{src_low.replace(' ', '')}%"
+                    count_stmt = count_stmt.where(
+                        or_(
+                            JobSource.source_name.ilike(like_s),
+                            Job.source_platform.ilike(like_s),
+                            JobSource.source_name.ilike(like_s_compact),
+                            Job.source_platform.ilike(like_s_compact),
+                        )
+                    )
+            db_total = int((await db.execute(count_stmt)).scalar() or 0)
+            if db_total > total:
+                total = db_total
         safe_page_size = max(1, min(100, page_size))
-        total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+        total_pages = max(1, math.ceil(len(scored) / safe_page_size)) if scored else 1
         safe_page = max(1, min(page, total_pages))
         start = (safe_page - 1) * safe_page_size
         page_items = scored[start : start + safe_page_size]

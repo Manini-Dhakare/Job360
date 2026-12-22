@@ -419,12 +419,7 @@ def compute_job_scores(
         s_skills = 75.0 if candidate_skills else 50.0
 
     # Experience fit (S_yoe)
-    if resume and resume.raw_text:
-        cand_yoe = float(extract_experience_from_text(resume.raw_text)["yoe"])
-    elif resume and resume_json.get("experience_years") is not None:
-        cand_yoe = float(resume_json["experience_years"])
-    else:
-        cand_yoe = float(profile.yoe) if profile and profile.yoe is not None else 0.0
+    cand_yoe = ctx.cand_yoe
     req_yoe = max(0, job_min_yoe or 0)
     if req_yoe == 0 or cand_yoe >= req_yoe:
         s_yoe = 100.0
