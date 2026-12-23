@@ -11,6 +11,7 @@ from sqlalchemy import or_, select, update
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
+from app.core.logging import logger
 from app.modules.auth.models import User
 from app.modules.jobs.aggregators import collect_all_india_jobs, is_india_job, strip_html
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
@@ -502,6 +503,35 @@ _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
 _MAX_CANDIDATE_SCAN = 20000
+_SYNC_LOCK = asyncio.Lock()
+_SYNC_QUERY_CURSOR = 0
+_SYNC_PAGE_BY_QUERY: Dict[str, int] = {}
+_SYNC_ROLE_ROTATION: Tuple[str, ...] = (
+    "Software Engineer",
+    "Python Developer",
+    "Backend Engineer",
+    "Frontend Developer",
+    "Full Stack Developer",
+    "Data Scientist",
+    "Data Analyst",
+    "Data Engineer",
+    "Machine Learning Engineer",
+    "AI Engineer",
+    "DevOps Engineer",
+    "Cloud Engineer",
+    "Java Developer",
+    "React Developer",
+    "Node.js Developer",
+    "QA Engineer",
+    "Android Developer",
+    "iOS Developer",
+    "Cybersecurity Engineer",
+    "Product Manager",
+    "Business Analyst",
+    "SQL Developer",
+    "UI UX Designer",
+    "Flutter Developer",
+)
 
 
 class JobService:
@@ -586,83 +616,152 @@ class JobService:
     @staticmethod
     async def sync_external_sources(
         db: AsyncSession,
-        query: str = "Software Engineer",
+        query: str = "",
         extra_queries: Optional[List[str]] = None,
     ) -> int:
-        """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Adzuna India, and Jooble."""
-        jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
-        adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
-        adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
-        jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
+        """Fetch live India-only jobs across Greenhouse, Lever, ATS boards, JSearch, Adzuna, Jooble, Freshersworld, Wellfound & Apify."""
+        global _SYNC_QUERY_CURSOR
+        if _SYNC_LOCK.locked():
+            logger.info("Job sync skipped: another sync is already running.")
+            return 0
 
-        queries_to_run: List[str] = []
-        for q in [query, *(extra_queries or [])]:
-            clean = (q or "").strip()
-            if clean and clean.lower() not in {x.lower() for x in queries_to_run}:
-                queries_to_run.append(clean)
-        if not queries_to_run:
-            queries_to_run = ["Software Engineer"]
+        async with _SYNC_LOCK:
+            jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
+            adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
+            adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
+            jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
+            apify_token = (getattr(settings, "APIFY_API_TOKEN", "") or os.getenv("APIFY_API_TOKEN", "")).strip()
 
-        items_to_insert: List[Dict[str, Any]] = []
-        for idx, q in enumerate(queries_to_run[:3]):
-            batch = await collect_all_india_jobs(
-                query=q,
-                jsearch_key=jsearch_key,
-                adzuna_app_id=adzuna_id,
-                adzuna_app_key=adzuna_key,
-                jooble_key=jooble_key,
-                apify_token=getattr(settings, "APIFY_API_TOKEN", ""),
-            )
-            items_to_insert.extend(batch)
-            if idx == 0 and not (jsearch_key or adzuna_id or jooble_key):
-                break
+            queries_to_run: List[str] = []
+            for q in [query, *(extra_queries or [])]:
+                clean = (q or "").strip()
+                if clean and clean.lower() not in {x.lower() for x in queries_to_run}:
+                    queries_to_run.append(clean)
 
-        inserted = 0
-        seen_hashes: set[str] = set()
-        for item in items_to_insert:
-            loc = item.get("location") or ""
-            title = item.get("title") or ""
-            desc = item.get("description") or ""
-            if not is_india_job(loc, title, desc):
-                continue
+            # Rotate across diverse role queries on automatic/blank syncs so every sync adds fresh jobs
+            if not queries_to_run:
+                batch_size = 4
+                rot_len = len(_SYNC_ROLE_ROTATION)
+                for offset in range(batch_size):
+                    role_q = _SYNC_ROLE_ROTATION[(_SYNC_QUERY_CURSOR + offset) % rot_len]
+                    if role_q.lower() not in {x.lower() for x in queries_to_run}:
+                        queries_to_run.append(role_q)
+                _SYNC_QUERY_CURSOR = (_SYNC_QUERY_CURSOR + batch_size) % rot_len
+            else:
+                batch_limit = 4
+                # Top up with rotating roles when the user only has 1 registered role and didn't force a manual search
+                if extra_queries is not None and len(queries_to_run) < batch_limit:
+                    rot_len = len(_SYNC_ROLE_ROTATION)
+                    while len(queries_to_run) < batch_limit:
+                        role_q = _SYNC_ROLE_ROTATION[_SYNC_QUERY_CURSOR % rot_len]
+                        _SYNC_QUERY_CURSOR = (_SYNC_QUERY_CURSOR + 1) % rot_len
+                        if role_q.lower() not in {x.lower() for x in queries_to_run}:
+                            queries_to_run.append(role_q)
 
-            d_hash = make_dedup_hash(item["company"], title, loc)
-            if d_hash in seen_hashes:
-                continue
-            dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
-            if dup.scalar_one_or_none():
-                seen_hashes.add(d_hash)
-                continue
-            seen_hashes.add(d_hash)
-
-            company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
-            source = await _get_or_create_source(db, item["source_name"], item.get("source_type", "API"))
-            db.add(
-                Job(
-                    company_id=company.company_id,
-                    source_id=source.source_id,
-                    title=title[:255],
-                    company_name=item["company"][:255],
-                    description=desc or title,
-                    location=loc[:255],
-                    is_remote=bool(item.get("is_remote")),
-                    min_yoe=2,
-                    salary_min=item.get("salary_min"),
-                    salary_max=item.get("salary_max"),
-                    source_url=item["source_url"][:1000],
-                    source_platform=item["source_name"][:100],
-                    deduplication_hash=d_hash,
-                    status="ACTIVE",
-                    posted_at=item.get("posted_at") or datetime.utcnow(),
-                    synced_at=datetime.utcnow(),
+            selected_queries = queries_to_run[:4]
+            foundit_all_jobs = extra_queries is not None or not (query or "").strip()
+            foundit_skip_ids: List[str] = []
+            if apify_token:
+                url_res = await db.execute(
+                    select(Job.source_url).where(Job.source_platform == "Foundit")
                 )
-            )
-            inserted += 1
+                seen_skip: set[str] = set()
+                for (u,) in url_res.all():
+                    if not u:
+                        continue
+                    m = re.search(r"-(\d{5,12})(?:[/?#]|$)", u)
+                    if m:
+                        seen_skip.add(m.group(1))
+                foundit_skip_ids = list(seen_skip)[:5000]
 
-        if inserted:
-            await db.commit()
-        await JobService.expire_stale_jobs(db, days=90)
-        return inserted
+            items_to_insert: List[Dict[str, Any]] = []
+            for idx, q in enumerate(selected_queries):
+                q_key = q.lower()
+                page_start = _SYNC_PAGE_BY_QUERY.get(q_key, 1)
+                batch = await collect_all_india_jobs(
+                    query=q,
+                    jsearch_key=jsearch_key,
+                    adzuna_app_id=adzuna_id,
+                    adzuna_app_key=adzuna_key,
+                    jooble_key=jooble_key,
+                    apify_token=apify_token,
+                    page_start=page_start,
+                    include_static_boards=(idx == 0),
+                    foundit_queries=selected_queries if idx == 0 else None,
+                    foundit_all_jobs=foundit_all_jobs,
+                    foundit_skip_ids=foundit_skip_ids if idx == 0 else None,
+                )
+                items_to_insert.extend(batch)
+                next_page = page_start + 4
+                _SYNC_PAGE_BY_QUERY[q_key] = next_page if next_page <= 21 else 1
+                if idx == 0 and not (jsearch_key or adzuna_id or jooble_key or apify_token):
+                    break
+
+            existing_res = await db.execute(select(Job.deduplication_hash))
+            seen_hashes: set[str] = {h for h in existing_res.scalars().all() if h}
+            company_cache: Dict[str, Company] = {}
+            source_cache: Dict[str, JobSource] = {}
+
+            inserted = 0
+            now = datetime.utcnow()
+            for item in items_to_insert:
+                loc = (item.get("location") or "").strip()
+                title = (item.get("title") or "").strip()
+                desc = item.get("description") or ""
+                if not title or not is_india_job(loc, title, desc):
+                    continue
+
+                comp_name = (item.get("company") or "Company").strip()
+                src_name = (item.get("source_name") or "Direct Portal").strip()
+                d_hash = make_dedup_hash(comp_name, title, loc)
+                if d_hash in seen_hashes:
+                    continue
+                seen_hashes.add(d_hash)
+
+                comp_key = comp_name.lower()
+                company = company_cache.get(comp_key)
+                if company is None:
+                    company = await _get_or_create_company(db, comp_name, item.get("domain", ""))
+                    company_cache[comp_key] = company
+
+                src_key = src_name.lower()
+                source = source_cache.get(src_key)
+                if source is None:
+                    source = await _get_or_create_source(db, src_name, item.get("source_type", "API"))
+                    source_cache[src_key] = source
+
+                db.add(
+                    Job(
+                        company_id=company.company_id,
+                        source_id=source.source_id,
+                        title=title[:255],
+                        company_name=comp_name[:255],
+                        description=desc or title,
+                        location=(loc or "India")[:255],
+                        is_remote=bool(item.get("is_remote")),
+                        min_yoe=2,
+                        salary_min=item.get("salary_min"),
+                        salary_max=item.get("salary_max"),
+                        source_url=(item.get("source_url") or "")[:1000],
+                        source_platform=src_name[:100],
+                        deduplication_hash=d_hash,
+                        status="ACTIVE",
+                        posted_at=item.get("posted_at") or now,
+                        synced_at=now,
+                    )
+                )
+                inserted += 1
+
+            if inserted:
+                await db.commit()
+            try:
+                await JobService.expire_stale_jobs(db, days=90)
+            except Exception:
+                await db.rollback()
+            logger.info(
+                f"Job sync complete: inserted={inserted}, scanned={len(items_to_insert)}, queries={selected_queries}"
+            )
+            return inserted
 
     @staticmethod
     async def get_user_target_roles(db: AsyncSession, user: User) -> List[str]:
@@ -732,11 +831,29 @@ class JobService:
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
 
+        _ats_tokens = (
+            "ats", "greenhouse", "lever", "workday", "myworkdayjobs", "ashby",
+            "workable", "smartrecruiters", "breezy", "recruitee", "jazzhr",
+            "teamtailor", "pyjamahr", "oracle", "paylocity", "zimyo", "comeet",
+            "applicantpro", "bullhorn", "ceipal", "recruit crm", "ismartrecruit",
+            "vincere", "jobadder", "crelate", "recruiterflow", "manatal",
+            "pcrecruiter", "recruitbpm", "oorwin", "loxo", "trackerrms",
+            "jobdiva", "tempworks", "erecruit", "akkencloud", "cats", "catsone",
+            "recruiterbox", "trakstar", "placement partner", "targetrecruit",
+            "zoho", "zohorecruit", "recooty", "intervieweb", "njoyn", "exelare",
+            "gohiring", "successfactors", "icims", "taleo", "jobvite", "avature",
+            "eightfold", "darwinbox", "freshteam", "rippling", "pinpoint",
+            "dover.com", "bamboohr", "personio", "jobscore", "clearcompany",
+            "paycom", "paycor", "dayforce", "ukg.com", "brassring", "pageup",
+            "cornerstone",
+        )
+
         def _filter_rows(raw_rows):
             matched = []
             for job, company, source in raw_rows:
                 company_name = (company.name if company else None) or job.company_name or "Company"
                 source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
+                source_low = source_name.lower()
                 title_text = job.title or ""
                 desc_text = job.description or ""
                 loc_text = job.location or ""
@@ -751,7 +868,10 @@ class JobService:
                     continue
                 if remote is True and not job.is_remote:
                     continue
-                if src_low and src_low not in source_name.lower():
+                if src_low == "ats":
+                    if not any(tok in source_low for tok in _ats_tokens):
+                        continue
+                elif src_low and src_low not in source_low:
                     continue
                 matched.append((job, company_name, source_name))
             return matched

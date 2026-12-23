@@ -2,7 +2,7 @@
 import asyncio
 from collections import Counter
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any, Dict, FrozenSet, List, Optional, Sequence, Set, Tuple
 from fastapi import HTTPException, status
 from sqlalchemy import select
@@ -272,6 +272,7 @@ class CandidateMatchContext:
     location_parts: Tuple[str, ...] = ()
     lexical_tokens: Optional[Counter] = None
     lexical_norm: float = 0.0
+    raw_text_skill_hits: Dict[str, bool] = field(default_factory=dict, compare=False, repr=False, hash=False)
 
 
 def build_candidate_match_context(
@@ -407,9 +408,19 @@ def compute_job_scores(
             s_canon = SKILL_ALIASES.get(s_low, s).lower()
             w = _skill_weight(s, is_explicit=(s_low in explicit_jd_low))
             total_weight += w
-            if s_low in candidate_set or s_canon in candidate_set or (raw_text and skill_in_text(s, raw_text)):
+            if s_low in candidate_set or s_canon in candidate_set:
                 matched.append(s)
                 matched_weight += w
+            elif raw_text:
+                raw_hit = ctx.raw_text_skill_hits.get(s)
+                if raw_hit is None:
+                    raw_hit = skill_in_text(s, raw_text)
+                    ctx.raw_text_skill_hits[s] = raw_hit
+                if raw_hit:
+                    matched.append(s)
+                    matched_weight += w
+                else:
+                    missing.append(s)
             else:
                 missing.append(s)
         s_skills = (matched_weight / total_weight) * 100.0 if total_weight > 0 else 0.0

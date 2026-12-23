@@ -51,7 +51,7 @@ async def search_jobs(
     return standard_success_response(data)
 
 
-async def _run_sync_in_background(primary_query: str, extra_queries: list[str]) -> None:
+async def _run_sync_in_background(primary_query: str, extra_queries: Optional[list[str]]) -> None:
     from app.core.database import AsyncSessionLocal
 
     async with AsyncSessionLocal() as bg_db:
@@ -69,8 +69,9 @@ async def sync_jobs(
 ):
     """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
     target_roles = await JobService.get_user_target_roles(db, current_user)
-    primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
-    extra_queries = [] if (query and query.strip()) else target_roles[1:]
+    manual_query = (query or "").strip()
+    primary_query = manual_query
+    extra_queries = None if manual_query else target_roles
     background_tasks.add_task(_run_sync_in_background, primary_query, extra_queries)
     return standard_success_response({"started": True, "inserted": 0})
 

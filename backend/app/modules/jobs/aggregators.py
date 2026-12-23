@@ -132,12 +132,96 @@ GREENHOUSE_INDIA_BOARDS = (
     "gitlab",
     "coinbase",
     "notion",
+    "abnormalsecurity",
+    "conviva",
+    "coherehealth",
+    "rubrik",
+    "deepintent",
+    "alphasense",
+    "commerceiq",
+    "sonicwall",
+    "miq",
+    "togetherai",
+    "aviatrix",
+    "cloudflare",
+    "wiz",
+    "capco",
+    "devrev",
+    "glg",
+    "bitwarden",
+    "bold",
+    "tide",
+    "zinnov",
+    "mongodb",
+    "zscaler",
+    "elastic",
+    "datadog",
+    "druva",
+    "icertis",
+    "ensono",
 )
 
 LEVER_INDIA_BOARDS = (
     "meesho",
     "cred",
     "hevodata",
+)
+
+ASHBY_INDIA_BOARDS = (
+    "sarvam",
+    "aiprise",
+    "commure",
+    "secfix",
+    "buildai",
+    "certifyos",
+    "levelai",
+    "smallest",
+    "trail",
+    "coderabbit",
+    "bjak",
+    "openai",
+    "plotline",
+    "bolna",
+    "axelera",
+    "granica",
+    "headout",
+    "akomi",
+    "wisdomai",
+)
+
+SMARTRECRUITERS_INDIA_BOARDS = (
+    "Freshworks",
+    "NielsenIQ",
+    "WNSGlobalServices",
+    "TSystemsICTIndiaPvtLtd",
+    "LinkedIn",
+    "Wise",
+    "Konecranes",
+    "BoschGroup",
+    "ServiceNow",
+    "Continental",
+    "AveryDennison",
+    "Sutherland",
+    "ixigo",
+    "CustomSoft",
+    "IntegriChain",
+    "TelliantSystemsIndiaPrivateLimited",
+    "Miratech",
+    "Datazymes",
+    "SquircleITConsultingServices",
+)
+
+WORKABLE_INDIA_BOARDS = (
+    "innovaccer-analytics",
+    "youtrip",
+    "keywordsstudios",
+    "lokal-app",
+    "rentokil-initial",
+    "apna",
+    "seekho",
+    "breachlock",
+    "flosum",
+    "blue-altair",
 )
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -340,50 +424,61 @@ async def fetch_adzuna_india(
     query: str,
     app_id: str,
     app_key: str,
+    page_start: int = 1,
+    num_pages: int = 4,
 ) -> List[Dict[str, Any]]:
-    """Fetch India jobs via Adzuna India official API."""
+    """Fetch India jobs via Adzuna India official API across multiple pages (50 per page)."""
     if not app_id or not app_key:
         return []
     items: List[Dict[str, Any]] = []
     try:
-        resp = await client.get(
-            "https://api.adzuna.com/v1/api/jobs/in/search/1",
-            params={
-                "app_id": app_id,
-                "app_key": app_key,
-                "what": query,
-                "where": "India",
-                "results_per_page": 20,
-                "content-type": "application/json",
-            },
+        responses = await asyncio.gather(
+            *(
+                client.get(
+                    f"https://api.adzuna.com/v1/api/jobs/in/search/{p}",
+                    params={
+                        "app_id": app_id,
+                        "app_key": app_key,
+                        "what": query,
+                        "where": "India",
+                        "results_per_page": 50,
+                        "content-type": "application/json",
+                    },
+                )
+                for p in range(max(1, page_start), max(1, page_start) + max(1, num_pages))
+            ),
+            return_exceptions=True,
         )
-        if resp.status_code != 200:
-            return []
-        for j in resp.json().get("results", []):
-            company_obj = j.get("company") or {}
-            loc_obj = j.get("location") or {}
-            loc = loc_obj.get("display_name") or "India"
-            title = strip_html(j.get("title") or "Software Engineer")
-            desc = strip_html(j.get("description") or title)
-            if not is_india_job(loc, title, desc):
+        for resp in responses:
+            if not isinstance(resp, httpx.Response) or resp.status_code != 200:
+                if isinstance(resp, httpx.Response):
+                    logger.warning(f"Adzuna India returned {resp.status_code} for '{query}'")
                 continue
+            for j in resp.json().get("results", []):
+                company_obj = j.get("company") or {}
+                loc_obj = j.get("location") or {}
+                loc = loc_obj.get("display_name") or "India"
+                title = strip_html(j.get("title") or "Software Engineer")
+                desc = strip_html(j.get("description") or title)
+                if not is_india_job(loc, title, desc):
+                    continue
 
-            items.append(
-                {
-                    "company": company_obj.get("display_name") or "Company",
-                    "domain": "",
-                    "source_name": "Adzuna India",
-                    "source_type": "API",
-                    "title": title,
-                    "location": _normalize_location(loc),
-                    "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
-                    "salary_min": j.get("salary_min"),
-                    "salary_max": j.get("salary_max"),
-                    "source_url": j.get("redirect_url") or "https://www.adzuna.in",
-                    "description": desc[:3500],
-                    "posted_at": parse_posted_at(j.get("created")),
-                }
-            )
+                items.append(
+                    {
+                        "company": company_obj.get("display_name") or "Company",
+                        "domain": "",
+                        "source_name": "Adzuna India",
+                        "source_type": "API",
+                        "title": title,
+                        "location": _normalize_location(loc),
+                        "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                        "salary_min": j.get("salary_min"),
+                        "salary_max": j.get("salary_max"),
+                        "source_url": j.get("redirect_url") or "https://www.adzuna.in",
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("created")),
+                    }
+                )
     except Exception as exc:
         logger.warning(f"Adzuna India fetch error: {exc}")
     return items
@@ -393,22 +488,36 @@ async def fetch_jooble_india(
     client: httpx.AsyncClient,
     query: str,
     api_key: str,
+    page_start: int = 1,
+    num_pages: int = 6,
 ) -> List[Dict[str, Any]]:
-    """Fetch India jobs via Jooble official API (pages 1 to 4)."""
+    """Fetch India jobs via Jooble official API (tries in.jooble.org first, falls back to jooble.org)."""
     if not api_key:
         return []
     items: List[Dict[str, Any]] = []
+    pages = list(range(max(1, page_start), max(1, page_start) + max(1, num_pages)))
+    endpoints = (
+        f"https://in.jooble.org/api/{api_key}",
+        f"https://jooble.org/api/{api_key}",
+    )
     try:
-        responses = await asyncio.gather(
-            *(
-                client.post(
-                    f"https://jooble.org/api/{api_key}",
-                    json={"keywords": query, "location": "India", "page": str(p)},
-                )
-                for p in range(1, 5)
-            ),
-            return_exceptions=True,
-        )
+        responses: List[Any] = []
+        for endpoint in endpoints:
+            responses = await asyncio.gather(
+                *(
+                    client.post(
+                        endpoint,
+                        json={"keywords": query, "location": "India", "page": str(p)},
+                    )
+                    for p in pages
+                ),
+                return_exceptions=True,
+            )
+            if any(isinstance(r, httpx.Response) and r.status_code == 200 for r in responses):
+                break
+        if not any(isinstance(r, httpx.Response) and r.status_code == 200 for r in responses):
+            statuses = [r.status_code if isinstance(r, httpx.Response) else type(r).__name__ for r in responses]
+            logger.warning(f"Jooble India returned no 200 responses for '{query}': {statuses}")
         for resp in responses:
             if not isinstance(resp, httpx.Response) or resp.status_code != 200:
                 continue
@@ -473,7 +582,7 @@ async def _fetch_single_greenhouse_board(client: httpx.AsyncClient, board: str) 
                     "posted_at": parse_posted_at(posted_raw),
                 }
             )
-            if len(items) >= 30:
+            if len(items) >= 1000:
                 break
     except Exception as exc:
         logger.debug(f"Greenhouse board {board} skipped: {exc}")
@@ -526,7 +635,7 @@ async def _fetch_single_lever_board(client: httpx.AsyncClient, board: str) -> Li
                     "posted_at": parse_posted_at(j.get("createdAt")),
                 }
             )
-            if len(items) >= 30:
+            if len(items) >= 1000:
                 break
     except Exception as exc:
         logger.debug(f"Lever board {board} skipped: {exc}")
@@ -691,7 +800,7 @@ async def fetch_freshersworld_india(client: httpx.AsyncClient, query: str) -> Li
                 break
         except Exception as exc:
             logger.warning(f"Freshersworld fetch error: {exc}")
-    return items[:50]
+    return items[:200]
 
 
 async def fetch_wellfound_india(client: httpx.AsyncClient, query: str) -> List[Dict[str, Any]]:
@@ -737,16 +846,197 @@ async def fetch_wellfound_india(client: httpx.AsyncClient, query: str) -> List[D
                 break
         except Exception as exc:
             logger.warning(f"Wellfound fetch error: {exc}")
-    return items[:50]
+    return items[:200]
 
 
 APIFY_ACTORS: List[Tuple[str, str]] = [
+    ("data_daemon~foundit-jobs-scraper", "Foundit"),
     ("shahidirfan~Wellfound-Jobs-Scraper", "Wellfound"),
     ("shahidirfan~freshersworld-jobs-scraper", "Freshersworld"),
     ("blackfalcondata~naukri-jobs-feed", "Naukri"),
     ("valig~indeed-jobs-scraper", "Indeed"),
     ("valig~linkedin-jobs-scraper", "LinkedIn"),
 ]
+
+
+async def fetch_foundit_apify_india(
+    client: httpx.AsyncClient,
+    api_token: str,
+    queries: Optional[List[str]] = None,
+    max_items: int = 5000,
+    use_all_jobs: bool = True,
+    posted_within_days: int = 30,
+    state_name: str = "job360-foundit-all",
+    skip_job_ids: Optional[List[str]] = None,
+    poll_interval: float = 10.0,
+    max_wait_seconds: int = 1500,
+) -> List[Dict[str, Any]]:
+    """Run data_daemon/foundit-jobs-scraper asynchronously to collect up to 5,000 new unique Foundit India jobs."""
+    if not api_token:
+        return []
+    safe_max = max(1, min(5000, int(max_items)))
+    actor_slug = "data_daemon~foundit-jobs-scraper"
+    payload: Dict[str, Any] = {
+        "includeDescription": True,
+        "sort": "newest",
+        "maxJobs": safe_max,
+        "onlyNewSinceLastRun": True,
+        "stateName": state_name,
+    }
+    if skip_job_ids:
+        payload["skipJobIds"] = [str(x) for x in skip_job_ids[:5000] if str(x).strip()]
+
+    if use_all_jobs:
+        payload["allJobs"] = True
+        payload["postedWithinDays"] = max(1, min(365, int(posted_within_days)))
+    else:
+        clean_queries = [q.strip() for q in (queries or []) if (q or "").strip()] or ["Software Engineer"]
+        per_query = max(1, min(safe_max, (safe_max + len(clean_queries) - 1) // len(clean_queries)))
+        payload["queries"] = clean_queries
+        payload["maxJobsPerQuery"] = per_query
+
+    try:
+        start_resp = await client.post(
+            f"https://api.apify.com/v2/acts/{actor_slug}/runs",
+            params={"token": api_token},
+            json=payload,
+            timeout=30.0,
+        )
+        if start_resp.status_code not in (200, 201):
+            logger.warning(
+                f"Apify Foundit ({actor_slug}) start failed {start_resp.status_code}: {start_resp.text[:300]}"
+            )
+            return []
+        run_data = (start_resp.json() or {}).get("data") or {}
+        run_id = run_data.get("id")
+        dataset_id = run_data.get("defaultDatasetId")
+        if not run_id or not dataset_id:
+            logger.warning(f"Apify Foundit ({actor_slug}) missing run/dataset id: {str(run_data)[:300]}")
+            return []
+        logger.info(
+            f"Started Foundit Apify run id={run_id} (actor={actor_slug}, allJobs={use_all_jobs}, maxJobs={safe_max}, state={state_name}, skipIds={len(payload.get('skipJobIds', []))})"
+        )
+
+        status_val = run_data.get("status") or "RUNNING"
+        elapsed = 0.0
+        while status_val in ("READY", "RUNNING") and elapsed < max_wait_seconds:
+            await asyncio.sleep(poll_interval)
+            elapsed += poll_interval
+            poll_resp = await client.get(
+                f"https://api.apify.com/v2/actor-runs/{run_id}",
+                params={"token": api_token},
+                timeout=20.0,
+            )
+            if poll_resp.status_code != 200:
+                logger.warning(f"Apify Foundit poll returned {poll_resp.status_code} for run={run_id}")
+                continue
+            poll_data = (poll_resp.json() or {}).get("data") or {}
+            status_val = poll_data.get("status") or status_val
+            dataset_id = poll_data.get("defaultDatasetId") or dataset_id
+
+        # Fetch dataset items even if the run stopped early (TIMED-OUT / ABORTED / FAILED at credit cap)
+        data: List[Any] = []
+        offset = 0
+        page_size = 1000
+        while offset < safe_max:
+            fetch_limit = min(page_size, safe_max - offset)
+            items_resp = await client.get(
+                f"https://api.apify.com/v2/datasets/{dataset_id}/items",
+                params={"token": api_token, "clean": "true", "offset": offset, "limit": fetch_limit},
+                timeout=60.0,
+            )
+            if items_resp.status_code != 200:
+                logger.warning(
+                    f"Apify Foundit dataset fetch failed {items_resp.status_code} (offset={offset}): {items_resp.text[:300]}"
+                )
+                break
+            page = items_resp.json()
+            if not isinstance(page, list) or not page:
+                break
+            data.extend(page)
+            if len(page) < fetch_limit:
+                break
+            offset += len(page)
+
+        if not data:
+            logger.warning(f"Apify Foundit run={run_id} ended with status={status_val} and 0 items")
+            return []
+
+        items: List[Dict[str, Any]] = []
+        for j in data:
+            if not isinstance(j, dict):
+                continue
+            title = strip_html(j.get("title") or j.get("jobTitle") or j.get("positionName") or "")
+            if not title:
+                continue
+
+            raw_comp = j.get("company")
+            if isinstance(raw_comp, dict):
+                comp = str(raw_comp.get("name") or j.get("companyName") or "Foundit Employer").strip() or "Foundit Employer"
+            else:
+                comp = str(raw_comp or j.get("companyName") or "Foundit Employer").strip() or "Foundit Employer"
+
+            loc_details = j.get("locationDetails")
+            if isinstance(loc_details, list) and loc_details and isinstance(loc_details[0], dict):
+                ld = loc_details[0]
+                loc_str = ", ".join(
+                    str(ld.get(k) or "").strip() for k in ("city", "state", "country") if str(ld.get(k) or "").strip()
+                )
+            else:
+                raw_loc = j.get("locations") or j.get("location") or j.get("jobLocation") or "India"
+                if isinstance(raw_loc, list):
+                    loc_str = ", ".join(str(x).strip() for x in raw_loc if str(x).strip())
+                else:
+                    loc_str = str(raw_loc).strip()
+            if not loc_str:
+                loc_str = "India"
+
+            salary_min = j.get("salaryMinInr")
+            salary_max = j.get("salaryMaxInr")
+            if salary_min is None and isinstance(j.get("salaryMinLpa"), (int, float)):
+                salary_min = float(j["salaryMinLpa"]) * 100000.0
+            if salary_max is None and isinstance(j.get("salaryMaxLpa"), (int, float)):
+                salary_max = float(j["salaryMaxLpa"]) * 100000.0
+
+            raw_skills = j.get("skills") or []
+            if isinstance(raw_skills, list):
+                skills_list = [str(s).strip() for s in raw_skills if str(s).strip()]
+            else:
+                skills_list = [str(raw_skills).strip()] if str(raw_skills).strip() else []
+
+            raw_desc = j.get("description") or j.get("descriptionHtml") or j.get("jobDescription") or ""
+            desc = strip_html(str(raw_desc)) if raw_desc else f"{title} at {comp} ({loc_str})"
+            if skills_list and "skills:" not in desc.lower():
+                desc = f"{desc}\n\nSkills: {', '.join(skills_list)}"
+
+            posted_raw = (
+                j.get("postedAt")
+                or j.get("createdAt")
+                or j.get("updatedAt")
+                or j.get("postedDate")
+                or j.get("scrapedAt")
+            )
+            items.append(
+                {
+                    "company": comp,
+                    "domain": "",
+                    "source_name": "Foundit",
+                    "source_type": "API",
+                    "title": title[:180],
+                    "location": _normalize_location(loc_str),
+                    "is_remote": bool(j.get("remote")) or "remote" in f"{title} {loc_str}".lower(),
+                    "salary_min": salary_min,
+                    "salary_max": salary_max,
+                    "source_url": j.get("applyUrl") or j.get("url") or j.get("jobUrl") or j.get("link") or "",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(posted_raw),
+                }
+            )
+        logger.info(f"Foundit Apify run={run_id} status={status_val} fetched={len(items)} items")
+        return items[:safe_max]
+    except Exception as exc:
+        logger.warning(f"Apify Foundit fetch error: {exc}")
+        return []
 
 
 async def fetch_apify_actor_jobs(
@@ -762,12 +1052,25 @@ async def fetch_apify_actor_jobs(
     items: List[Dict[str, Any]] = []
     actor_slug = actor_id.replace("/", "~")
     url = f"https://api.apify.com/v2/acts/{actor_slug}/run-sync-get-dataset-items"
+    payload: Dict[str, Any] = {
+        "keyword": query,
+        "query": query,
+        "search": query,
+        "location": "India",
+        "country": "India",
+        "maxItems": 100,
+    }
+    if source_name == "Foundit":
+        from urllib.parse import quote_plus
+
+        encoded_q = quote_plus(query or "Software Engineer")
+        payload["searchUrls"] = [f"https://www.foundit.in/srp/results?query={encoded_q}&locations=India"]
     try:
         resp = await client.post(
             url,
-            params={"token": api_token, "timeout": 25, "memory": 512},
-            json={"keyword": query, "query": query, "search": query, "location": "India", "country": "India", "maxItems": 25},
-            timeout=28.0,
+            params={"token": api_token, "timeout": 55, "memory": 512},
+            json=payload,
+            timeout=60.0,
         )
         if resp.status_code not in (200, 201):
             logger.warning(f"Apify {source_name} ({actor_slug}) returned {resp.status_code}")
@@ -825,6 +1128,8 @@ ATS_BOARD_URLS: Dict[str, List[str]] = {
     ],
     "Manatal": [
         "https://endowus.careers-page.com",
+        "https://syfe.careers-page.com",
+        "https://komforce.careers-page.com",
     ],
     "PCRecruiter": [],
     "RecruitBPM": [],
@@ -838,11 +1143,21 @@ ATS_BOARD_URLS: Dict[str, List[str]] = {
     "CATS": [
         "https://cbsinfosys.catsone.com/careers",
     ],
-    "Recruiterbox": [],
+    "Recruiterbox": [
+        "https://exotel.hire.trakstar.com",
+        "https://bookmyshow.hire.trakstar.com",
+        "https://hackerearth.hire.trakstar.com",
+        "https://loginext.hire.trakstar.com",
+        "https://egov.hire.trakstar.com",
+    ],
     "Placement Partner": [],
     "TargetRecruit": [],
     "Zoho Recruit": [
         "https://indiamarketentry.zohorecruit.in/jobs/Careers",
+        "https://moneyforward.zohorecruit.in/jobs/Careers",
+        "https://jgc.zohorecruit.in/jobs/Careers",
+        "https://snsin.zohorecruit.in/jobs/Careers",
+        "https://lendahandindia.zohorecruit.in/jobs/Careers",
     ],
 }
 
@@ -954,6 +1269,180 @@ async def fetch_ats_boards_india(client: httpx.AsyncClient) -> List[Dict[str, An
     return collected
 
 
+async def _fetch_single_ashby_board(client: httpx.AsyncClient, board: str) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.get(f"https://api.ashbyhq.com/posting-api/job-board/{board}")
+        if resp.status_code != 200:
+            return []
+        jobs = resp.json().get("jobs", [])
+        if not isinstance(jobs, list):
+            return []
+        for j in jobs:
+            loc = j.get("location") or ""
+            sec_locs = " ".join(
+                (sl.get("location") or "") for sl in (j.get("secondaryLocations") or []) if isinstance(sl, dict)
+            )
+            full_loc = f"{loc} {sec_locs}".strip()
+            title = j.get("title") or "Engineer"
+            desc = strip_html(j.get("descriptionPlain") or j.get("descriptionHtml") or title)
+            if not is_india_job(full_loc, title, desc):
+                continue
+            items.append(
+                {
+                    "company": board.capitalize(),
+                    "domain": f"{board}.com",
+                    "source_name": "Ashby ATS",
+                    "source_type": "FEED",
+                    "title": title[:180],
+                    "location": _normalize_location(loc or "India"),
+                    "is_remote": bool(j.get("isRemote")) or "remote" in full_loc.lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "source_url": j.get("jobUrl") or f"https://jobs.ashbyhq.com/{board}",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("publishedAt")),
+                }
+            )
+            if len(items) >= 500:
+                break
+    except Exception as exc:
+        logger.debug(f"Ashby board {board} skipped: {exc}")
+    return items
+
+
+async def fetch_ashby_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public Ashby company job boards."""
+    batches = await asyncio.gather(
+        *[_fetch_single_ashby_board(client, b) for b in ASHBY_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def _fetch_single_smartrecruiters_board(
+    client: httpx.AsyncClient,
+    company_slug: str,
+    max_pages: int = 10,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    try:
+        for page in range(max_pages):
+            offset = page * 100
+            resp = await client.get(
+                f"https://api.smartrecruiters.com/v1/companies/{company_slug}/postings",
+                params={"limit": 100, "offset": offset},
+            )
+            if resp.status_code != 200:
+                break
+            data = resp.json()
+            postings = data.get("content", [])
+            if not isinstance(postings, list) or not postings:
+                break
+            for j in postings:
+                loc_obj = j.get("location") or {}
+                country = (loc_obj.get("country") or "").lower()
+                city = loc_obj.get("city") or ""
+                region = loc_obj.get("region") or ""
+                loc = ", ".join(p for p in (city, region, "India" if country == "in" else country.upper()) if p)
+                title = j.get("name") or "Role"
+                if country != "in" and not is_india_job(loc, title, ""):
+                    continue
+                comp_name = (j.get("company") or {}).get("name") or company_slug
+                post_id = j.get("id") or ""
+                items.append(
+                    {
+                        "company": comp_name,
+                        "domain": "",
+                        "source_name": "SmartRecruiters ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": _normalize_location(loc or "India"),
+                        "is_remote": bool(loc_obj.get("remote")) or "remote" in f"{title} {loc}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": f"https://jobs.smartrecruiters.com/{company_slug}/{post_id}" if post_id else f"https://jobs.smartrecruiters.com/{company_slug}",
+                        "description": f"{title} at {comp_name} ({loc or 'India'}) — sourced from SmartRecruiters ATS.",
+                        "posted_at": parse_posted_at(j.get("releasedDate")),
+                    }
+                )
+            if len(postings) < 100 or len(items) >= 1000:
+                break
+    except Exception as exc:
+        logger.debug(f"SmartRecruiters board {company_slug} skipped: {exc}")
+    return items[:1000]
+
+
+async def fetch_smartrecruiters_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public SmartRecruiters enterprise ATS feeds."""
+    batches = await asyncio.gather(
+        *[_fetch_single_smartrecruiters_board(client, s) for s in SMARTRECRUITERS_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def _fetch_single_workable_board(client: httpx.AsyncClient, slug: str) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.get(f"https://apply.workable.com/api/v1/widget/accounts/{slug}")
+        if resp.status_code != 200:
+            return []
+        jobs = resp.json().get("jobs", [])
+        if not isinstance(jobs, list):
+            return []
+        for j in jobs:
+            country = j.get("country") or ""
+            city = j.get("city") or ""
+            state = j.get("state") or ""
+            loc = ", ".join(p for p in (city, state, country) if p)
+            title = j.get("title") or "Engineer"
+            if country.lower() != "india" and not is_india_job(loc, title, ""):
+                continue
+            items.append(
+                {
+                    "company": slug.replace("-", " ").title(),
+                    "domain": "",
+                    "source_name": "Workable ATS",
+                    "source_type": "FEED",
+                    "title": title[:180],
+                    "location": _normalize_location(loc or "India"),
+                    "is_remote": bool(j.get("telecommuting")) or "remote" in f"{title} {loc}".lower(),
+                    "salary_min": None,
+                    "salary_max": None,
+                    "source_url": j.get("url") or f"https://apply.workable.com/{slug}/",
+                    "description": f"{title} ({loc or 'India'}) — sourced from Workable ATS.",
+                    "posted_at": parse_posted_at(j.get("published_on")),
+                }
+            )
+            if len(items) >= 500:
+                break
+    except Exception as exc:
+        logger.debug(f"Workable board {slug} skipped: {exc}")
+    return items
+
+
+async def fetch_workable_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public Workable company job boards."""
+    batches = await asyncio.gather(
+        *[_fetch_single_workable_board(client, s) for s in WORKABLE_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
@@ -961,27 +1450,25 @@ async def collect_all_india_jobs(
     adzuna_app_key: str = "",
     jooble_key: str = "",
     apify_token: str = "",
+    page_start: int = 1,
+    include_static_boards: bool = True,
+    foundit_queries: Optional[List[str]] = None,
+    foundit_all_jobs: bool = True,
+    foundit_skip_ids: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Concurrently collect and normalize India-only jobs across configured providers."""
-    async with httpx.AsyncClient(timeout=20.0, follow_redirects=True) as client:
-        tasks = [
-            fetch_greenhouse_india(client),
-            fetch_lever_india(client),
-            fetch_india_remote_boards(client, query),
-            fetch_jsearch_india(client, query, jsearch_key),
-            fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
-            fetch_jooble_india(client, query, jooble_key),
-            fetch_freshersworld_india(client, query),
-            fetch_wellfound_india(client, query),
-            fetch_ats_boards_india(client),
-        ]
-        if apify_token:
-            for actor_id, src_name in APIFY_ACTORS:
-                tasks.append(fetch_apify_actor_jobs(client, actor_id, src_name, apify_token, query))
-        results = await asyncio.gather(*tasks, return_exceptions=True)
-
-    collected: List[Dict[str, Any]] = []
-    for batch in results:
-        if isinstance(batch, list):
-            collected.extend(batch)
-    return collected
+    """Collect India-only jobs exclusively from Foundit (via JSearch Foundit query, or Apify if credited)."""
+    if not jsearch_key:
+        return []
+    async with httpx.AsyncClient(timeout=35.0, follow_redirects=True) as client:
+        raw_items = await fetch_jsearch_india(client, f"{query or 'Software Engineer'} Foundit", jsearch_key)
+    foundit_items: List[Dict[str, Any]] = []
+    for item in raw_items:
+        src_low = (item.get("source_name") or "").lower()
+        url_low = (item.get("source_url") or "").lower()
+        if "foundit" in src_low or "foundit.in" in url_low:
+            item["source_name"] = "Foundit"
+            foundit_items.append(item)
+    logger.info(
+        f"Sync batch '{query}' (Foundit-only via JSearch) fetched: {len(foundit_items)} Foundit of {len(raw_items)} JSearch items"
+    )
+    return foundit_items

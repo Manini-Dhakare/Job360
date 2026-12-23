@@ -120,6 +120,15 @@ export default function ExplorePage() {
     otherIds: Set<string>;
   }> | null>(null);
   const searchReqIdRef = useRef(0);
+  const syncRefreshTimersRef = useRef<ReturnType<typeof setTimeout>[]>([]);
+  const [syncRefreshTick, setSyncRefreshTick] = useState(0);
+
+  const clearSyncRefreshTimers = () => {
+    for (const timer of syncRefreshTimersRef.current) {
+      clearTimeout(timer);
+    }
+    syncRefreshTimersRef.current = [];
+  };
 
   const loadAppliedJobIds = () => {
     const promise = (async () => {
@@ -192,16 +201,20 @@ export default function ExplorePage() {
       document.removeEventListener("visibilitychange", handleReturnToTab);
       window.removeEventListener("focus", handleWindowFocus);
       window.removeEventListener("keydown", handleEscapeKey);
+      clearSyncRefreshTimers();
     };
   }, []);
 
   const fetchJobs = async (
     overrideQuery?: string,
     overrideLocation?: string,
-    overridePage?: number
+    overridePage?: number,
+    silent: boolean = false
   ) => {
     const reqId = ++searchReqIdRef.current;
-    setLoading(true);
+    if (!silent) {
+      setLoading(true);
+    }
     try {
       const q = overrideQuery !== undefined ? overrideQuery : query;
       const loc = overrideLocation !== undefined ? overrideLocation : location;
@@ -233,8 +246,12 @@ export default function ExplorePage() {
       setTrackMessage((prev) => (prev?.isError ? null : prev));
     } catch (err: unknown) {
       if (reqId !== searchReqIdRef.current) return;
-      setJobs([]);
-      setSelected(null);
+      if (!silent) {
+        setJobs([]);
+        setTotalJobs(0);
+        setTotalPages(1);
+        setSelected(null);
+      }
       const axiosErr = err as {
         response?: {
           status?: number;
@@ -278,6 +295,11 @@ export default function ExplorePage() {
     fetchJobs(undefined, undefined, 1);
   }, [sortBy, remoteOnly, sourceFilter, myRolesOnly]);
 
+  useEffect(() => {
+    if (syncRefreshTick === 0) return;
+    fetchJobs(undefined, undefined, undefined, true);
+  }, [syncRefreshTick]);
+
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     setPage(1);
@@ -301,14 +323,22 @@ export default function ExplorePage() {
       const inserted = res.data?.data?.inserted ?? 0;
       const started = Boolean(res.data?.data?.started);
       await fetchJobs();
+      clearSyncRefreshTimers();
+      if (started) {
+        for (const delayMs of [10000, 22000, 38000]) {
+          syncRefreshTimersRef.current.push(
+            setTimeout(() => setSyncRefreshTick((n) => n + 1), delayMs)
+          );
+        }
+      }
       setTrackMessage({
         text: started
-          ? "Sync started in the background — refresh in a few seconds to see new jobs."
+          ? "Sync started in the background — results will auto-refresh over the next 40 seconds."
           : inserted > 0
             ? `Synced ${inserted} new India job${inserted === 1 ? "" : "s"} across portals.`
             : "India portals are up to date — no new duplicates added.",
       });
-      setTimeout(() => setTrackMessage(null), 4000);
+      setTimeout(() => setTrackMessage((prev) => (prev?.isError ? prev : null)), 6000);
     } catch {
       setTrackMessage({
         text: "Failed to sync live jobs. Make sure the backend server is running on port 8000.",
