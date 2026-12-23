@@ -269,7 +269,7 @@ export default function ExplorePage() {
         }
         return null;
       });
-    } catch {
+    } catch (err: unknown) {
       setJobs([]);
       setSelected(null);
       const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
@@ -1623,10 +1623,11 @@ export default function ExplorePage() {
               >
                 No
               </Button>
-            </div>
-          </Card>
-        </motion.div>
-      )}
+              </div>
+              </Card>
+            </motion.div>
+          </motion.div>
+        )}
       </AnimatePresence>
 
       {safetyReminderJob && (

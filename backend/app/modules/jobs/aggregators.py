@@ -1299,6 +1299,94 @@ async def fetch_apify_linkedin_jobs(
     return items
 
 
+async def fetch_searchapi_indeed_india(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str,
+    cities: Optional[List[str]] = None,
+    max_pages_per_city: int = 2,
+    max_requests: int = 6,
+) -> List[Dict[str, Any]]:
+    """Fetch India Indeed jobs via SearchApi.io with pagination, deduplication, and API usage tracking."""
+    if not api_key:
+        return []
+
+    target_cities = cities or ["Bengaluru, India", "Hyderabad, India", "Pune, India"]
+    results: List[Dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    requests_used = 0
+    total_fetched = 0
+    duplicates = 0
+
+    for city in target_cities:
+        for page in range(1, max_pages_per_city + 1):
+            if requests_used >= max_requests:
+                break
+            try:
+                requests_used += 1
+                resp = await client.get(
+                    "https://www.searchapi.io/api/v1/search",
+                    params={
+                        "engine": "indeed",
+                        "q": query,
+                        "location": city,
+                        "page": page,
+                        "api_key": api_key,
+                    },
+                )
+                if resp.status_code != 200:
+                    logger.warning(f"SearchApi Indeed HTTP {resp.status_code} for {query} @ {city} p{page}")
+                    break
+                payload = resp.json()
+                jobs = payload.get("jobs") or payload.get("organic_results") or []
+                if not jobs:
+                    break
+                total_fetched += len(jobs)
+                for item in jobs:
+                    title = (item.get("title") or "").strip()
+                    company = (item.get("company") or "Company").strip()
+                    loc = (item.get("location") or city).strip()
+                    link = (item.get("link") or item.get("apply_link") or item.get("url") or "").strip()
+                    if not title or not link:
+                        continue
+                    if link in seen_urls:
+                        duplicates += 1
+                        continue
+                    seen_urls.add(link)
+                    desc = (item.get("snippet") or item.get("description") or "").strip()
+                    is_rem = "remote" in f"{title} {loc}".lower()
+                    results.append(
+                        {
+                            "title": title,
+                            "company": company,
+                            "location": loc,
+                            "source_name": "Indeed",
+                            "source_url": link,
+                            "description": desc,
+                            "is_remote": is_rem,
+                            "salary_min": None,
+                            "salary_max": None,
+                            "min_yoe": 0,
+                            "posted_at": datetime.utcnow(),
+                            "content_hash": hashlib.sha256(
+                                f"{title.lower()}|{company.lower()}|{loc.lower()}".encode("utf-8")
+                            ).hexdigest(),
+                        }
+                    )
+                if len(jobs) < 10:
+                    break
+            except Exception as exc:
+                logger.warning(f"SearchApi Indeed error ({query} @ {city} p{page}): {exc}")
+                break
+        if requests_used >= max_requests:
+            break
+
+    logger.info(
+        f"SearchApi Indeed summary: query={query!r} fetched={total_fetched} unique={len(results)} duplicates={duplicates} requests={requests_used}"
+    )
+    return results
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
@@ -1312,6 +1400,7 @@ async def collect_all_india_jobs(
     apify_token: str = "",
     apify_naukri_actor_id: str = "",
     apify_linkedin_actor_id: str = "",
+    searchapi_key: str = "",
     include_global_remote: bool = True,
     include_static_sources: bool = True,
 ) -> List[Dict[str, Any]]:
@@ -1321,6 +1410,7 @@ async def collect_all_india_jobs(
             fetch_jsearch_india(client, query, jsearch_key),
             fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key),
             fetch_jooble_india(client, query, jooble_key),
+            fetch_searchapi_indeed_india(client, query, searchapi_key),
             fetch_careerjet_india(
                 client,
                 query,

@@ -16,6 +16,7 @@ class Settings(BaseSettings):
     LWD_API_BASE_URL: str = ""
     LWD_API_KEY: str = ""
     LWD_WEBHOOK_SECRET: str = ""
+    SEARCHAPI_KEY: str = ""
     AUTO_INIT_DB: bool = True
 
     # CORS & Frontend
