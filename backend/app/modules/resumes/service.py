@@ -505,19 +505,50 @@ def _extract_labeled_skills(text: str) -> List[str]:
     return extracted
 
 
-_ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
-    (canonical, re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"))
+_FAST_LOWER_TOKEN_RE = re.compile(r"[a-z0-9]+")
+_FAST_RAW_TOKEN_RE = re.compile(r"[A-Za-z0-9+#.]+")
+_IS_ALNUM_WORD_RE = re.compile(r"^[a-z0-9]+$")
+
+
+def _build_lower_pat_entry(canonical: str, needle: str, pat: re.Pattern[str], allow_plural_s: bool = False) -> Tuple[str, str, Optional[Tuple[str, ...]], re.Pattern[str]]:
+    if _IS_ALNUM_WORD_RE.match(needle):
+        tokens = (needle, f"{needle}s") if allow_plural_s else (needle,)
+        return (canonical, needle, tokens, pat)
+    return (canonical, needle, None, pat)
+
+
+_ALIAS_SEARCH_PATTERNS = tuple(
+    _build_lower_pat_entry(canonical, alias.lower(), re.compile(rf"(?<![a-z0-9]){re.escape(alias)}(?![a-z0-9])"))
     for alias, canonical in SKILL_ALIASES.items()
 )
-
-_CANONICAL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
-    (skill, _skill_regex(skill))
-    for skill in CANONICAL_SKILLS
+_ALIAS_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (canonical, pat) for canonical, _, _, pat in _ALIAS_SEARCH_PATTERNS
 )
 
-_CASE_SENSITIVE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
-    (cs_skill, re.compile(rf"(?<![A-Za-z0-9+#.]){re.escape(cs_skill)}(?![A-Za-z0-9+#.])"))
+
+def _canonical_needle(skill_name: str) -> Tuple[str, bool]:
+    low = skill_name.strip().lower()
+    if low.endswith("s") and len(low) >= 6 and low not in _NON_SINGULAR_S_SKILLS and not low.endswith(("ss", "us", "is", "js", "ts")):
+        return low[:-1], True
+    plural_opt = len(low) >= 4 and not low.endswith(("s", "x", "z", "#", "+"))
+    return low, plural_opt
+
+
+_CANONICAL_SEARCH_PATTERNS = tuple(
+    _build_lower_pat_entry(skill, needle, _skill_regex(skill), allow_plural_s=plural_opt)
+    for skill in CANONICAL_SKILLS
+    for needle, plural_opt in (_canonical_needle(skill),)
+)
+_CANONICAL_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (skill, pat) for skill, _, _, pat in _CANONICAL_SEARCH_PATTERNS
+)
+
+_CASE_SENSITIVE_SEARCH_PATTERNS: Tuple[Tuple[str, str, re.Pattern[str]], ...] = tuple(
+    (cs_skill, cs_skill, re.compile(rf"(?<![A-Za-z0-9+#.]){re.escape(cs_skill)}(?![A-Za-z0-9+#.])"))
     for cs_skill in CASE_SENSITIVE_SKILLS
+)
+_CASE_SENSITIVE_PATTERNS: Tuple[Tuple[str, re.Pattern[str]], ...] = tuple(
+    (cs_skill, pat) for cs_skill, _, pat in _CASE_SENSITIVE_SEARCH_PATTERNS
 )
 
 _PROSE_TOOL_CONTEXT_RE = re.compile(
@@ -582,28 +613,45 @@ def extract_skills_from_text(text: str) -> List[str]:
     """Deterministically extract canonical & domain-specific skills from resume or job text."""
     raw = text or ""
     lower = raw.lower()
+    lower_tokens = set(_FAST_LOWER_TOKEN_RE.findall(lower)) if lower else set()
     found: List[str] = []
     seen_low: Set[str] = set()
 
-    for canonical, pat in _ALIAS_PATTERNS:
+    for canonical, needle, req_tokens, pat in _ALIAS_SEARCH_PATTERNS:
+        if req_tokens is not None:
+            if not any(tok in lower_tokens for tok in req_tokens):
+                continue
+        elif needle not in lower:
+            continue
         if pat.search(lower):
             c_low = canonical.lower()
             if c_low not in seen_low:
                 found.append(canonical)
                 seen_low.add(c_low)
 
-    for skill, pat in _CANONICAL_PATTERNS:
+    for skill, needle, req_tokens, pat in _CANONICAL_SEARCH_PATTERNS:
+        if req_tokens is not None:
+            if not any(tok in lower_tokens for tok in req_tokens):
+                continue
+        elif needle not in lower:
+            continue
         if pat.search(lower):
             s_low = skill.lower()
             if s_low not in seen_low:
                 found.append(skill)
                 seen_low.add(s_low)
 
-    if _GO_LANG_RE.search(raw) and "go" not in seen_low:
+    raw_tokens: Optional[Set[str]] = None
+    if "Go" in raw or "C" in raw or "R" in raw:
+        raw_tokens = set(_FAST_RAW_TOKEN_RE.findall(raw))
+
+    if raw_tokens and "Go" in raw_tokens and _GO_LANG_RE.search(raw) and "go" not in seen_low:
         found.append("Go")
         seen_low.add("go")
 
-    for cs_skill, pat in _CASE_SENSITIVE_PATTERNS:
+    for cs_skill, needle, pat in _CASE_SENSITIVE_SEARCH_PATTERNS:
+        if not raw_tokens or needle not in raw_tokens:
+            continue
         if pat.search(raw):
             cs_low = cs_skill.lower()
             if cs_low not in seen_low:

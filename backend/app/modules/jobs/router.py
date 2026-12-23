@@ -57,11 +57,13 @@ async def search_jobs(
 async def sync_jobs(
     query: Optional[str] = Query(default=None),
     source: Optional[str] = Query(default=None),
+    scope: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
+    """Pull fresh India or Global Remote listings from ATS feeds & configured aggregator APIs."""
     from app.core.redis import check_rate_limit
+    from app.modules.jobs.service import _REMOTE_PORTAL_SYNC_SOURCES
 
     if not await check_rate_limit(f"jobs_sync:{current_user.user_id}", max_attempts=6, window_seconds=900):
         raise HTTPException(
@@ -69,15 +71,36 @@ async def sync_jobs(
             detail="Job sync rate limit reached. Please wait a few minutes before syncing again.",
         )
     src_low = (source or "").strip().lower()
-    if src_low in ("sulekha", "quikr", "quikrjobs") and not (query and query.strip()):
-        primary_query = "jobs"
+    scope_low = (scope or "").strip().lower()
+    is_remote_global = scope_low == "remote_global" or src_low in _REMOTE_PORTAL_SYNC_SOURCES
+
+    if is_remote_global:
+        primary_query = (query or "").strip()
         extra_queries: list[str] = []
+        sync_scope = "remote_global"
+    elif src_low in (
+        "sulekha",
+        "quikr",
+        "quikrjobs",
+        "manpowergroup",
+        "manpowergroup india",
+        "manpowergroup services india",
+    ) and not (query and query.strip()):
+        primary_query = "ManpowerGroup Services India" if "manpower" in src_low else "jobs"
+        extra_queries = []
+        sync_scope = "india"
     else:
         target_roles = await JobService.get_user_target_roles(db, current_user)
         primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
         extra_queries = [] if (query and query.strip()) else target_roles[1:]
+        sync_scope = "india"
+
     inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries, source_filter=source
+        db,
+        query=primary_query,
+        extra_queries=extra_queries,
+        source_filter=source,
+        scope=sync_scope,
     )
     return standard_success_response({"inserted": inserted})
 

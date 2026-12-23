@@ -15,12 +15,15 @@ from sqlalchemy import func, or_, select, update
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.ai.embeddings import embedding_engine
 from app.core.config import settings
 from app.modules.auth.models import User
 from app.modules.jobs.aggregators import (
     collect_all_india_jobs,
+    collect_all_remote_jobs,
     extract_required_yoe,
     is_india_job,
+    is_strictly_remote_job,
     strip_html,
 )
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
@@ -216,7 +219,7 @@ Security
         "source_type": "PARTNER",
         "title": "Full-Stack AI Engineer (React, FastAPI, PyTorch)",
         "location": "Hyderabad, India (Hybrid)",
-        "is_remote": True,
+        "is_remote": False,
         "min_yoe": 2,
         "salary_min": 2200000,
         "salary_max": 3500000,
@@ -312,7 +315,7 @@ Security
         "source_type": "PARTNER",
         "title": "Backend Engineer - Real-Time Logistics",
         "location": "Bengaluru, India (Hybrid)",
-        "is_remote": True,
+        "is_remote": False,
         "min_yoe": 2,
         "salary_min": 1900000,
         "salary_max": 3000000,
@@ -392,7 +395,7 @@ Security
         "source_type": "PARTNER",
         "title": "UI/UX Product Designer - Design Systems",
         "location": "Chennai, India (Hybrid)",
-        "is_remote": True,
+        "is_remote": False,
         "min_yoe": 2,
         "salary_min": 1500000,
         "salary_max": 2600000,
@@ -440,7 +443,7 @@ Security
         "source_type": "PARTNER",
         "title": "Digital Marketing & Performance Growth Specialist",
         "location": "Mumbai, India (Hybrid)",
-        "is_remote": True,
+        "is_remote": False,
         "min_yoe": 2,
         "salary_min": 900000,
         "salary_max": 1600000,
@@ -567,9 +570,11 @@ class _CachedJobSnapshot:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 1500
+_MAX_CANDIDATE_SCAN = 30000
 _SEARCH_CACHE_TTL = timedelta(minutes=3)
 _SEARCH_CACHE_MAX = 128
+_STRICT_REMOTE_CACHE: "OrderedDict[Tuple[str, bool], bool]" = OrderedDict()
+_STRICT_REMOTE_CACHE_MAX = 40000
 # Cache entry: (cached_at, auto_synced, mode, payload, page_memo)
 _SEARCH_RESULTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, int, str, List[Any], Dict[Tuple[int, int], List[dict]]]]" = OrderedDict()
 
@@ -679,6 +684,62 @@ def _materialize_page_items(items: List[Dict[str, Any]], saved_ids: set[str]) ->
     return out
 
 
+_PORTAL_SYNC_SOURCES = frozenset(
+    {
+        "sulekha",
+        "quikr",
+        "quikrjobs",
+        "manpowergroup",
+        "manpowergroup india",
+        "manpowergroup services india",
+    }
+)
+
+_GLOBAL_REMOTE_DISPLAY_NAMES = (
+    "Himalayas Remote",
+    "Jobicy Remote",
+    "We Work Remotely",
+    "Greenhouse Remote ATS",
+    "Arbeitnow Remote",
+    "RemoteOK",
+    "Working Nomads Remote",
+    "Remotive Remote",
+    "Adzuna Remote",
+    "Jobspresso",
+    "DailyRemote",
+    "Jobgether",
+    "NoDesk",
+)
+
+_TRUSTED_REMOTE_DISPLAY_NAMES = frozenset(
+    {
+        "Himalayas Remote",
+        "Jobicy Remote",
+        "We Work Remotely",
+        "RemoteOK",
+        "Working Nomads Remote",
+        "Remotive Remote",
+        "Jobspresso",
+        "DailyRemote",
+        "NoDesk",
+    }
+)
+
+_GLOBAL_REMOTE_ALIASES = frozenset(
+    {
+        "global remote",
+        "all remote",
+        "all global remote",
+        "remote only",
+        "remote_global",
+    }
+)
+
+_REMOTE_PORTAL_SYNC_SOURCES = _GLOBAL_REMOTE_ALIASES | frozenset(
+    name.lower() for name in _GLOBAL_REMOTE_DISPLAY_NAMES
+)
+
+
 class JobService:
     """Service layer for multi-portal & company career portal job aggregation."""
 
@@ -706,7 +767,8 @@ class JobService:
     ) -> int:
         """Run a throttled live fetch for a rare/new role or search query (15-min cooldown)."""
         src_low = (source_filter or "").strip().lower()
-        key = f"{src_low}:{(sync_query or 'software engineer').strip().lower()}"
+        default_q = "remote_global" if src_low in _REMOTE_PORTAL_SYNC_SOURCES else "software engineer"
+        key = f"{src_low}:{(sync_query or default_q).strip().lower()}"
         now = datetime.utcnow()
         last = _RECENT_SYNC_CACHE.get(key)
         if last and (now - last) < _SYNC_COOLDOWN:
@@ -715,7 +777,10 @@ class JobService:
             _RECENT_SYNC_CACHE.clear()
         _RECENT_SYNC_CACHE[key] = now
         return await JobService.sync_external_sources(
-            db, query=sync_query, source_filter=source_filter
+            db,
+            query=sync_query,
+            source_filter=source_filter,
+            scope="remote_global" if src_low in _REMOTE_PORTAL_SYNC_SOURCES else "india",
         )
 
     @staticmethod
@@ -769,78 +834,103 @@ class JobService:
         query: str = "Software Engineer",
         extra_queries: Optional[List[str]] = None,
         source_filter: Optional[str] = None,
+        scope: str = "india",
     ) -> int:
-        """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Sulekha, QuikrJobs, Adzuna India, and Jooble."""
+        """Fetch live India or Global Remote jobs across ATS feeds, remote boards, and configured APIs."""
         jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
         openweb_jsearch_key = (settings.OPENWEB_JSEARCH_API_KEY or os.getenv("OPENWEB_JSEARCH_API_KEY", "")).strip()
         adzuna_id = (settings.ADZUNA_APP_ID or os.getenv("ADZUNA_APP_ID", "")).strip()
         adzuna_key = (settings.ADZUNA_APP_KEY or os.getenv("ADZUNA_APP_KEY", "")).strip()
         jooble_key = (settings.JOOBLE_API_KEY or os.getenv("JOOBLE_API_KEY", "")).strip()
 
-        queries_to_run: List[str] = []
-        for q in [query, *(extra_queries or [])]:
-            clean = (q or "").strip()
-            if clean and clean.lower() not in {x.lower() for x in queries_to_run}:
-                queries_to_run.append(clean)
-        if not queries_to_run:
-            queries_to_run = ["Software Engineer"]
-
         src_low = (source_filter or "").strip().lower()
-        if src_low in ("sulekha", "quikr", "quikrjobs"):
-            selected_queries = queries_to_run[:1]
-        elif jsearch_key or openweb_jsearch_key or adzuna_id or jooble_key:
-            selected_queries = queries_to_run[:3]
-        else:
-            selected_queries = queries_to_run[:1]
+        scope_low = (scope or "india").strip().lower()
+        is_remote_global = scope_low == "remote_global" or src_low in _REMOTE_PORTAL_SYNC_SOURCES
 
-        if len(selected_queries) == 1:
+        if is_remote_global:
+            remote_q = (query or "").strip()
+            if remote_q.lower() in ("software engineer", "jobs", "remote", "global remote"):
+                remote_q = ""
             items_to_insert = list(
-                await collect_all_india_jobs(
-                    query=selected_queries[0],
-                    jsearch_key=jsearch_key,
-                    openweb_jsearch_key=openweb_jsearch_key,
+                await collect_all_remote_jobs(
+                    query=remote_q,
                     adzuna_app_id=adzuna_id,
                     adzuna_app_key=adzuna_key,
-                    jooble_key=jooble_key,
-                    include_static_feeds=True,
-                    include_openweb_portals=True,
                     source_filter=source_filter,
                 )
             )
         else:
-            batches = await asyncio.gather(
-                *(
-                    collect_all_india_jobs(
-                        query=q,
+            queries_to_run: List[str] = []
+            for q in [query, *(extra_queries or [])]:
+                clean = (q or "").strip()
+                if clean and clean.lower() not in {x.lower() for x in queries_to_run}:
+                    queries_to_run.append(clean)
+            if not queries_to_run:
+                queries_to_run = ["Software Engineer"]
+
+            if src_low in _PORTAL_SYNC_SOURCES:
+                selected_queries = queries_to_run[:1]
+            elif jsearch_key or openweb_jsearch_key or adzuna_id or jooble_key:
+                selected_queries = queries_to_run[:3]
+            else:
+                selected_queries = queries_to_run[:1]
+
+            if len(selected_queries) == 1:
+                items_to_insert = list(
+                    await collect_all_india_jobs(
+                        query=selected_queries[0],
                         jsearch_key=jsearch_key,
                         openweb_jsearch_key=openweb_jsearch_key,
                         adzuna_app_id=adzuna_id,
                         adzuna_app_key=adzuna_key,
                         jooble_key=jooble_key,
-                        include_static_feeds=(idx == 0),
-                        include_openweb_portals=(idx == 0),
+                        include_static_feeds=True,
+                        include_openweb_portals=True,
                         source_filter=source_filter,
                     )
-                    for idx, q in enumerate(selected_queries)
-                ),
-                return_exceptions=True,
-            )
-            items_to_insert = []
-            for batch in batches:
-                if isinstance(batch, list):
-                    items_to_insert.extend(batch)
+                )
+            else:
+                batches = await asyncio.gather(
+                    *(
+                        collect_all_india_jobs(
+                            query=q,
+                            jsearch_key=jsearch_key,
+                            openweb_jsearch_key=openweb_jsearch_key,
+                            adzuna_app_id=adzuna_id,
+                            adzuna_app_key=adzuna_key,
+                            jooble_key=jooble_key,
+                            include_static_feeds=(idx == 0),
+                            include_openweb_portals=(idx == 0),
+                            source_filter=source_filter,
+                        )
+                        for idx, q in enumerate(selected_queries)
+                    ),
+                    return_exceptions=True,
+                )
+                items_to_insert = []
+                for batch in batches:
+                    if isinstance(batch, list):
+                        items_to_insert.extend(batch)
 
-        inserted = 0
+        # Deduplicate & validate candidates before DB roundtrips
+        candidates: List[Tuple[str, Dict[str, Any], str, str, str, str, int]] = []
         seen_hashes: set[str] = set()
         for item in items_to_insert:
             loc = (item.get("location") or "").strip()
             title = (item.get("title") or "").strip()
             desc = item.get("description") or ""
-            if not title or not is_india_job(loc, title, desc):
+            source_raw = (item.get("source_name") or "API").strip()[:100] or "API"
+            if not title:
                 continue
+            if is_remote_global:
+                trusted_board = source_raw in _TRUSTED_REMOTE_DISPLAY_NAMES
+                if not is_strictly_remote_job(title, loc, desc, trusted_remote_board=trusted_board):
+                    continue
+            else:
+                if not is_india_job(loc, title, desc):
+                    continue
 
             company_raw = (item.get("company") or "Company").strip()[:255] or "Company"
-            source_raw = (item.get("source_name") or "API").strip()[:100] or "API"
             raw_yoe = item.get("min_yoe")
             resolved_yoe = (
                 max(0, min(20, int(raw_yoe)))
@@ -851,9 +941,34 @@ class JobService:
             if d_hash in seen_hashes:
                 continue
             seen_hashes.add(d_hash)
+            if is_remote_global:
+                trusted_board = source_raw in _TRUSTED_REMOTE_DISPLAY_NAMES
+                if len(_STRICT_REMOTE_CACHE) >= _STRICT_REMOTE_CACHE_MAX:
+                    _STRICT_REMOTE_CACHE.popitem(last=False)
+                _STRICT_REMOTE_CACHE[(d_hash, trusted_board)] = True
+            candidates.append((d_hash, item, loc, title, desc, company_raw, resolved_yoe))
 
-            dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
-            existing_job = dup.scalar_one_or_none()
+        if not candidates:
+            await JobService.expire_stale_jobs(db, days=90)
+            return 0
+
+        # Batch fetch existing hashes, companies, and sources for O(N) fast bulk ingestion
+        existing_by_hash: Dict[str, Job] = {}
+        all_hashes = [c[0] for c in candidates]
+        for idx in range(0, len(all_hashes), 400):
+            chunk = all_hashes[idx : idx + 400]
+            res = await db.execute(select(Job).where(Job.deduplication_hash.in_(chunk)))
+            for row in res.scalars().all():
+                existing_by_hash[row.deduplication_hash] = row
+
+        needed_companies: Dict[str, str] = {}
+        needed_sources: Dict[str, str] = {}
+        to_insert: List[Tuple[str, Dict[str, Any], str, str, str, str, str, int]] = []
+        now_utc = datetime.utcnow()
+        updated_existing = False
+
+        for d_hash, item, loc, title, desc, company_raw, resolved_yoe in candidates:
+            existing_job = existing_by_hash.get(d_hash)
             if existing_job is not None:
                 changed = False
                 if desc and len(desc) > len(existing_job.description or ""):
@@ -862,39 +977,92 @@ class JobService:
                 if existing_job.min_yoe != resolved_yoe:
                     existing_job.min_yoe = resolved_yoe
                     changed = True
+                if is_remote_global and not existing_job.is_remote:
+                    existing_job.is_remote = True
+                    changed = True
                 if changed:
-                    existing_job.synced_at = datetime.utcnow()
+                    existing_job.synced_at = now_utc
+                    updated_existing = True
                 continue
 
-            company = await _get_or_create_company(db, company_raw, (item.get("domain") or "")[:255])
-            source = await _get_or_create_source(db, source_raw, item.get("source_type", "API"))
+            source_raw = (item.get("source_name") or "API").strip()[:100] or "API"
+            needed_companies.setdefault(company_raw, (item.get("domain") or "")[:255])
+            needed_sources.setdefault(source_raw, item.get("source_type", "API"))
+            to_insert.append((d_hash, item, loc, title, desc, company_raw, source_raw, resolved_yoe))
+
+        company_map: Dict[str, Company] = {}
+        comp_names = list(needed_companies.keys())
+        for idx in range(0, len(comp_names), 400):
+            chunk = comp_names[idx : idx + 400]
+            res = await db.execute(select(Company).where(Company.name.in_(chunk)))
+            for comp in res.scalars().all():
+                company_map[comp.name] = comp
+
+        for cname, domain in needed_companies.items():
+            if cname not in company_map:
+                comp = Company(name=cname, domain=domain, industry="Technology")
+                db.add(comp)
+                company_map[cname] = comp
+
+        source_map: Dict[str, JobSource] = {}
+        src_names = list(needed_sources.keys())
+        for idx in range(0, len(src_names), 400):
+            chunk = src_names[idx : idx + 400]
+            res = await db.execute(select(JobSource).where(JobSource.source_name.in_(chunk)))
+            for src in res.scalars().all():
+                source_map[src.source_name] = src
+
+        for sname, stype in needed_sources.items():
+            if sname not in source_map:
+                src = JobSource(source_name=sname, source_type=stype, is_active=True)
+                db.add(src)
+                source_map[sname] = src
+
+        if to_insert:
+            await db.flush()
+
+        new_jobs: List[Job] = []
+        for d_hash, item, loc, title, desc, company_raw, source_raw, resolved_yoe in to_insert:
+            comp_obj = company_map[company_raw]
+            src_obj = source_map[source_raw]
+            is_rem_val = True if is_remote_global else bool(item.get("is_remote"))
+            new_jobs.append(
+                Job(
+                    company_id=comp_obj.company_id,
+                    source_id=src_obj.source_id,
+                    title=title[:255],
+                    company_name=company_raw,
+                    description=desc or title,
+                    location=loc[:255],
+                    is_remote=is_rem_val,
+                    min_yoe=resolved_yoe,
+                    salary_min=item.get("salary_min"),
+                    salary_max=item.get("salary_max"),
+                    source_url=(item.get("source_url") or "")[:1000],
+                    source_platform=source_raw,
+                    deduplication_hash=d_hash,
+                    status="ACTIVE",
+                    posted_at=item.get("posted_at") or now_utc,
+                    synced_at=now_utc,
+                )
+            )
+
+        inserted = 0
+        if new_jobs:
             try:
                 async with db.begin_nested():
-                    db.add(
-                        Job(
-                            company_id=company.company_id,
-                            source_id=source.source_id,
-                            title=title[:255],
-                            company_name=company_raw,
-                            description=desc or title,
-                            location=loc[:255],
-                            is_remote=bool(item.get("is_remote")),
-                            min_yoe=resolved_yoe,
-                            salary_min=item.get("salary_min"),
-                            salary_max=item.get("salary_max"),
-                            source_url=(item.get("source_url") or "")[:1000],
-                            source_platform=source_raw,
-                            deduplication_hash=d_hash,
-                            status="ACTIVE",
-                            posted_at=item.get("posted_at") or datetime.utcnow(),
-                            synced_at=datetime.utcnow(),
-                        )
-                    )
-                inserted += 1
+                    db.add_all(new_jobs)
+                inserted = len(new_jobs)
             except IntegrityError:
-                continue
+                for job_obj in new_jobs:
+                    try:
+                        async with db.begin_nested():
+                            db.add(job_obj)
+                        inserted += 1
+                    except IntegrityError:
+                        continue
 
-        if inserted or seen_hashes:
+        if inserted or updated_existing:
             await db.commit()
             _SEARCH_RESULTS_CACHE.clear()
         await JobService.expire_stale_jobs(db, days=90)
@@ -926,6 +1094,8 @@ class JobService:
             stmt = stmt.where(Job.created_by_user_id.is_(None))
         if remote is True:
             stmt = stmt.where(Job.is_remote.is_(True))
+        elif remote is False:
+            stmt = stmt.where(Job.is_remote.is_(False))
         if location and location.strip():
             loc_terms = [part.strip() for part in re.split(r"[,/]", location) if part.strip()]
             if loc_terms:
@@ -943,13 +1113,17 @@ class JobService:
                 )
             )
         if source_filter and source_filter.strip():
-            src_esc = _escape_like(source_filter.strip())
-            stmt = stmt.where(
-                or_(
-                    Job.source_platform.ilike(f"%{src_esc}%", escape="\\"),
-                    JobSource.source_name.ilike(f"%{src_esc}%", escape="\\"),
+            src_low = source_filter.strip().lower()
+            if src_low in _GLOBAL_REMOTE_ALIASES:
+                stmt = stmt.where(Job.is_remote.is_(True))
+            else:
+                src_esc = _escape_like(source_filter.strip())
+                stmt = stmt.where(
+                    or_(
+                        Job.source_platform.ilike(f"%{src_esc}%", escape="\\"),
+                        JobSource.source_name.ilike(f"%{src_esc}%", escape="\\"),
+                    )
                 )
-            )
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
         res = await db.execute(stmt)
         return res.all()
@@ -975,7 +1149,10 @@ class JobService:
         now = datetime.utcnow()
         if _LAST_EXPIRY_RUN is None or (now - _LAST_EXPIRY_RUN) >= timedelta(hours=1):
             _LAST_EXPIRY_RUN = now
-            await JobService.expire_stale_jobs(db, days=90)
+            try:
+                await JobService.expire_stale_jobs(db, days=90)
+            except Exception:
+                await db.rollback()
 
         await JobService.ensure_seed_jobs(db)
         profile, resume = await MatchingService.get_candidate_context(db, user)
@@ -987,6 +1164,9 @@ class JobService:
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
+        is_global_remote_filter = src_low in _REMOTE_PORTAL_SYNC_SOURCES
+        effective_india_only = False if is_global_remote_filter else bool(india_only)
+        effective_remote: Optional[bool] = True if is_global_remote_filter else (bool(remote) if remote is not None else None)
         min_score_val = float(min_score or 0.0)
         safe_page_size = max(1, min(100, page_size))
 
@@ -997,11 +1177,11 @@ class JobService:
             cat_fp,
             q_low,
             tuple(loc_terms),
-            bool(remote) if remote is not None else None,
+            effective_remote,
             src_low,
             min_score_val,
             sort_by,
-            bool(india_only),
+            effective_india_only,
             bool(match_roles),
             (effective_role_str or "").strip().lower(),
         )
@@ -1032,7 +1212,7 @@ class JobService:
                     "auto_synced": cached_auto_synced,
                 }
 
-            # Lazy recent-sort mode: only score & strip HTML for uncached page slices
+            # Lazy / hybrid slice mode: return pre-scored dicts directly, compute snapshots lazily on demand
             memo_slice = page_memo.get(slice_key)
             if memo_slice is None:
                 slice_snaps = cached_payload[start : start + safe_page_size]
@@ -1040,19 +1220,22 @@ class JobService:
                 def _score_recent_slice() -> List[dict]:
                     c_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
                     out_slice: List[dict] = []
-                    for snap in slice_snaps:
+                    for item in slice_snaps:
+                        if isinstance(item, dict):
+                            out_slice.append(item)
+                            continue
                         scores = compute_job_scores(
-                            snap.title,
-                            snap.description,
-                            snap.location,
-                            bool(snap.is_remote),
-                            snap.min_yoe,
+                            item.title,
+                            item.description,
+                            item.location,
+                            bool(item.is_remote),
+                            item.min_yoe,
                             profile,
                             resume,
                             use_neural=False,
                             candidate_context=c_ctx,
                         )
-                        out_slice.append(_build_base_job_item(snap, snap.company_name, snap.source_name, scores))
+                        out_slice.append(_build_base_job_item(item, item.company_name, item.source_name, scores))
                     return out_slice
 
                 memo_slice = await asyncio.to_thread(_score_recent_slice)
@@ -1068,38 +1251,72 @@ class JobService:
                 "auto_synced": cached_auto_synced,
             }
 
+        _exempt_role_sources = _PORTAL_SYNC_SOURCES | _REMOTE_PORTAL_SYNC_SOURCES
+        _global_remote_lower = {name.lower() for name in _GLOBAL_REMOTE_DISPLAY_NAMES}
+
         def _filter_rows(raw_rows):
             matched = []
             for job, company, source in raw_rows:
                 company_name = (company.name if company else None) or job.company_name or "Company"
                 source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
 
-                if india_only and not is_india_job(job.location or "", job.title, job.description):
+                if effective_india_only and not is_india_job(job.location or "", job.title, job.description):
                     continue
-                if match_roles and effective_role_str and not q_low and src_low not in ("sulekha", "quikr", "quikrjobs") and not matches_target_roles(job.title, job.description, effective_role_str):
+                if match_roles and effective_role_str and not q_low and src_low not in _exempt_role_sources and not matches_target_roles(job.title, job.description, effective_role_str):
                     continue
                 if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
                     continue
                 if loc_terms and not any(term in (job.location or "").lower() for term in loc_terms):
                     continue
-                if remote is True and not job.is_remote:
+                if effective_remote is True:
+                    if not job.is_remote:
+                        continue
+                    is_trusted = source_name in _TRUSTED_REMOTE_DISPLAY_NAMES
+                    cache_rem_key = (job.deduplication_hash, is_trusted)
+                    is_strict = _STRICT_REMOTE_CACHE.get(cache_rem_key)
+                    if is_strict is None:
+                        is_strict = is_strictly_remote_job(
+                            job.title,
+                            job.location or "",
+                            job.description or "",
+                            trusted_remote_board=is_trusted,
+                        )
+                        if len(_STRICT_REMOTE_CACHE) >= _STRICT_REMOTE_CACHE_MAX:
+                            _STRICT_REMOTE_CACHE.popitem(last=False)
+                        _STRICT_REMOTE_CACHE[cache_rem_key] = is_strict
+                    if not is_strict:
+                        continue
+                elif effective_remote is False and job.is_remote:
                     continue
-                if src_low and src_low not in source_name.lower():
-                    continue
+                if src_low:
+                    if src_low in _GLOBAL_REMOTE_ALIASES:
+                        pass
+                    elif src_low not in source_name.lower():
+                        continue
                 matched.append((job, company_name, source_name))
             return matched
 
         rows = await JobService._fetch_candidate_rows(
-            db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+            db, location, effective_remote, query=query, source_filter=source_filter, user_id=user.user_id
         )
         filtered = _filter_rows(rows)
 
         auto_synced = 0
-        portal_specific_sync = src_low in ("sulekha", "quikr", "quikrjobs")
-        if auto_sync_if_low and len(filtered) < 5 and (not src_low or portal_specific_sync) and remote is not True and (q_low or effective_roles or portal_specific_sync):
-            sync_term = (query or "").strip() or ("jobs" if portal_specific_sync else effective_roles[0])
+        portal_specific_sync = src_low in _PORTAL_SYNC_SOURCES
+        remote_auto_sync = effective_remote is True and (not src_low or src_low in _REMOTE_PORTAL_SYNC_SOURCES)
+        if auto_sync_if_low and len(filtered) < 5 and (
+            (not src_low or portal_specific_sync) and effective_remote is not True and (q_low or effective_roles or portal_specific_sync)
+            or remote_auto_sync
+        ):
+            if remote_auto_sync:
+                sync_term = (query or "").strip()
+                sync_src = source_filter or "Global Remote"
+            else:
+                default_portal_term = "ManpowerGroup Services India" if "manpower" in src_low else "jobs"
+                sync_term = (query or "").strip() or (default_portal_term if portal_specific_sync else effective_roles[0])
+                sync_src = source_filter if portal_specific_sync else None
             auto_synced = await JobService._maybe_sync_on_demand(
-                db, sync_term, source_filter=source_filter if portal_specific_sync else None
+                db, sync_term, source_filter=sync_src
             )
             cat_fp = await _catalog_fingerprint(db)
             cache_key = (
@@ -1107,23 +1324,33 @@ class JobService:
                 cat_fp,
                 q_low,
                 tuple(loc_terms),
-                bool(remote) if remote is not None else None,
+                effective_remote,
                 src_low,
                 min_score_val,
                 sort_by,
-                bool(india_only),
+                effective_india_only,
                 bool(match_roles),
                 (effective_role_str or "").strip().lower(),
             )
             if auto_synced > 0:
                 rows = await JobService._fetch_candidate_rows(
-                    db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+                    db, location, effective_remote, query=query, source_filter=source_filter, user_id=user.user_id
                 )
                 filtered = _filter_rows(rows)
 
         snapshots = [_CachedJobSnapshot.from_orm(job, c_name, s_name) for job, c_name, s_name in filtered]
 
-        if sort_by == "recent" and min_score_val <= 0.0:
+        empty_candidate_baseline = (
+            min_score_val <= 0.0
+            and not profile
+            and not resume
+        ) or (
+            min_score_val <= 0.0
+            and (resume is None or not ((resume.raw_text or "").strip() or (resume.parsed_json or {}).get("skills")))
+            and (profile is None or (not (profile.skills or []) and not parse_target_roles(profile.target_role) and not (profile.location or "").strip()))
+        )
+
+        if (sort_by == "recent" and min_score_val <= 0.0) or (empty_candidate_baseline and sort_by != "ats_score"):
             snapshots.sort(
                 key=lambda snap: snap.posted_at_iso or "",
                 reverse=True,
@@ -1159,6 +1386,94 @@ class JobService:
             if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
                 _SEARCH_RESULTS_CACHE.popitem(last=False)
             _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "recent", snapshots, page_memo)
+
+            return {
+                "jobs": _materialize_page_items(scored_slice, saved_ids),
+                "total": total,
+                "page": safe_page,
+                "page_size": safe_page_size,
+                "total_pages": total_pages,
+                "target_roles": target_roles,
+                "auto_synced": auto_synced,
+            }
+
+        if len(snapshots) > 2000 and min_score_val <= 0.0:
+            def _score_hybrid_catalog() -> List[Any]:
+                c_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+                cand_terms = tuple(s.lower() for s in c_ctx.candidate_skills if len(s) >= 2)[:25]
+                ranked: List[Tuple[Tuple[int, int, float, str], _CachedJobSnapshot]] = []
+                for snap in snapshots:
+                    t_low = snap.title.lower()
+                    role_hit = 1 if (c_ctx.has_target_role and profile is not None and matches_target_roles(snap.title, "", profile.target_role)) else 0
+                    skill_hits = sum(1 for tok in cand_terms if tok in t_low) if cand_terms else 0
+                    if c_ctx.lexical_tokens is not None and hasattr(embedding_engine, "tokenize_lexical"):
+                        lex_tok, lex_norm = embedding_engine.tokenize_lexical(f"{snap.title}\n{snap.description[:2500]}")
+                        lex_sim = embedding_engine.lexical_cosine_tokens(
+                            c_ctx.lexical_tokens, c_ctx.lexical_norm, lex_tok, lex_norm
+                        )
+                    else:
+                        lex_sim = 0.0
+                    ranked.append(((role_hit, skill_hits, round(lex_sim, 4), snap.posted_at_iso or ""), snap))
+                ranked.sort(key=lambda pair: pair[0], reverse=True)
+                head_snaps = [pair[1] for pair in ranked[:800]]
+                tail_snaps = [pair[1] for pair in ranked[800:]]
+                head_scored: List[dict] = []
+                for snap in head_snaps:
+                    scores = compute_job_scores(
+                        snap.title,
+                        snap.description,
+                        snap.location,
+                        bool(snap.is_remote),
+                        snap.min_yoe,
+                        profile,
+                        resume,
+                        use_neural=False,
+                        candidate_context=c_ctx,
+                    )
+                    head_scored.append(_build_base_job_item(snap, snap.company_name, snap.source_name, scores))
+                if sort_by in ("ats_score", "resume_match", "cv_alignment"):
+                    head_scored.sort(
+                        key=lambda x: (x["resume_match_score"], x["best_match_score"], x["posted_at"] or ""),
+                        reverse=True,
+                    )
+                else:
+                    head_scored.sort(
+                        key=lambda x: (x["best_match_score"], x["resume_match_score"], x["posted_at"] or ""),
+                        reverse=True,
+                    )
+                return [*head_scored, *tail_snaps]
+
+            hybrid_payload = await asyncio.to_thread(_score_hybrid_catalog)
+            total = len(hybrid_payload)
+            total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+            safe_page = max(1, min(page, total_pages))
+            start = (safe_page - 1) * safe_page_size
+            slice_key = (start, safe_page_size)
+            slice_raw = hybrid_payload[start : start + safe_page_size]
+            scored_slice: List[dict] = []
+            need_ctx = any(not isinstance(it, dict) for it in slice_raw)
+            c_ctx_slice = build_candidate_match_context(profile, resume, precompute_lexical=True) if need_ctx else None
+            for it in slice_raw:
+                if isinstance(it, dict):
+                    scored_slice.append(it)
+                else:
+                    scores = compute_job_scores(
+                        it.title,
+                        it.description,
+                        it.location,
+                        bool(it.is_remote),
+                        it.min_yoe,
+                        profile,
+                        resume,
+                        use_neural=False,
+                        candidate_context=c_ctx_slice,
+                    )
+                    scored_slice.append(_build_base_job_item(it, it.company_name, it.source_name, scores))
+
+            page_memo_hybrid: Dict[Tuple[int, int], List[dict]] = {slice_key: scored_slice}
+            if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+                _SEARCH_RESULTS_CACHE.popitem(last=False)
+            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "hybrid", hybrid_payload, page_memo_hybrid)
 
             return {
                 "jobs": _materialize_page_items(scored_slice, saved_ids),

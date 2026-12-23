@@ -425,7 +425,7 @@ class _ParsedJobFeatures:
     lexical_norm: float = 0.0
 
 
-_MAX_PARSED_JOB_CACHE = 2500
+_MAX_PARSED_JOB_CACHE = 20000
 _PARSED_JOB_CACHE: "OrderedDict[str, _ParsedJobFeatures]" = OrderedDict()
 _PARSED_JOB_CACHE_LOCK = threading.Lock()
 

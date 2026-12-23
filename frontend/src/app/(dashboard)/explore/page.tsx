@@ -68,6 +68,23 @@ interface ExploreJob {
   missing_skills: string[];
 }
 
+const GLOBAL_REMOTE_SOURCES = new Set([
+  "Global Remote",
+  "Himalayas Remote",
+  "Jobicy Remote",
+  "We Work Remotely",
+  "Greenhouse Remote ATS",
+  "Arbeitnow Remote",
+  "RemoteOK",
+  "Working Nomads Remote",
+  "Remotive Remote",
+  "Adzuna Remote",
+  "Jobspresso",
+  "DailyRemote",
+  "Jobgether",
+  "NoDesk",
+]);
+
 function formatInrSalary(min?: number | null, max?: number | null): string | null {
   const fmt = (val: number) => {
     if (val >= 100000) return `₹${(val / 100000).toFixed(val % 100000 === 0 ? 0 : 1)}L`;
@@ -216,7 +233,13 @@ export default function ExplorePage() {
       if (q.trim()) params.query = q.trim();
       if (loc.trim()) params.location = loc.trim();
       if (sourceFilter) params.source = sourceFilter;
-      if (remoteOnly) params.remote = true;
+      const isGlobalRemotePortal = GLOBAL_REMOTE_SOURCES.has(sourceFilter);
+      if (remoteOnly || isGlobalRemotePortal) {
+        params.remote = true;
+        params.india_only = false;
+      } else {
+        params.remote = false;
+      }
 
       const res = await apiClient.get("/jobs/search", { params });
       const payload = res.data.data || {};
@@ -279,10 +302,17 @@ export default function ExplorePage() {
 
   const handleSyncLive = async () => {
     setSyncing(true);
+    const isRemoteSync =
+      GLOBAL_REMOTE_SOURCES.has(sourceFilter) || (remoteOnly && !sourceFilter);
     try {
       const syncParams: Record<string, string> = {};
       if (query.trim()) syncParams.query = query.trim();
-      if (sourceFilter) syncParams.source = sourceFilter;
+      if (isRemoteSync) {
+        syncParams.scope = "remote_global";
+        syncParams.source = sourceFilter || "Global Remote";
+      } else if (sourceFilter) {
+        syncParams.source = sourceFilter;
+      }
       const res = await apiClient.post("/jobs/sync", null, {
         params: Object.keys(syncParams).length > 0 ? syncParams : undefined,
       });
@@ -291,8 +321,8 @@ export default function ExplorePage() {
       setTrackMessage({
         text:
           inserted > 0
-            ? `Synced ${inserted} new India job${inserted === 1 ? "" : "s"} across portals.`
-            : "India portals are up to date — no new duplicates added.",
+            ? `Synced ${inserted} new ${isRemoteSync ? "remote" : "India"} job${inserted === 1 ? "" : "s"} across portals.`
+            : `${isRemoteSync ? "Remote" : "India"} portals are up to date — no new duplicates added.`,
       });
       setTimeout(() => setTrackMessage(null), 4000);
     } catch {
@@ -490,13 +520,19 @@ export default function ExplorePage() {
   };
 
   const visibleTargetRoles = targetRoles.filter((r) => !dismissedRoles.includes(r));
+  const isRemoteMode =
+    GLOBAL_REMOTE_SOURCES.has(sourceFilter) || (remoteOnly && !sourceFilter);
 
   return (
     <div className="space-y-6">
       <PageHeader
         title="Explore India Jobs"
-        badge={<Badge variant="indigo">{totalJobs} India Roles</Badge>}
-        description="India-only jobs aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, Adzuna, Jooble, Greenhouse & Lever with posting time and guided apply tracking."
+        badge={
+          <Badge variant="indigo">
+            {totalJobs} {isRemoteMode ? "Remote Roles" : "India Roles"}
+          </Badge>
+        }
+        description="India-only jobs & dedicated Global Remote portals aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, ManpowerGroup Services India, Adzuna, Jooble, Himalayas, Jobicy, We Work Remotely, RemoteOK, Arbeitnow & ATS feeds."
         actions={
           <Button
             variant="outline"
@@ -504,7 +540,13 @@ export default function ExplorePage() {
             loading={syncing}
           >
             <RefreshCw className={`w-4 h-4 ${syncing ? "hidden" : ""}`} />
-            {syncing ? "Syncing India Portals..." : "Sync Live India Jobs"}
+            {syncing
+              ? isRemoteMode
+                ? "Syncing Remote Portals..."
+                : "Syncing India Portals..."
+              : isRemoteMode
+              ? "Sync Live Remote Jobs"
+              : "Sync Live India Jobs"}
           </Button>
         }
       />
@@ -541,26 +583,58 @@ export default function ExplorePage() {
             <select
               value={sourceFilter}
               onChange={(e) => {
+                const prevWasGlobalRemote = GLOBAL_REMOTE_SOURCES.has(sourceFilter);
                 const nextSource = e.target.value;
                 setSourceFilter(nextSource);
-                if (nextSource === "Sulekha" || nextSource === "Quikr") {
+                if (GLOBAL_REMOTE_SOURCES.has(nextSource)) {
+                  setRemoteOnly(true);
                   setMyRolesOnly(false);
+                } else {
+                  if (prevWasGlobalRemote) {
+                    setRemoteOnly(false);
+                  }
+                  if (
+                    nextSource === "Sulekha" ||
+                    nextSource === "Quikr" ||
+                    nextSource === "ManpowerGroup"
+                  ) {
+                    setMyRolesOnly(false);
+                  }
                 }
               }}
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
-              <option value="">All India Portals</option>
-              <option value="Naukri">Naukri</option>
-              <option value="LinkedIn">LinkedIn India</option>
-              <option value="Indeed">Indeed India</option>
-              <option value="Foundit">Foundit</option>
-              <option value="Sulekha">Sulekha</option>
-              <option value="Quikr">QuikrJobs</option>
-              <option value="Adzuna">Adzuna India</option>
-              <option value="Jooble">Jooble India</option>
-              <option value="Greenhouse">Greenhouse ATS</option>
-              <option value="Lever">Lever ATS</option>
-              <option value="Company Career">Company Portals</option>
+              <optgroup label="All India Portals (Non Remote)">
+                <option value="">All India Portals</option>
+                <option value="Naukri">Naukri</option>
+                <option value="LinkedIn">LinkedIn India</option>
+                <option value="Indeed">Indeed India</option>
+                <option value="Foundit">Foundit</option>
+                <option value="Sulekha">Sulekha</option>
+                <option value="Quikr">QuikrJobs</option>
+                <option value="ManpowerGroup">ManpowerGroup Services India</option>
+                <option value="Adzuna">Adzuna India</option>
+                <option value="Jooble">Jooble India</option>
+                <option value="Greenhouse">Greenhouse ATS</option>
+                <option value="Lever">Lever ATS</option>
+                <option value="Company Career">Company Portals</option>
+              </optgroup>
+              <optgroup label="All Global Remote">
+                <option value="Global Remote">All Global Remote</option>
+                <option value="Himalayas Remote">Himalayas (Remote)</option>
+                <option value="Jobicy Remote">Jobicy (Remote)</option>
+                <option value="We Work Remotely">We Work Remotely</option>
+                <option value="Greenhouse Remote ATS">Greenhouse Remote ATS</option>
+                <option value="Arbeitnow Remote">Arbeitnow (Remote)</option>
+                <option value="RemoteOK">RemoteOK</option>
+                <option value="Working Nomads Remote">Working Nomads</option>
+                <option value="Remotive Remote">Remotive</option>
+                <option value="Adzuna Remote">Adzuna Global Remote</option>
+                <option value="Jobspresso">Jobspresso</option>
+                <option value="DailyRemote">DailyRemote</option>
+                <option value="Jobgether">Jobgether</option>
+                <option value="NoDesk">NoDesk</option>
+              </optgroup>
             </select>
           </div>
 
@@ -583,7 +657,18 @@ export default function ExplorePage() {
               <input
                 type="checkbox"
                 checked={remoteOnly}
-                onChange={(e) => setRemoteOnly(e.target.checked)}
+                onChange={(e) => {
+                  const nextRemote = e.target.checked;
+                  setRemoteOnly(nextRemote);
+                  if (nextRemote) {
+                    if (!GLOBAL_REMOTE_SOURCES.has(sourceFilter)) {
+                      setSourceFilter("Global Remote");
+                    }
+                    setMyRolesOnly(false);
+                  } else if (GLOBAL_REMOTE_SOURCES.has(sourceFilter)) {
+                    setSourceFilter("");
+                  }
+                }}
                 className="rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo"
               />
               Remote
@@ -707,7 +792,8 @@ export default function ExplorePage() {
               </>
             ) : (
               <span className="text-xs text-brand-muted">
-                Showing {jobs.length} of {totalJobs} matching India jobs
+                Showing {jobs.length} of {totalJobs} matching{" "}
+                {isRemoteMode ? "remote" : "India"} jobs
               </span>
             )}
           </div>

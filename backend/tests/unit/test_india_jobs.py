@@ -14,6 +14,7 @@ from app.modules.jobs.aggregators import (
     fetch_adzuna_india,
     fetch_jsearch_india,
     fetch_jooble_india,
+    fetch_manpowergroup_india,
     fetch_quikr_india,
     fetch_sulekha_india,
     is_india_job,
@@ -581,4 +582,191 @@ async def test_sulekha_and_quikr_openweb_fetchers_use_separate_key():
             )
             assert len(quikr_only) == 1
             assert quikr_only[0]["source_name"] == "QuikrJobs"
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_manpowergroup_services_india_fetcher_and_search():
+    seen_requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(
+            (
+                str(request.url.host),
+                str(request.url.path),
+                request.headers.get("x-api-key", ""),
+                request.headers.get("X-RapidAPI-Key", ""),
+                request.url.params.get("query", ""),
+                request.url.params.get("country", ""),
+            )
+        )
+        q = request.url.params.get("query", "").lower()
+        if "manpowergroup services india" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "mpg-1",
+                                "employer_name": "Manpowergroup Services India",
+                                "job_publisher": "Shine",
+                                "job_title": "Qa Project Lead",
+                                "job_city": "Hyderabad",
+                                "job_state": "TS",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.shine.com/jobs/qa-project-lead/manpowergroup-services-india/20053567",
+                                "job_description": "QA Project Lead in Hyderabad India",
+                                "job_posted_at_datetime_utc": "2026-12-22T08:00:00.000Z",
+                            },
+                            {
+                                "job_id": "mpg-2",
+                                "employer_name": "Manpowergroup Services India Private Limited",
+                                "job_publisher": "Jooble",
+                                "job_title": "Sales Promoter",
+                                "job_city": None,
+                                "job_state": None,
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://in.jooble.org/jdp/9149689625178987760",
+                                "job_description": "Sales Promoter across India",
+                                "job_posted_at_datetime_utc": "2026-12-22T09:00:00.000Z",
+                            },
+                            {
+                                "job_id": "unrelated-manpower",
+                                "employer_name": "Treasure Manpower Services",
+                                "job_publisher": "Glassdoor",
+                                "job_title": "HR Manager",
+                                "job_city": "Ghaziabad",
+                                "job_state": "UP",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.glassdoor.co.in/job/1",
+                                "job_description": "HR Manager UP India",
+                                "job_posted_at_datetime_utc": "2026-12-22T09:00:00.000Z",
+                            },
+                            {
+                                "job_id": "non-india-mpg",
+                                "employer_name": "ManpowerGroup",
+                                "job_publisher": "Indeed",
+                                "job_title": "US Recruiter",
+                                "job_city": "Chicago",
+                                "job_state": "IL",
+                                "job_country": "US",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.indeed.com/job/us",
+                                "job_description": "Chicago US only",
+                                "job_posted_at_datetime_utc": "2026-12-22T09:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        if "via manpowergroup" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "mpg-1",
+                                "employer_name": "Manpowergroup Services India",
+                                "job_publisher": "Shine",
+                                "job_title": "Qa Project Lead",
+                                "job_city": "Hyderabad",
+                                "job_state": "TS",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.shine.com/jobs/qa-project-lead/manpowergroup-services-india/20053567",
+                                "job_description": "QA Project Lead in Hyderabad India",
+                                "job_posted_at_datetime_utc": "2026-12-22T08:00:00.000Z",
+                            },
+                            {
+                                "job_id": "mpg-3",
+                                "employer_name": "ViHub",
+                                "job_publisher": "Jooble",
+                                "job_title": "Executive Jobs in ManpowerGroup - Chennai, Tamil Nadu, India",
+                                "job_city": "Chennai",
+                                "job_state": "TN",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://in.jooble.org/jdp/12345",
+                                "job_description": "Chennai India",
+                                "job_posted_at_datetime_utc": "2026-12-22T10:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(200, json={"data": {"jobs": []}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        mpg_jobs = await fetch_manpowergroup_india(client, "jobs", "openweb-key-only")
+
+    assert all(req[0] == "api.openwebninja.com" for req in seen_requests)
+    assert all(req[2] == "openweb-key-only" for req in seen_requests)
+    assert all(req[3] == "" for req in seen_requests)
+    assert all(req[5] == "in" for req in seen_requests)
+
+    # Keeps the 3 valid India ManpowerGroup listings, deduplicates mpg-1, drops US & unrelated firms
+    assert len(mpg_jobs) == 3
+    titles = {j["title"] for j in mpg_jobs}
+    assert titles == {
+        "Qa Project Lead",
+        "Sales Promoter",
+        "Executive Jobs in ManpowerGroup - Chennai, Tamil Nadu, India",
+    }
+    assert all(j["source_name"] == "ManpowerGroup India" for j in mpg_jobs)
+
+    # Live-only: zero hardcoded SEED_JOBS entries for ManpowerGroup India
+    assert sum(1 for item in SEED_JOBS if "manpower" in (item.get("source_name") or "").lower()) == 0
+
+    from app.modules.jobs.service import _SEARCH_RESULTS_CACHE
+    from app.modules.profiles.models import Profile
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="mpg@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                target_role="Software Engineer",
+                location="Hyderabad, India",
+                yoe=3.0,
+                skills=["Python"],
+            )
+        )
+        await db.commit()
+        with patch(
+            "app.modules.jobs.service.collect_all_india_jobs",
+            new=AsyncMock(return_value=mpg_jobs),
+        ):
+            inserted = await JobService.sync_external_sources(
+                db, query="ManpowerGroup Services India", source_filter="ManpowerGroup"
+            )
+            assert inserted == 3
+
+        filtered = await JobService.search_jobs(
+            db, user=user, source_filter="ManpowerGroup", match_roles=True
+        )
+        assert len(filtered) == 3
+        assert all(item["source_name"] == "ManpowerGroup India" for item in filtered)
+
+        mocked_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch("app.modules.jobs.aggregators.httpx.AsyncClient", return_value=mocked_http):
+            routed = await collect_all_india_jobs(
+                query="jobs",
+                openweb_jsearch_key="openweb-key-only",
+                source_filter="ManpowerGroup",
+            )
+            assert len(routed) == 3
+            assert all(item["source_name"] == "ManpowerGroup India" for item in routed)
     await engine.dispose()
