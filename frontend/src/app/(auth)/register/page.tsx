@@ -49,6 +49,8 @@ export default function RegisterPage() {
 
   const [showPasswordPopup, setShowPasswordPopup] = useState(false);
   const [showPolicyModal, setShowPolicyModal] = useState(false);
+  const [acceptedPrivacyPolicy, setAcceptedPrivacyPolicy] = useState(false);
+  const [employerDiscoverable, setEmployerDiscoverable] = useState(false);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();

@@ -1,6 +1,7 @@
 "use client";
 
 import React, { useState } from "react";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CheckCircle2,
@@ -93,6 +94,7 @@ const RESUME_SKILL_TO_TRACK: Record<string, string> = {
 };
 
 export default function ResumesPage() {
+  const router = useRouter();
   const setResumeAtsScore = useUserStore((s) => s.setResumeAtsScore);
 
   const [stage, setStage] = useState<BuilderStage>("landing");

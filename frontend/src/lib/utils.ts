@@ -118,3 +118,18 @@ export function isValidEmail(value: string): boolean {
   const tld = labels[labels.length - 1];
   return /^[a-zA-Z]{2,}$/.test(tld);
 }
+
+/**
+ * Validate redirect paths to allow only safe same-origin relative routes (blocks //evil and external URLs).
+ */
+export function sanitizeNextPath(raw?: string | null, fallback: string = "/explore"): string {
+  if (!raw) return fallback;
+  const trimmed = raw.trim();
+  if (!trimmed.startsWith("/") || trimmed.startsWith("//") || trimmed.startsWith("/\\")) {
+    return fallback;
+  }
+  if (/[\r\n\x00]/.test(trimmed)) {
+    return fallback;
+  }
+  return trimmed;
+}
