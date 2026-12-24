@@ -40,6 +40,8 @@ class CandidatePrivacy(Base):
     notice_period_days = Column(Integer, default=0, nullable=False)  # 0 = Immediate Joiner
     discoverable_by_employers = Column(Boolean, default=False, nullable=False)
     visibility_consent_given = Column(Boolean, default=False, nullable=False)
+    allow_resume_view = Column(Boolean, default=True, nullable=False)
+    allow_contact_unlock = Column(Boolean, default=False, nullable=False)
     opted_out_at = Column(DateTime, nullable=True)
     authorized_company_ids = Column(JSONType(), default=list, nullable=False)
     updated_at = Column(DateTime, default=datetime.utcnow, onupdate=datetime.utcnow, nullable=False)

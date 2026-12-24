@@ -183,6 +183,14 @@ class ProfileService:
 
         if "employer_discoverable" in data and data["employer_discoverable"] is not None:
             profile.employer_discoverable = bool(data["employer_discoverable"])
+            from app.modules.lwd.service import sync_candidate_privacy_consent
+
+            await sync_candidate_privacy_consent(
+                db,
+                user.user_id,
+                profile.employer_discoverable,
+                mark_opt_out=not profile.employer_discoverable,
+            )
 
         profile.updated_at = datetime.utcnow()
         await db.commit()

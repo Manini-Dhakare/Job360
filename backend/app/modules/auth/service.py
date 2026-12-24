@@ -107,6 +107,10 @@ class AuthService:
             idempotency_key=f"signup_bonus_{user.user_id}",
         )
         db.add_all([profile, credit, tx])
+        if profile.employer_discoverable:
+            from app.modules.lwd.service import sync_candidate_privacy_consent
+
+            await sync_candidate_privacy_consent(db, user.user_id, True)
         await db.commit()
         await db.refresh(user)
 

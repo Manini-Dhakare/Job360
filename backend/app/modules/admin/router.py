@@ -1930,9 +1930,11 @@ async def update_student_privacy(
         priv.opted_out_at = datetime.utcnow()
         priv.discoverable_by_employers = False
         priv.visibility_consent_given = False
+        priv.allow_contact_unlock = False
     elif payload.visibility_consent_given is not None and priv.opted_out_at is None:
         priv.visibility_consent_given = payload.visibility_consent_given
         priv.discoverable_by_employers = payload.visibility_consent_given
+        priv.allow_contact_unlock = payload.visibility_consent_given
 
     await db.commit()
     await db.refresh(priv)

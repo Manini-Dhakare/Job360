@@ -90,7 +90,11 @@ async def fetch_eligible_candidates(
                 consent=LwdConsentPayload(
                     discoverableInLwd=privacy.discoverable_by_employers if privacy else True,
                     allowResumeView=privacy.allow_resume_view if privacy else True,
-                    allowContactUnlock=privacy.allow_contact_unlock if privacy else False,
+                    allowContactUnlock=(
+                        privacy.allow_contact_unlock
+                        if privacy
+                        else bool(profile.employer_discoverable)
+                    ),
                 ),
                 updatedAt=profile.updated_at,
             )
@@ -235,6 +239,35 @@ async def upsert_lwd_jobs(
         "created_count": created_count,
         "updated_count": updated_count,
     }
+
+
+async def sync_candidate_privacy_consent(
+    db: AsyncSession,
+    user_id,
+    discoverable: bool,
+    *,
+    mark_opt_out: bool = False,
+) -> None:
+    """Sync CandidatePrivacy consent flags when registration or profile discoverability changes."""
+    priv = (
+        await db.execute(select(CandidatePrivacy).where(CandidatePrivacy.user_id == user_id))
+    ).scalar_one_or_none()
+
+    if discoverable:
+        if not priv:
+            priv = CandidatePrivacy(user_id=user_id, source="job360")
+            db.add(priv)
+        priv.discoverable_by_employers = True
+        priv.visibility_consent_given = True
+        priv.allow_resume_view = True
+        priv.allow_contact_unlock = True
+        priv.opted_out_at = None
+    elif priv:
+        priv.discoverable_by_employers = False
+        priv.visibility_consent_given = False
+        priv.allow_contact_unlock = False
+        if mark_opt_out:
+            priv.opted_out_at = datetime.utcnow()
 
 
 async def notify_lwd_candidate_updated(db: AsyncSession, user_id: str) -> None:

@@ -796,19 +796,6 @@ class JobService:
             sync_term = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
-                cat_fp = await _catalog_fingerprint(db)
-                cache_key = (
-                    cand_fp,
-                    cat_fp,
-                    q_low,
-                    tuple(loc_terms),
-                    bool(remote) if remote is not None else None,
-                    src_low,
-                    min_score_val,
-                    sort_by,
-                    bool(india_only),
-                    bool(match_roles),
-                )
                 rows = await JobService._fetch_candidate_rows(
                     db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
                 )
