@@ -12,11 +12,21 @@ from app.modules.jobs.models import Job
 from app.modules.jobs.aggregators import (
     collect_all_india_jobs,
     fetch_adzuna_india,
+    fetch_apprenticeship_india,
+    fetch_cielhr_india,
+    fetch_jora_india,
     fetch_jsearch_india,
     fetch_jooble_india,
+    fetch_jobhai_india,
     fetch_manpowergroup_india,
+    fetch_michaelpage_india,
+    fetch_ncs_india,
+    fetch_placementindia_india,
     fetch_quikr_india,
+    fetch_randstad_india,
     fetch_sulekha_india,
+    fetch_teamlease_india,
+    fetch_vahan_india,
     is_india_job,
     parse_posted_at,
     parse_rss_jobs,
@@ -769,4 +779,549 @@ async def test_manpowergroup_services_india_fetcher_and_search():
             )
             assert len(routed) == 3
             assert all(item["source_name"] == "ManpowerGroup India" for item in routed)
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_jobhai_india_fetcher_and_search():
+    seen_requests = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        seen_requests.append(
+            (
+                str(request.url.host),
+                str(request.url.path),
+                request.headers.get("x-api-key", ""),
+                request.headers.get("X-RapidAPI-Key", ""),
+                request.url.params.get("query", ""),
+                request.url.params.get("country", ""),
+            )
+        )
+        q = request.url.params.get("query", "").lower()
+        if "via jobhai" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "jh-1",
+                                "employer_name": "Fleetonclick India Private Limited",
+                                "job_publisher": "Job Hai",
+                                "job_title": "Recruiter",
+                                "job_city": "Hyderabad",
+                                "job_state": "TS",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.jobhai.com/recruiter-hr-admin-recruiter-job-in-fleetonclick-india-private-limited-1-jid",
+                                "job_description": "Recruiter in Hyderabad India",
+                                "job_posted_at_datetime_utc": "2026-12-23T08:00:00.000Z",
+                            },
+                            {
+                                "job_id": "unrelated-portal",
+                                "employer_name": "Other Firm",
+                                "job_publisher": "Indeed",
+                                "job_title": "Java Developer",
+                                "job_city": "Pune",
+                                "job_state": "MH",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://in.indeed.com/job/777",
+                                "job_description": "Java Pune India",
+                                "job_posted_at_datetime_utc": "2026-12-23T08:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        if "telecaller" in q and "via job hai" in q:
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "jobs": [
+                            {
+                                "job_id": "jh-1",
+                                "employer_name": "Fleetonclick India Private Limited",
+                                "job_publisher": "Job Hai",
+                                "job_title": "Recruiter",
+                                "job_city": "Hyderabad",
+                                "job_state": "TS",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.jobhai.com/recruiter-hr-admin-recruiter-job-in-fleetonclick-india-private-limited-1-jid",
+                                "job_description": "Recruiter in Hyderabad India",
+                                "job_posted_at_datetime_utc": "2026-12-23T08:00:00.000Z",
+                            },
+                            {
+                                "job_id": "jh-2",
+                                "employer_name": "Arishtha Safety Products (india) Private Limited",
+                                "job_publisher": "Google",
+                                "job_title": "Customer Support Telecalling Executive",
+                                "job_city": "Nagercoil",
+                                "job_state": "TN",
+                                "job_country": "IN",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.jobhai.com/customer-support-telecaller-telecalling-executive-job-2-jid",
+                                "apply_options": [
+                                    {
+                                        "publisher": "Job Hai",
+                                        "apply_link": "https://www.jobhai.com/customer-support-telecaller-telecalling-executive-job-2-jid",
+                                    }
+                                ],
+                                "job_description": "Customer support role in Nagercoil, Tamil Nadu, India",
+                                "job_posted_at_datetime_utc": "2026-12-23T09:00:00.000Z",
+                            },
+                            {
+                                "job_id": "non-india-jh",
+                                "employer_name": "Job Hai",
+                                "job_publisher": "Job Hai",
+                                "job_title": "Remote US Dispatcher",
+                                "job_city": "Dallas",
+                                "job_state": "TX",
+                                "job_country": "US",
+                                "job_is_remote": False,
+                                "job_apply_link": "https://www.jobhai.com/us-role",
+                                "job_description": "Dallas Texas US only",
+                                "job_posted_at_datetime_utc": "2026-12-23T09:00:00.000Z",
+                            },
+                        ]
+                    }
+                },
+            )
+        return httpx.Response(200, json={"data": {"jobs": []}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        jh_jobs = await fetch_jobhai_india(client, "jobs", "openweb-key-only")
+
+    assert all(req[0] == "api.openwebninja.com" for req in seen_requests)
+    assert all(req[2] == "openweb-key-only" for req in seen_requests)
+    assert all(req[3] == "" for req in seen_requests)
+    assert all(req[5] == "in" for req in seen_requests)
+
+    # Deduplicates jh-1 across queries, keeps 2 India Job Hai listings, drops Indeed/US rows
+    assert len(jh_jobs) == 2
+    assert {j["title"] for j in jh_jobs} == {
+        "Recruiter",
+        "Customer Support Telecalling Executive",
+    }
+    assert all(j["source_name"] == "Job Hai" for j in jh_jobs)
+    assert sum(1 for item in SEED_JOBS if "job hai" in (item.get("source_name") or "").lower() or "jobhai" in (item.get("source_name") or "").lower()) == 0
+
+    from app.modules.jobs.service import _SEARCH_RESULTS_CACHE
+    from app.modules.profiles.models import Profile
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="jobhai@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                target_role="Software Engineer",
+                location="Hyderabad, India",
+                yoe=3.0,
+                skills=["Python"],
+            )
+        )
+        await db.commit()
+        with patch(
+            "app.modules.jobs.service.collect_all_india_jobs",
+            new=AsyncMock(return_value=jh_jobs),
+        ):
+            inserted = await JobService.sync_external_sources(
+                db, query="jobs", source_filter="Job Hai"
+            )
+            assert inserted == 2
+
+        for alias in ("Job Hai", "JobHai"):
+            filtered = await JobService.search_jobs(
+                db, user=user, source_filter=alias, match_roles=True
+            )
+            assert len(filtered) == 2
+            assert all(item["source_name"] == "Job Hai" for item in filtered)
+
+        mocked_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+        with patch("app.modules.jobs.aggregators.httpx.AsyncClient", return_value=mocked_http):
+            routed = await collect_all_india_jobs(
+                query="jobs",
+                openweb_jsearch_key="openweb-key-only",
+                source_filter="JobHai",
+            )
+            assert len(routed) == 2
+            assert all(item["source_name"] == "Job Hai" for item in routed)
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_nine_new_india_portals_fetchers_and_routing():
+    pi_html = """
+    <html><body>
+      <a href="https://www.placementindia.com/job-search/sales-jobs.htm">Sales</a>
+      <div class="sjc-iteam" data-url="https://www.placementindia.com/job-detail/data-entry-siliguri-1.htm">
+        <div class="sjci"><div class="sjci-heading">
+          <a href="https://www.placementindia.com/job-detail/data-entry-siliguri-1.htm" class="job-name"><h3>Data Entry Executive</h3></a>
+          <p class="job-cname">Komal Enterprise</p>
+        </div>
+        <ul class="sjci-need">
+          <li><img src="/images/icon_exp.svg"> 0 - 2 yrs</li>
+          <li><img src="/images/rupee.svg"> 3.5 Lac/Yr</li>
+          <li><img src="/images/icon_location.svg"> <span>Siliguri</span></li>
+        </ul>
+        <div class="sk_list">Excel Typing</div>
+        <div class="jobInner">Data entry operations</div>
+        </div>
+      </div>
+      <div class="sjc-iteam" data-url="https://www.placementindia.com/job-detail/dubai-sales-2.htm">
+        <div class="sjci"><div class="sjci-heading">
+          <a href="https://www.placementindia.com/job-detail/dubai-sales-2.htm" class="job-name"><h3>Dubai Sales Rep</h3></a>
+          <p class="job-cname">Gulf Co</p>
+        </div>
+        <ul class="sjci-need">
+          <li><img src="/images/icon_location.svg"> <span>Dubai, UAE</span></li>
+        </ul>
+        </div>
+      </div>
+    </body></html>
+    """
+    mp_html = """
+    <html><body>
+      <div about="/job-detail/finance-lead/ref/1" class="job-tile search-job-tile">
+        <div class="job-title"><h3><a href="/job-detail/finance-lead/ref/1">Finance Lead - Mumbai - Michael Page</a></h3></div>
+        <div class="job-location">Mumbai</div>
+        <div class="job-salary">INR2,250,000 - INR2,750,000 per year</div>
+        <div class="job_advert__job-summary-text"><p>Lead corporate finance.</p></div>
+        <div class="job_advert__job-desc-bullet-points"><ul><li>CA required</li></ul></div>
+      </div>
+    </body></html>
+    """
+    randstad_html = """
+    <html><body>
+      <div>
+        <a href="/jobs/regional-manager_mumbai_abc/"><h3 data-locator-id="joblisting_jobcard_title">regional manager</h3></a>
+        <ul>
+          <li data-locator-id="joblisting_jobcard_location">tardeo, maharashtra</li>
+          <li data-locator-id="joblisting_jobcard_jobtype">permanent</li>
+        </ul>
+        <div id="JPC-1-job-card-desc">Manage regional B2B accounts across India. Experience: 5+ Years</div>
+      </div>
+    </body></html>
+    """
+    tl_detail_html = """
+    <html><head><script type="application/ld+json">
+    {"@context":"http://schema.org/","@type":"JobPosting","title":"QA Engineer","datePosted":"2026-12-24T00:30:21+05:30",
+     "description":"Automated testing in Hyderabad","hiringOrganization":{"name":"Client of TeamLease Digital"},
+     "jobLocation":{"@type":"Place","address":{"addressLocality":"Hyderabad","addressRegion":"Telangana"}}}
+    </script></head></html>
+    """
+    tl_cat_html = """
+    <html><body>
+      <div class="job-card" job_display_url="/jobs/accountant-pune-1">
+        <b class="job_title">Accounts Executive</b>
+        <div class="company-name">TeamLease Client</div>
+        <div class="exp-loc-section">
+          <span><img alt="experience"> 1 - 3 Yrs</span>
+          <span><img alt="location"> Pune</span>
+        </div>
+      </div>
+    </body></html>
+    """
+    vahan_detail_html = """
+    <html><head><script type="application/ld+json">
+    {"@context":"https://schema.org","@type":"JobPosting","title":"Delivery Boy Jobs in Mumbai at Zomato",
+     "description":"Delivery role. ₹23k - ₹30k per month","datePosted":"2026-12-24",
+     "hiringOrganization":{"@type":"Organization","name":"Zomato"},
+     "jobLocation":{"@type":"Place","address":{"streetAddress":"Andheri West","addressLocality":"Mumbai","addressRegion":"Maharashtra"}}}
+    </script></head></html>
+    """
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url = str(request.url)
+        if "api.apprenticeshipindia.gov.in" in url:
+            return httpx.Response(
+                200,
+                json={
+                    "data": [
+                        {
+                            "id": "app-1",
+                            "name": "Draughtsman (Civil)",
+                            "short_description": "Civil CAD drafting trainee",
+                            "naps_benefit": True,
+                            "stipend_from": 8200,
+                            "stipend_upto": 10560,
+                            "updated_at": "2026-12-24T05:00:00Z",
+                            "course": {"name": "Draughtsman Civil"},
+                            "establishment": {"establishment_name": "Sachdeva Architects"},
+                            "locations": [{"location_name": "East Bhatia Nagar", "address": {"city": "Yamuna Nagar", "state": {"name": "Haryana"}}}],
+                        }
+                    ],
+                    "meta": {"current_page": 1, "last_page": 1, "total": 1},
+                },
+            )
+        if "placementindia.com/job-search/" in url:
+            return httpx.Response(200, text=pi_html)
+        if "placementindia.com/sitemap/" in url:
+            return httpx.Response(200, text="<urlset></urlset>")
+        if "michaelpage.co.in/jobs" in url:
+            if "page=" in url:
+                return httpx.Response(404, text="")
+            return httpx.Response(200, text=mp_html)
+        if "randstad.in/jobs/" in url:
+            if "page-" in url:
+                return httpx.Response(404, text="")
+            return httpx.Response(200, text=randstad_html)
+        if "teamleasedigital.com/sitemapactivejobs.xml" in url:
+            return httpx.Response(200, text="<urlset><url><loc>https://www.teamleasedigital.com/jobs/qa-1</loc></url></urlset>")
+        if "teamleasedigital.com/jobs/qa-1" in url:
+            return httpx.Response(200, text=tl_detail_html)
+        if url.rstrip("/").endswith("teamlease.com/jobs"):
+            return httpx.Response(200, text='<a href="https://www.teamlease.com/accountant-jobs">Acc</a>')
+        if "teamlease.com/accountant-jobs" in url:
+            return httpx.Response(200, text=tl_cat_html)
+        if "vahan.ai/jobs/sitemap-1.xml" in url:
+            return httpx.Response(200, text="<urlset><url><loc>https://www.vahan.ai/jobs/zomato-delivery-boy-mumbai/</loc></url></urlset>")
+        if "vahan.ai/jobs/zomato-delivery-boy-mumbai/" in url:
+            return httpx.Response(200, text=vahan_detail_html)
+        if "cielhr.zohorecruit.in" in url:
+            return httpx.Response(200, json={"code": "success", "data": []})
+        if "api.adzuna.com" in url:
+            if request.url.path.endswith("/1"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "results": [
+                            {
+                                "title": "React Native Developer",
+                                "company": {"display_name": "CIEL HR Services"},
+                                "location": {"display_name": "Bengaluru, Karnataka"},
+                                "description": "Mobile developer role in Bengaluru",
+                                "redirect_url": "https://www.adzuna.in/details/111",
+                                "created": "2026-12-24T01:00:00Z",
+                            },
+                            {
+                                "title": "Unrelated Firm",
+                                "company": {"display_name": "Other Agency"},
+                                "location": {"display_name": "Delhi"},
+                                "description": "Should be ignored",
+                                "redirect_url": "https://www.adzuna.in/details/222",
+                            },
+                        ]
+                    },
+                )
+            return httpx.Response(200, json={"results": []})
+        return httpx.Response(404, text="")
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        app_jobs = await fetch_apprenticeship_india(client, max_pages=1)
+        pi_jobs = await fetch_placementindia_india(client, max_category_pages=5, max_detail_urls=0)
+        mp_jobs = await fetch_michaelpage_india(client, max_pages=2)
+        rn_jobs = await fetch_randstad_india(client, max_pages=2)
+        tl_jobs = await fetch_teamlease_india(client, max_sitemap_jobs=5, max_category_pages=5)
+        vh_jobs = await fetch_vahan_india(client, max_detail_jobs=5)
+        ciel_jobs = await fetch_cielhr_india(client, "id", "key")
+        ncs_jobs = await fetch_ncs_india(client)
+        jora_jobs = await fetch_jora_india(client)
+
+    assert len(app_jobs) == 1 and app_jobs[0]["source_name"] == "Apprenticeship India"
+    assert "India" in app_jobs[0]["location"]
+    assert len(pi_jobs) == 1 and pi_jobs[0]["source_name"] == "Placement India"
+    assert pi_jobs[0]["salary_min"] == 350000.0
+    assert len(mp_jobs) == 1 and mp_jobs[0]["source_name"] == "Michael Page India"
+    assert mp_jobs[0]["salary_min"] == 2250000.0 and mp_jobs[0]["salary_max"] == 2750000.0
+    assert len(rn_jobs) == 1 and rn_jobs[0]["source_name"] == "Randstad India"
+    assert rn_jobs[0]["min_yoe"] == 5
+    assert len(tl_jobs) == 2 and all(j["source_name"] == "TeamLease" for j in tl_jobs)
+    assert len(vh_jobs) == 1 and vh_jobs[0]["source_name"] == "Vahan"
+    assert vh_jobs[0]["salary_min"] == 23000.0 and vh_jobs[0]["salary_max"] == 30000.0
+    assert len(ciel_jobs) == 1 and ciel_jobs[0]["company"] == "CIEL HR Services"
+    assert ncs_jobs == []
+    assert jora_jobs == []
+
+    # Verify routing including typo alias "Randstand" -> Randstad India and zero SEED_JOBS for new portals
+    mocked_http = httpx.AsyncClient(transport=httpx.MockTransport(handler))
+    with patch("app.modules.jobs.aggregators.httpx.AsyncClient", return_value=mocked_http):
+        routed = await collect_all_india_jobs(query="jobs", source_filter="Randstand")
+        assert len(routed) == 1 and routed[0]["source_name"] == "Randstad India"
+
+    forbidden_seed_tokens = (
+        "placement india",
+        "teamlease",
+        "randstad",
+        "michael page",
+        "ciel hr",
+        "apprenticeship india",
+        "vahan",
+        "ncs",
+        "jora",
+    )
+    for item in SEED_JOBS:
+        src = (item.get("source_name") or "").lower()
+        assert not any(tok in src for tok in forbidden_seed_tokens)
+
+
+@pytest.mark.asyncio
+async def test_all_india_portals_returns_all_non_remote_india_jobs():
+    from app.modules.jobs.service import _SEARCH_RESULTS_CACHE
+    from app.modules.profiles.models import Profile
+
+    _SEARCH_RESULTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    sample_jobs = [
+        {
+            "company": "NaukriCo",
+            "domain": "naukrico.in",
+            "source_name": "Naukri",
+            "source_type": "API",
+            "title": "Sales Executive",
+            "location": "Pune, India",
+            "is_remote": False,
+            "source_url": "https://www.naukri.com/sales-1",
+            "description": "Field sales in Pune, India",
+        },
+        {
+            "company": "PlacementCo",
+            "domain": "placementindia.com",
+            "source_name": "Placement India",
+            "source_type": "FEED",
+            "title": "Accounts Officer",
+            "location": "Delhi, India",
+            "is_remote": False,
+            "source_url": "https://www.placementindia.com/job-detail/acc-1.htm",
+            "description": "Tally & GST accounting in Delhi, India",
+        },
+        {
+            "company": "VahanCo",
+            "domain": "vahan.ai",
+            "source_name": "Vahan",
+            "source_type": "FEED",
+            "title": "Delivery Partner",
+            "location": "Hyderabad, India",
+            "is_remote": False,
+            "source_url": "https://vahan.ai/jobs/del-1/",
+            "description": "Logistics partner in Hyderabad, India",
+        },
+        {
+            "company": "PortalCo",
+            "domain": "portalco.in",
+            "source_name": "Company Career Portal",
+            "source_type": "FEED",
+            "title": "HR Coordinator",
+            "location": "Bengaluru, India",
+            "is_remote": False,
+            "source_url": "https://careers.portalco.in/hr-1",
+            "description": "People operations in Bengaluru, India",
+        },
+        {
+            "company": "RemoteIndiaCo",
+            "domain": "remoteindia.io",
+            "source_name": "Michael Page India",
+            "source_type": "FEED",
+            "title": "Remote Marketing Director",
+            "location": "Remote, India",
+            "is_remote": True,
+            "source_url": "https://www.michaelpage.co.in/remote-1",
+            "description": "100% remote India",
+        },
+        {
+            "company": "GlobalBoard",
+            "domain": "global.io",
+            "source_name": "Himalayas Remote",
+            "source_type": "API",
+            "title": "Remote DevOps Engineer",
+            "location": "Worldwide",
+            "is_remote": True,
+            "source_url": "https://himalayas.app/jobs/1",
+            "description": "Remote anywhere",
+        },
+        {
+            "company": "USOnSite",
+            "domain": "usonsite.com",
+            "source_name": "Indeed",
+            "source_type": "API",
+            "title": "Warehouse Clerk",
+            "location": "Dallas, TX, USA",
+            "is_remote": False,
+            "source_url": "https://www.indeed.com/job/us-1",
+            "description": "Dallas onsite only",
+        },
+    ]
+
+    async with session_maker() as db:
+        user = User(email="allindia@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                target_role="Software Engineer",
+                location="Hyderabad, India",
+                yoe=3.0,
+                skills=["Python"],
+            )
+        )
+        await db.commit()
+
+        with patch(
+            "app.modules.jobs.service.collect_all_india_jobs",
+            new=AsyncMock(return_value=sample_jobs),
+        ):
+            # Sync with remote India + non-India stripped by collect/sync or mixed manually
+            inserted = await JobService.sync_external_sources(db, query="jobs")
+            assert inserted >= 4
+
+        # Add a remote India listing + Global Remote listing directly to test exclusion
+        await JobService.ensure_seed_jobs(db)
+
+        all_india_explicit = await JobService.search_jobs_paginated(
+            db,
+            user=user,
+            source_filter="All India Portals",
+            match_roles=True,
+            remote=True,
+            india_only=False,
+            page_size=50,
+            auto_sync_if_low=False,
+        )
+        expected_non_remote_titles = {"Sales Executive", "Accounts Officer", "Delivery Partner", "HR Coordinator"}
+        returned_titles = {j["title"] for j in all_india_explicit["jobs"]}
+        assert expected_non_remote_titles.issubset(returned_titles)
+        assert all(j["is_remote"] is False for j in all_india_explicit["jobs"])
+        assert "Warehouse Clerk" not in returned_titles
+        assert "Remote Marketing Director" not in returned_titles
+        assert "Remote DevOps Engineer" not in returned_titles
+
+        # Explore default mode (remote=False, match_roles=False) matches identical non-remote India set
+        explore_default = await JobService.search_jobs_paginated(
+            db,
+            user=user,
+            remote=False,
+            india_only=True,
+            match_roles=False,
+            page_size=50,
+            auto_sync_if_low=False,
+        )
+        assert explore_default["total"] == all_india_explicit["total"]
+
+        # Dropdown aliases like Company Portals and Naukri return their non-tech jobs cleanly
+        cp_res = await JobService.search_jobs_paginated(
+            db, user=user, source_filter="Company Portals", match_roles=True, auto_sync_if_low=False
+        )
+        assert "HR Coordinator" in {j["title"] for j in cp_res["jobs"]}
+
+        naukri_res = await JobService.search_jobs_paginated(
+            db, user=user, source_filter="Naukri", match_roles=True, auto_sync_if_low=False
+        )
+        assert "Sales Executive" in {j["title"] for j in naukri_res["jobs"]}
+
     await engine.dispose()

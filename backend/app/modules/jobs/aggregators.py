@@ -640,6 +640,13 @@ def _resolve_jsearch_source(j: Dict[str, Any]) -> Tuple[str, str]:
             "https://www.manpowergroup.co.in",
             True,
         ),
+        (
+            "Job Hai",
+            ("jobhai", "job hai"),
+            ("jobhai", "job hai", "jobhai.com"),
+            "https://www.jobhai.com",
+            False,
+        ),
     ):
         matched_opt_link = ""
         has_opt = False
@@ -898,6 +905,42 @@ async def fetch_manpowergroup_india(
         api_key=api_key,
         portal_name="ManpowerGroup India",
         via_token="ManpowerGroup",
+        search_specs=specs,
+    )
+
+
+async def fetch_jobhai_india(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str,
+) -> List[Dict[str, Any]]:
+    """Fetch live Job Hai India listings using the dedicated OpenWebNinja x-api-key."""
+    clean_query = (query or "").strip()
+    specs: List[Tuple[str, str, int]] = []
+    if clean_query and clean_query.lower() not in (
+        "jobs",
+        "software engineer",
+        "jobhai",
+        "job hai",
+        "non it",
+        "non-it",
+        "non it jobs",
+    ):
+        specs.append((f"{clean_query} in India via Job Hai", "2", 30))
+    specs.extend(
+        [
+            ("jobs in India via jobhai", "3", 40),
+            ("telecaller jobs in India via Job Hai", "2", 30),
+            ("delivery jobs in India via Job Hai", "2", 30),
+            ("sales jobs in India via Job Hai", "2", 30),
+        ]
+    )
+    return await _fetch_openweb_portal_india(
+        client,
+        query=query,
+        api_key=api_key,
+        portal_name="Job Hai",
+        via_token="Job Hai",
         search_specs=specs,
     )
 
@@ -2226,7 +2269,20 @@ async def collect_all_india_jobs(
     source_filter: Optional[str] = None,
 ) -> List[Dict[str, Any]]:
     """Concurrently collect and normalize India-only jobs across configured providers."""
+    from app.modules.jobs.india_portals import (
+        fetch_apprenticeship_india,
+        fetch_cielhr_india,
+        fetch_jora_india,
+        fetch_michaelpage_india,
+        fetch_ncs_india,
+        fetch_placementindia_india,
+        fetch_randstad_india,
+        fetch_teamlease_india,
+        fetch_vahan_india,
+    )
+
     src_low = (source_filter or "").strip().lower()
+    task_timeout = 24.0
     async with httpx.AsyncClient(timeout=22.0, follow_redirects=False) as client:
         if src_low == "sulekha":
             tasks = [fetch_sulekha_india(client, query, openweb_jsearch_key)]
@@ -2234,6 +2290,32 @@ async def collect_all_india_jobs(
             tasks = [fetch_quikr_india(client, query, openweb_jsearch_key)]
         elif src_low in ("manpowergroup", "manpowergroup india", "manpowergroup services india"):
             tasks = [fetch_manpowergroup_india(client, query, openweb_jsearch_key)]
+        elif src_low in ("jobhai", "job hai"):
+            tasks = [fetch_jobhai_india(client, query, openweb_jsearch_key)]
+        elif src_low in ("apprenticeship", "apprenticeship india", "naps"):
+            task_timeout = 50.0
+            tasks = [fetch_apprenticeship_india(client, query)]
+        elif src_low in ("placement", "placementindia", "placement india"):
+            task_timeout = 55.0
+            tasks = [fetch_placementindia_india(client, query)]
+        elif src_low in ("michael page", "michael page india"):
+            task_timeout = 55.0
+            tasks = [fetch_michaelpage_india(client, query)]
+        elif src_low in ("randstad", "randstad india", "randstand"):
+            task_timeout = 50.0
+            tasks = [fetch_randstad_india(client, query)]
+        elif src_low in ("teamlease", "teamlease digital"):
+            task_timeout = 55.0
+            tasks = [fetch_teamlease_india(client, query)]
+        elif src_low == "vahan":
+            task_timeout = 50.0
+            tasks = [fetch_vahan_india(client, query)]
+        elif src_low in ("ciel", "ciel hr", "cielhr"):
+            tasks = [fetch_cielhr_india(client, adzuna_app_id, adzuna_app_key, query=query)]
+        elif src_low in ("ncs", "national career service"):
+            tasks = [fetch_ncs_india(client, query)]
+        elif src_low in ("jora", "jora india"):
+            tasks = [fetch_jora_india(client, query)]
         else:
             tasks = [
                 fetch_india_remote_boards(client, query),
@@ -2242,17 +2324,31 @@ async def collect_all_india_jobs(
                 fetch_jooble_india(client, query, jooble_key),
             ]
             if include_static_feeds:
-                tasks.extend([fetch_greenhouse_india(client), fetch_lever_india(client)])
+                task_timeout = 35.0
+                tasks.extend(
+                    [
+                        fetch_greenhouse_india(client),
+                        fetch_lever_india(client),
+                        fetch_apprenticeship_india(client, query, max_pages=10),
+                        fetch_placementindia_india(client, query, max_category_pages=20, max_detail_urls=80),
+                        fetch_michaelpage_india(client, query, max_pages=15),
+                        fetch_randstad_india(client, query, max_pages=10),
+                        fetch_teamlease_india(client, query, max_sitemap_jobs=80, max_category_pages=25),
+                        fetch_vahan_india(client, query, max_detail_jobs=60),
+                        fetch_cielhr_india(client, adzuna_app_id, adzuna_app_key, query=query),
+                    ]
+                )
             if include_openweb_portals:
                 tasks.extend(
                     [
                         fetch_sulekha_india(client, query, openweb_jsearch_key),
                         fetch_quikr_india(client, query, openweb_jsearch_key),
                         fetch_manpowergroup_india(client, query, openweb_jsearch_key),
+                        fetch_jobhai_india(client, query, openweb_jsearch_key),
                     ]
                 )
         results = await asyncio.gather(
-            *[asyncio.wait_for(t, timeout=18.0) for t in tasks],
+            *[asyncio.wait_for(t, timeout=task_timeout) for t in tasks],
             return_exceptions=True,
         )
 
@@ -2261,3 +2357,27 @@ async def collect_all_india_jobs(
         if isinstance(batch, list):
             collected.extend(batch)
     return collected
+
+
+_INDIA_PORTAL_EXPORTS = frozenset(
+    {
+        "fetch_apprenticeship_india",
+        "fetch_cielhr_india",
+        "fetch_jora_india",
+        "fetch_michaelpage_india",
+        "fetch_ncs_india",
+        "fetch_placementindia_india",
+        "fetch_randstad_india",
+        "fetch_teamlease_india",
+        "fetch_vahan_india",
+    }
+)
+
+
+def __getattr__(name: str) -> Any:
+    """Lazily re-export India portal fetchers to avoid circular import order issues."""
+    if name in _INDIA_PORTAL_EXPORTS:
+        from app.modules.jobs import india_portals
+
+        return getattr(india_portals, name)
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

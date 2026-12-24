@@ -108,7 +108,7 @@ export default function ExplorePage() {
   const [location, setLocation] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
   const [remoteOnly, setRemoteOnly] = useState(false);
-  const [myRolesOnly, setMyRolesOnly] = useState(true);
+  const [myRolesOnly, setMyRolesOnly] = useState(false);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
   const [dismissedRoles, setDismissedRoles] = useState<string[]>([]);
   const [customSkills, setCustomSkills] = useState<string[]>([]);
@@ -532,7 +532,7 @@ export default function ExplorePage() {
             {totalJobs} {isRemoteMode ? "Remote Roles" : "India Roles"}
           </Badge>
         }
-        description="India-only jobs & dedicated Global Remote portals aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, ManpowerGroup Services India, Adzuna, Jooble, Himalayas, Jobicy, We Work Remotely, RemoteOK, Arbeitnow & ATS feeds."
+        description="India-only jobs & dedicated Global Remote portals aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, ManpowerGroup Services India, Job Hai, Placement India, TeamLease, Randstad India, CIEL HR, Michael Page India, Vahan, Apprenticeship India, Adzuna, Jooble, Himalayas, Jobicy, We Work Remotely, RemoteOK, Arbeitnow & ATS feeds."
         actions={
           <Button
             variant="outline"
@@ -583,23 +583,14 @@ export default function ExplorePage() {
             <select
               value={sourceFilter}
               onChange={(e) => {
-                const prevWasGlobalRemote = GLOBAL_REMOTE_SOURCES.has(sourceFilter);
                 const nextSource = e.target.value;
                 setSourceFilter(nextSource);
                 if (GLOBAL_REMOTE_SOURCES.has(nextSource)) {
                   setRemoteOnly(true);
                   setMyRolesOnly(false);
                 } else {
-                  if (prevWasGlobalRemote) {
-                    setRemoteOnly(false);
-                  }
-                  if (
-                    nextSource === "Sulekha" ||
-                    nextSource === "Quikr" ||
-                    nextSource === "ManpowerGroup"
-                  ) {
-                    setMyRolesOnly(false);
-                  }
+                  setRemoteOnly(false);
+                  setMyRolesOnly(false);
                 }
               }}
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
@@ -613,6 +604,16 @@ export default function ExplorePage() {
                 <option value="Sulekha">Sulekha</option>
                 <option value="Quikr">QuikrJobs</option>
                 <option value="ManpowerGroup">ManpowerGroup Services India</option>
+                <option value="Job Hai">Job Hai</option>
+                <option value="Placement India">Placement India</option>
+                <option value="TeamLease">TeamLease</option>
+                <option value="Randstad">Randstad India</option>
+                <option value="CIEL HR">CIEL HR</option>
+                <option value="Michael Page">Michael Page India</option>
+                <option value="Vahan">Vahan</option>
+                <option value="Apprenticeship India">Apprenticeship India</option>
+                <option value="NCS">NCS (National Career Service)</option>
+                <option value="Jora">Jora India</option>
                 <option value="Adzuna">Adzuna India</option>
                 <option value="Jooble">Jooble India</option>
                 <option value="Greenhouse">Greenhouse ATS</option>

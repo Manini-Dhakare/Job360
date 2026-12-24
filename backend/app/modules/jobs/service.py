@@ -570,7 +570,7 @@ class _CachedJobSnapshot:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 30000
+_MAX_CANDIDATE_SCAN = 50000
 _SEARCH_CACHE_TTL = timedelta(minutes=3)
 _SEARCH_CACHE_MAX = 128
 _STRICT_REMOTE_CACHE: "OrderedDict[Tuple[str, bool], bool]" = OrderedDict()
@@ -692,8 +692,74 @@ _PORTAL_SYNC_SOURCES = frozenset(
         "manpowergroup",
         "manpowergroup india",
         "manpowergroup services india",
+        "jobhai",
+        "job hai",
+        "placement",
+        "placementindia",
+        "placement india",
+        "ncs",
+        "national career service",
+        "teamlease",
+        "teamlease digital",
+        "randstad",
+        "randstad india",
+        "randstand",
+        "ciel",
+        "ciel hr",
+        "cielhr",
+        "michael page",
+        "michael page india",
+        "jora",
+        "jora india",
+        "vahan",
+        "apprenticeship",
+        "apprenticeship india",
+        "naps",
     }
 )
+
+
+_SOURCE_ALIAS_MAP: Dict[str, str] = {
+    "jobhai": "Job Hai",
+    "job hai": "Job Hai",
+    "placement": "Placement India",
+    "placementindia": "Placement India",
+    "placement india": "Placement India",
+    "randstad": "Randstad",
+    "randstad india": "Randstad",
+    "randstand": "Randstad",
+    "michael page": "Michael Page",
+    "michael page india": "Michael Page",
+    "teamlease": "TeamLease",
+    "teamlease digital": "TeamLease",
+    "ciel": "CIEL HR",
+    "cielhr": "CIEL HR",
+    "ciel hr": "CIEL HR",
+    "vahan": "Vahan",
+    "apprenticeship": "Apprenticeship India",
+    "apprenticeship india": "Apprenticeship India",
+    "naps": "Apprenticeship India",
+    "ncs": "NCS",
+    "national career service": "NCS",
+    "jora": "Jora",
+    "jora india": "Jora",
+    "manpowergroup services india": "ManpowerGroup",
+    "manpowergroup india": "ManpowerGroup",
+    "greenhouse ats": "Greenhouse",
+    "lever ats": "Lever",
+    "company portals": "Company Career",
+    "company career portal": "Company Career",
+}
+
+
+def _normalize_source_filter(source_filter: Optional[str]) -> Tuple[str, str]:
+    """Normalize portal aliases (e.g. 'JobHai' -> 'Job Hai') for DB and filter matching."""
+    raw = (source_filter or "").strip()
+    low = raw.lower()
+    canonical = _SOURCE_ALIAS_MAP.get(low)
+    if canonical:
+        return (canonical, canonical.lower())
+    return (raw, low)
 
 _GLOBAL_REMOTE_DISPLAY_NAMES = (
     "Himalayas Remote",
@@ -732,6 +798,37 @@ _GLOBAL_REMOTE_ALIASES = frozenset(
         "all global remote",
         "remote only",
         "remote_global",
+    }
+)
+
+_ALL_INDIA_ALIASES = frozenset(
+    {
+        "all india portals",
+        "all india",
+        "india portals",
+        "all india portals (non remote)",
+    }
+)
+
+_INDIA_DROPDOWN_PORTAL_SOURCES = frozenset(
+    {
+        "naukri",
+        "linkedin",
+        "linkedin india",
+        "indeed",
+        "indeed india",
+        "foundit",
+        "adzuna",
+        "adzuna india",
+        "jooble",
+        "jooble india",
+        "greenhouse",
+        "greenhouse ats",
+        "lever",
+        "lever ats",
+        "company career",
+        "company career portal",
+        "company portals",
     }
 )
 
@@ -1113,11 +1210,13 @@ class JobService:
                 )
             )
         if source_filter and source_filter.strip():
-            src_low = source_filter.strip().lower()
+            src_term, src_low = _normalize_source_filter(source_filter)
             if src_low in _GLOBAL_REMOTE_ALIASES:
                 stmt = stmt.where(Job.is_remote.is_(True))
+            elif src_low in _ALL_INDIA_ALIASES:
+                stmt = stmt.where(Job.is_remote.is_(False))
             else:
-                src_esc = _escape_like(source_filter.strip())
+                src_esc = _escape_like(src_term)
                 stmt = stmt.where(
                     or_(
                         Job.source_platform.ilike(f"%{src_esc}%", escape="\\"),
@@ -1163,10 +1262,19 @@ class JobService:
 
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
-        src_low = source_filter.strip().lower() if source_filter else ""
+        _, src_low = _normalize_source_filter(source_filter)
         is_global_remote_filter = src_low in _REMOTE_PORTAL_SYNC_SOURCES
-        effective_india_only = False if is_global_remote_filter else bool(india_only)
-        effective_remote: Optional[bool] = True if is_global_remote_filter else (bool(remote) if remote is not None else None)
+        is_all_india_filter = src_low in _ALL_INDIA_ALIASES
+        effective_india_only = (
+            False
+            if is_global_remote_filter
+            else (True if is_all_india_filter else bool(india_only))
+        )
+        effective_remote: Optional[bool] = (
+            True
+            if is_global_remote_filter
+            else (False if is_all_india_filter else (bool(remote) if remote is not None else None))
+        )
         min_score_val = float(min_score or 0.0)
         safe_page_size = max(1, min(100, page_size))
 
@@ -1251,7 +1359,12 @@ class JobService:
                 "auto_synced": cached_auto_synced,
             }
 
-        _exempt_role_sources = _PORTAL_SYNC_SOURCES | _REMOTE_PORTAL_SYNC_SOURCES
+        _exempt_role_sources = (
+            _PORTAL_SYNC_SOURCES
+            | _REMOTE_PORTAL_SYNC_SOURCES
+            | _ALL_INDIA_ALIASES
+            | _INDIA_DROPDOWN_PORTAL_SOURCES
+        )
         _global_remote_lower = {name.lower() for name in _GLOBAL_REMOTE_DISPLAY_NAMES}
 
         def _filter_rows(raw_rows):
@@ -1289,7 +1402,7 @@ class JobService:
                 elif effective_remote is False and job.is_remote:
                     continue
                 if src_low:
-                    if src_low in _GLOBAL_REMOTE_ALIASES:
+                    if src_low in _GLOBAL_REMOTE_ALIASES or src_low in _ALL_INDIA_ALIASES:
                         pass
                     elif src_low not in source_name.lower():
                         continue
