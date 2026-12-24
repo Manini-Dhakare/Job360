@@ -502,7 +502,7 @@ async def _get_or_create_source(db: AsyncSession, source_name: str, source_type:
 _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
-_MAX_CANDIDATE_SCAN = 20000
+_MAX_CANDIDATE_SCAN = 80000
 _SYNC_LOCK = asyncio.Lock()
 _SYNC_QUERY_CURSOR = 0
 _SYNC_PAGE_BY_QUERY: Dict[str, int] = {}
@@ -941,8 +941,11 @@ class JobService:
                     it for it in (_to_item(j, c, s) for j, c, s in page_rows) if it is not None
                 ]
             else:
+                total_local = len(filtered)
+                # Score at most the newest 2,000 matching jobs so Best Match / ATS sorting stays fast at 35k+ DB rows
+                candidates_to_score = filtered[:2000]
                 scored = [
-                    it for it in (_to_item(j, c, s) for j, c, s in filtered) if it is not None
+                    it for it in (_to_item(j, c, s) for j, c, s in candidates_to_score) if it is not None
                 ]
                 if sort_by == "ats_score":
                     scored.sort(key=lambda x: x["ats_score"], reverse=True)
@@ -951,7 +954,8 @@ class JobService:
                 else:
                     scored.sort(key=lambda x: x["best_match_score"], reverse=True)
 
-                total_local = len(scored)
+                if min_score > 0:
+                    total_local = len(scored)
                 total_pages_local = max(1, math.ceil(total_local / safe_page_size)) if total_local > 0 else 1
                 safe_page_local = max(1, min(page, total_pages_local))
                 start_local = (safe_page_local - 1) * safe_page_size

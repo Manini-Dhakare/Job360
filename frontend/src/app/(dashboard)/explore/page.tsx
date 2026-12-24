@@ -656,6 +656,7 @@ export default function ExplorePage() {
               <option value="Lever">Lever ATS</option>
               <option value="Wellfound">Wellfound</option>
               <option value="Freshersworld">Freshersworld</option>
+              <option value="WorkIndia">WorkIndia</option>
               <option value="ATS">ATS Boards</option>
               <option value="Company Career">Company Portals</option>
             </select>

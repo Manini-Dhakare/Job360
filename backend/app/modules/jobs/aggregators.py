@@ -159,12 +159,82 @@ GREENHOUSE_INDIA_BOARDS = (
     "druva",
     "icertis",
     "ensono",
+    "okta",
+    "purestorage",
+    "anaplan",
+    "payoneer",
+    "inmobi",
+    "highradius",
+    "pubmatic",
+    "onetrust",
+    "celonis",
+    "five9",
+    "fivetran",
+    "hackerrank",
+    "roblox",
+    "netskope",
+    "deliveroo",
+    "appian",
+    "glance",
+    "anthropic",
+    "commvault",
+    "6sense",
+    "conga",
+    "flexport",
+    "samsara",
+    "knowbe4",
+    "newrelic",
+    "agoda",
+    "bitgo",
+    "fourkites",
+    "jamf",
+    "launchdarkly",
+    "mixpanel",
+    "project44",
+    "recordedfuture",
+    "roku",
+    "chainguard",
+    "dragos",
+    "neo4j",
+    "observeai",
+    "adyen",
+    "airbnb",
+    "figma",
+    "nix",
+    "pingidentity",
+    "bloomreach",
+    "duolingo",
+    "fastly",
+    "hyperproof",
+    "labelbox",
+    "salesloft",
+    "coupang",
+    "nice",
+    "smartsheet",
+    "cloudsek",
+    "cognite",
+    "scopely",
+    "jfrog",
+    "chargepoint",
+    "saucelabs",
+    "contentstack",
+    "blackduck",
+    "appsflyer",
+    "godaddy",
+    "appdirect",
+    "celigo",
+    "scaleai",
 )
 
 LEVER_INDIA_BOARDS = (
     "meesho",
     "cred",
     "hevodata",
+    "paytm",
+    "coupa",
+    "jumpcloud",
+    "mindtickle",
+    "fampay",
 )
 
 ASHBY_INDIA_BOARDS = (
@@ -173,6 +243,7 @@ ASHBY_INDIA_BOARDS = (
     "commure",
     "secfix",
     "buildai",
+    "build-ai",
     "certifyos",
     "levelai",
     "smallest",
@@ -187,6 +258,18 @@ ASHBY_INDIA_BOARDS = (
     "headout",
     "akomi",
     "wisdomai",
+    "tekion",
+    "bureau",
+    "airwallex",
+    "clickhouse",
+    "cognition",
+    "elevenlabs",
+    "harvey",
+    "atlan",
+    "temporal",
+    "exa",
+    "notion",
+    "sardine",
 )
 
 SMARTRECRUITERS_INDIA_BOARDS = (
@@ -209,6 +292,20 @@ SMARTRECRUITERS_INDIA_BOARDS = (
     "Miratech",
     "Datazymes",
     "SquircleITConsultingServices",
+    "PHONEPELIMITED",
+    "Experian",
+    "Eurofins",
+    "AbbVie",
+    "WesternDigital",
+    "Ubisoft2",
+    "Expeditors",
+    "Veolia",
+    "Wabtec",
+    "SGS",
+    "Swiggy",
+    "Endava",
+    "Grab",
+    "MindTickle",
 )
 
 WORKABLE_INDIA_BOARDS = (
@@ -222,6 +319,157 @@ WORKABLE_INDIA_BOARDS = (
     "breachlock",
     "flosum",
     "blue-altair",
+    "euronet",
+)
+
+# Verified enterprise Workday ATS boards ((host, tenant, site, company_name))
+WORKDAY_INDIA_BOARDS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("salesforce.wd12.myworkdayjobs.com", "salesforce", "External_Career_Site", "Salesforce"),
+    ("adobe.wd5.myworkdayjobs.com", "adobe", "external_experienced", "Adobe"),
+    ("crowdstrike.wd5.myworkdayjobs.com", "crowdstrike", "crowdstrikecareers", "CrowdStrike"),
+    ("nvidia.wd5.myworkdayjobs.com", "nvidia", "NVIDIAExternalCareerSite", "NVIDIA"),
+    ("sec.wd3.myworkdayjobs.com", "sec", "Samsung_Careers", "Samsung"),
+    ("wd1.myworkdaysite.com", "wf", "WellsFargoJobs", "Wells Fargo"),
+    ("hitachi.wd1.myworkdayjobs.com", "hitachi", "hitachi", "Hitachi"),
+    ("roche.wd3.myworkdayjobs.com", "roche", "roche-ext", "Roche"),
+    ("broadridge.wd5.myworkdayjobs.com", "broadridge", "Careers", "Broadridge"),
+    ("statestreet.wd1.myworkdayjobs.com", "statestreet", "Global", "State Street"),
+    ("kyndryl.wd5.myworkdayjobs.com", "kyndryl", "KyndrylProfessionalCareers", "Kyndryl"),
+    ("ringcentral.wd1.myworkdayjobs.com", "ringcentral", "RingCentral_Careers", "RingCentral"),
+    ("amat.wd1.myworkdayjobs.com", "amat", "External", "Applied Materials"),
+    ("bdx.wd1.myworkdayjobs.com", "bdx", "EXTERNAL_CAREER_SITE_INDIA", "BD"),
+    ("abbott.wd5.myworkdayjobs.com", "abbott", "abbottcareers", "Abbott"),
+    ("ag.wd3.myworkdayjobs.com", "ag", "Airbus", "Airbus"),
+    ("alliancewd.wd3.myworkdayjobs.com", "alliancewd", "renault-group-careers", "Renault Group"),
+    ("cerence.wd5.myworkdayjobs.com", "cerence", "Cerence", "Cerence"),
+    ("cnx.wd1.myworkdayjobs.com", "cnx", "external_global", "Concentrix"),
+    ("diageo.wd3.myworkdayjobs.com", "diageo", "Diageo_Careers", "Diageo"),
+    ("duckcreek.wd1.myworkdayjobs.com", "duckcreek", "duckcreekcareers", "Duck Creek"),
+    ("elanco.wd5.myworkdayjobs.com", "elanco", "External_Career", "Elanco"),
+    ("equiniti.wd3.myworkdayjobs.com", "equiniti", "Opportunities", "Equiniti"),
+    ("fil.wd3.myworkdayjobs.com", "fil", "001", "Fidelity International"),
+    ("flextronics.wd1.myworkdayjobs.com", "flextronics", "Careers", "Flex"),
+    ("icon.wd3.myworkdayjobs.com", "icon", "broadbean_external", "ICON"),
+    ("jda.wd5.myworkdayjobs.com", "jda", "JDA_Careers", "Blue Yonder"),
+    ("kbr.wd5.myworkdayjobs.com", "kbr", "KBR_Careers", "KBR"),
+    ("kone.wd3.myworkdayjobs.com", "kone", "Careers", "KONE"),
+    ("michelinhr.wd3.myworkdayjobs.com", "michelinhr", "Michelin", "Michelin"),
+    ("motorolasolutions.wd5.myworkdayjobs.com", "motorolasolutions", "Careers", "Motorola Solutions"),
+    ("rockwellautomation.wd1.myworkdayjobs.com", "rockwellautomation", "External_Rockwell_Automation", "Rockwell Automation"),
+    ("slihrms.wd3.myworkdayjobs.com", "slihrms", "Careers", "SLI"),
+    ("sunlife.wd3.myworkdayjobs.com", "sunlife", "Experienced-Jobs", "Sun Life"),
+    ("taskus.wd1.myworkdayjobs.com", "taskus", "Careers", "TaskUs"),
+    ("thales.wd3.myworkdayjobs.com", "thales", "Careers", "Thales"),
+    ("trimble.wd1.myworkdayjobs.com", "trimble", "TrimbleCareers", "Trimble"),
+    ("tsys.wd1.myworkdayjobs.com", "tsys", "TSYS", "TSYS"),
+    ("vwr.wd1.myworkdayjobs.com", "vwr", "avantorJobs", "Avantor"),
+    ("wk.wd3.myworkdayjobs.com", "wk", "External", "Wolters Kluwer"),
+    ("wd1.myworkdaysite.com", "avnet", "External", "Avnet"),
+    ("wd3.myworkdaysite.com", "bsigroup", "BSI_Careers", "BSI Group"),
+    ("wd3.myworkdaysite.com", "mdlz", "External", "Mondelez"),
+    ("wd5.myworkdaysite.com", "microchiphr", "External", "Microchip"),
+    ("pfizer.wd1.myworkdayjobs.com", "pfizer", "PfizerCareers", "Pfizer"),
+    ("novartis.wd3.myworkdayjobs.com", "novartis", "Novartis_Careers", "Novartis"),
+    ("astrazeneca.wd3.myworkdayjobs.com", "astrazeneca", "Careers", "AstraZeneca"),
+    ("iqvia.wd1.myworkdayjobs.com", "iqvia", "IQVIA", "IQVIA"),
+    ("moodys.wd1.myworkdayjobs.com", "moodys", "MoodysJobs", "Moody's"),
+    ("thomsonreuters.wd5.myworkdayjobs.com", "thomsonreuters", "External_Career_Site", "Thomson Reuters"),
+    ("accenture.wd103.myworkdayjobs.com", "accenture", "AccentureCareers", "Accenture"),
+    ("citi.wd5.myworkdayjobs.com", "citi", "2", "Citi"),
+    ("jll.wd1.myworkdayjobs.com", "jll", "jllcareers", "JLL"),
+    ("cisco.wd5.myworkdayjobs.com", "cisco", "Cisco_Careers", "Cisco"),
+    ("db.wd3.myworkdayjobs.com", "db", "DBWebsite", "Deutsche Bank"),
+    ("target.wd5.myworkdayjobs.com", "target", "targetcareers", "Target"),
+    ("lowes.wd5.myworkdayjobs.com", "lowes", "LWS_External_CS", "Lowe's"),
+    ("3m.wd1.myworkdayjobs.com", "3m", "Search", "3M"),
+    ("pwc.wd3.myworkdayjobs.com", "pwc", "Global_Experienced_Careers", "PwC"),
+    ("nike.wd1.myworkdayjobs.com", "nike", "nke", "Nike"),
+    ("ms.wd5.myworkdayjobs.com", "ms", "External", "Morgan Stanley"),
+    ("pg.wd5.myworkdayjobs.com", "pg", "1000", "P&G"),
+    ("gilead.wd1.myworkdayjobs.com", "gilead", "gileadcareers", "Gilead"),
+    ("shell.wd3.myworkdayjobs.com", "shell", "ShellCareers", "Shell"),
+    ("expedia.wd108.myworkdayjobs.com", "expedia", "search", "Expedia"),
+)
+
+# Verified enterprise Oracle Cloud HCM ATS boards ((host, site_number, india_location_id, company_name))
+ORACLE_HCM_INDIA_BOARDS: Tuple[Tuple[str, str, str, str], ...] = (
+    ("eeho.fa.us2.oraclecloud.com", "CX_1", "300000000106947", "Oracle"),
+    ("hdjq.fa.us2.oraclecloud.com", "CX_1", "300000000228786", "Emerson"),
+    ("fa-ertb-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1", "300000000433119", "Photon"),
+    ("edox.fa.ap1.oraclecloud.com", "CX_33", "300000000361484", "SBI Card"),
+    ("fa-evmm-saasfaprod1.fa.ocs.oraclecloud.com", "CX_2", "300000000471745", "Tata Teleservices"),
+    ("egup.fa.us2.oraclecloud.com", "CX", "300000000269771", "Vertiv"),
+    ("fa-ewji-saasfaprod1.fa.ocs.oraclecloud.com", "CX_1", "300000000467203", "eClerx"),
+    ("ehpv.fa.em2.oraclecloud.com", "CX_1", "300000000273955", "DP World"),
+    ("hcbt.fa.em2.oraclecloud.com", "CX", "300000000258248", "Kotak Mahindra Bank"),
+    ("efds.fa.em5.oraclecloud.com", "CX_1", "300000000425349", "Ford"),
+    ("jpmc.fa.oraclecloud.com", "CX_1001", "300000000289360", "JPMorgan Chase"),
+)
+
+# Verified enterprise Eightfold AI ATS boards ((host, domain, company_name))
+EIGHTFOLD_INDIA_BOARDS: Tuple[Tuple[str, str, str], ...] = (
+    ("hsbc.eightfold.ai", "hsbc.com", "HSBC"),
+    ("explore.jobs.netflix.net", "netflix.com", "Netflix"),
+)
+
+# Verified enterprise Phenom People ATS boards ((widgets_url, lang, company_name))
+PHENOM_INDIA_BOARDS: Tuple[Tuple[str, str, str], ...] = (
+    ("https://careers.dhl.com/widgets", "en_global", "DHL"),
+    ("https://jobs.thermofisher.com/widgets", "en_global", "Thermo Fisher"),
+    ("https://careers.gehealthcare.com/widgets", "en_global", "GE HealthCare"),
+    ("https://careers.abb/widgets", "en_global", "ABB"),
+    ("https://jobs.danaher.com/widgets", "en_global", "Danaher"),
+    ("https://jobs.gsk.com/widgets", "en_global", "GSK"),
+    ("https://www.careers.philips.com/widgets", "en_global", "Philips"),
+    ("https://careers.mars.com/widgets", "en_global", "Mars"),
+    ("https://careers.lilly.com/widgets", "en_global", "Eli Lilly"),
+    ("https://careers.geaerospace.com/widgets", "en_global", "GE Aerospace"),
+    ("https://careers.hpe.com/widgets", "en_us", "HPE"),
+    ("https://www.jobs.abbott/widgets", "en_us", "Abbott"),
+    ("https://jobs.bechtel.com/widgets", "en_us", "Bechtel"),
+    ("https://careers.tranetechnologies.com/widgets", "en_us", "Trane Technologies"),
+    ("https://jobs.thecignagroup.com/widgets", "en_us", "Cigna"),
+    ("https://careers.thalesgroup.com/widgets", "en_global", "Thales"),
+    ("https://jobs.kuehne-nagel.com/widgets", "en_global", "Kuehne+Nagel"),
+    ("https://careers.roche.com/widgets", "en_global", "Roche"),
+    ("https://careers.allianz.com/widgets", "en_global", "Allianz"),
+    ("https://careers.bakerhughes.com/widgets", "en_global", "Baker Hughes"),
+    ("https://careers.rtx.com/widgets", "en_us", "RTX"),
+)
+
+# Verified enterprise SAP SuccessFactors CSB boards ((base_url, company_name))
+SAP_SF_INDIA_BOARDS: Tuple[Tuple[str, str], ...] = (
+    ("https://careers.ey.com", "EY"),
+    ("https://careers.sunpharma.com", "Sun Pharma"),
+    ("https://jobsearch.alstom.com", "Alstom"),
+    ("https://careers.tatamotors.com", "Tata Motors"),
+    ("https://jobs.zf.com", "ZF"),
+    ("https://careers.capgemini.com", "Capgemini"),
+    ("https://jobdetails.nestle.com", "Nestle"),
+    ("https://jobs.volvogroup.com", "Volvo Group"),
+    ("https://careers.lupin.com", "Lupin"),
+    ("https://careers.cipla.com", "Cipla"),
+    ("https://jobs.schaeffler.com", "Schaeffler"),
+    ("https://jobs.mahindracareers.com", "Mahindra"),
+    ("https://careers.asianpaints.com", "Asian Paints"),
+    ("https://careers.bajajauto.com", "Bajaj Auto"),
+    ("https://careers.nomura.com", "Nomura"),
+    ("https://jobs.exxonmobil.com", "ExxonMobil"),
+    ("https://jobs.bunge.com", "Bunge"),
+    ("https://careers.reckitt.com", "Reckitt"),
+    ("https://jobs.dana.com", "Dana"),
+    ("https://jobs.halliburton.com", "Halliburton"),
+    ("https://careers.swissre.com", "Swiss Re"),
+    ("https://careers.mastek.com", "Mastek"),
+    ("https://careers.anz.com", "ANZ"),
+    ("https://jobs.atos.net", "Atos"),
+    ("https://jobs.vitesco-technologies.com", "Vitesco"),
+    ("https://jobs.lear.com", "Lear"),
+    ("https://careers.clariant.com", "Clariant"),
+    ("https://careers.tatapower.com", "Tata Power"),
+    ("https://jobs.dsv.com", "DSV"),
+    ("https://jobs.bostonscientific.com", "Boston Scientific"),
+    ("https://careers.wartsila.com", "Wartsila"),
 )
 
 _HTML_TAG_RE = re.compile(r"<[^>]+>")
@@ -355,6 +603,9 @@ async def fetch_jsearch_india(
     client: httpx.AsyncClient,
     query: str,
     api_key: str,
+    page: int = 1,
+    num_pages: int = 5,
+    foundit_only: bool = False,
 ) -> List[Dict[str, Any]]:
     """Fetch India jobs via JSearch (aggregates Naukri, LinkedIn, Indeed, Glassdoor, Foundit, etc.)."""
     if not api_key:
@@ -365,7 +616,8 @@ async def fetch_jsearch_india(
             "https://jsearch.p.rapidapi.com/search-v2",
             params={
                 "query": f"{query} in India",
-                "num_pages": "3",
+                "page": str(max(1, page)),
+                "num_pages": str(max(1, min(20, num_pages))),
                 "country": "in",
                 "date_posted": "all",
             },
@@ -385,7 +637,7 @@ async def fetch_jsearch_india(
             if isinstance(raw_data, dict)
             else (raw_data if isinstance(raw_data, list) else [])
         )
-        for j in jobs_list[:50]:
+        for j in jobs_list:
             city = j.get("job_city") or ""
             state = j.get("job_state") or ""
             raw_country = (j.get("job_country") or "India").strip()
@@ -398,6 +650,24 @@ async def fetch_jsearch_india(
 
             posted_raw = j.get("job_posted_at_datetime_utc") or j.get("job_posted_at_timestamp")
             publisher = (j.get("job_publisher") or "Google Jobs India").strip()
+            apply_url = j.get("job_apply_link") or j.get("job_google_link") or ""
+
+            if foundit_only:
+                is_foundit = "foundit" in publisher.lower() or "foundit.in" in apply_url.lower()
+                if not is_foundit:
+                    for opt in j.get("apply_options") or []:
+                        if not isinstance(opt, dict):
+                            continue
+                        opt_pub = (opt.get("publisher") or "").lower()
+                        opt_link = opt.get("apply_link") or ""
+                        if "foundit" in opt_pub or "foundit.in" in opt_link.lower():
+                            is_foundit = True
+                            apply_url = opt_link or apply_url
+                            break
+                if not is_foundit:
+                    continue
+                publisher = "Foundit"
+
             items.append(
                 {
                     "company": j.get("employer_name") or "Company",
@@ -409,7 +679,7 @@ async def fetch_jsearch_india(
                     "is_remote": bool(j.get("job_is_remote")),
                     "salary_min": j.get("job_min_salary"),
                     "salary_max": j.get("job_max_salary"),
-                    "source_url": j.get("job_apply_link") or j.get("job_google_link") or "https://www.linkedin.com/jobs",
+                    "source_url": apply_url or "https://www.foundit.in",
                     "description": desc[:3500],
                     "posted_at": parse_posted_at(posted_raw),
                 }
@@ -1331,16 +1601,31 @@ async def _fetch_single_smartrecruiters_board(
 ) -> List[Dict[str, Any]]:
     items: List[Dict[str, Any]] = []
     try:
+        use_country_filter = True
         for page in range(max_pages):
             offset = page * 100
+            params: Dict[str, Any] = {"limit": 100, "offset": offset}
+            if use_country_filter:
+                params["country"] = "in"
             resp = await client.get(
                 f"https://api.smartrecruiters.com/v1/companies/{company_slug}/postings",
-                params={"limit": 100, "offset": offset},
+                params=params,
             )
             if resp.status_code != 200:
                 break
             data = resp.json()
             postings = data.get("content", [])
+            if page == 0 and use_country_filter and (not isinstance(postings, list) or not postings):
+                # Some tenants (e.g. WNSGlobalServices, ServiceNow) omit country index metadata — fall back to unfiltered
+                use_country_filter = False
+                resp = await client.get(
+                    f"https://api.smartrecruiters.com/v1/companies/{company_slug}/postings",
+                    params={"limit": 100, "offset": 0},
+                )
+                if resp.status_code != 200:
+                    break
+                data = resp.json()
+                postings = data.get("content", [])
             if not isinstance(postings, list) or not postings:
                 break
             for j in postings:
@@ -1443,6 +1728,535 @@ async def fetch_workable_india(client: httpx.AsyncClient) -> List[Dict[str, Any]
     return items
 
 
+async def _fetch_single_workday_board(
+    client: httpx.AsyncClient,
+    sem: asyncio.Semaphore,
+    host: str,
+    tenant: str,
+    site: str,
+    company_name: str,
+    max_pages: int = 100,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    api_url = f"https://{host}/wday/cxs/{tenant}/{site}/jobs"
+    headers = {"Content-Type": "application/json", "Accept": "application/json"}
+    try:
+        async with sem:
+            for page in range(max_pages):
+                offset = page * 20
+                resp = await client.post(
+                    api_url,
+                    json={"appliedFacets": {}, "limit": 20, "offset": offset, "searchText": "India"},
+                    headers=headers,
+                    timeout=20.0,
+                )
+                if resp.status_code != 200:
+                    break
+                data = resp.json() or {}
+                postings = data.get("jobPostings") or []
+                if not isinstance(postings, list) or not postings:
+                    break
+                total = int(data.get("total") or 0)
+                for j in postings:
+                    title = strip_html(j.get("title") or "")
+                    if not title:
+                        continue
+                    loc_text = (j.get("locationsText") or "").strip()
+                    ext_path = (j.get("externalPath") or "").strip()
+                    # Many Workday boards display "2 Locations" in locationsText while putting the city in externalPath
+                    path_loc = ""
+                    if ext_path.startswith("/job/"):
+                        seg = ext_path[5:].split("/")[0].replace("---", ", ").replace("--", ", ").replace("-", " ")
+                        path_loc = seg
+                    loc_candidate = path_loc if (not loc_text or "location" in loc_text.lower()) and path_loc else (loc_text or path_loc)
+                    if not is_india_job(loc_candidate, title, path_loc):
+                        continue
+
+                    if "myworkdaysite.com" in host:
+                        job_url = f"https://{host}/en-US/recruiting/{tenant}/{site}{ext_path}"
+                    else:
+                        job_url = f"https://{host}/en-US/{site}{ext_path}"
+                    posted_raw = j.get("postedOn") or ""
+                    norm_loc = _normalize_location(loc_candidate)
+                    items.append(
+                        {
+                            "company": company_name,
+                            "domain": "",
+                            "source_name": "Workday ATS",
+                            "source_type": "FEED",
+                            "title": title[:180],
+                            "location": norm_loc,
+                            "is_remote": "remote" in f"{title} {norm_loc} {path_loc}".lower(),
+                            "salary_min": None,
+                            "salary_max": None,
+                            "source_url": job_url,
+                            "description": f"{title} at {company_name} ({norm_loc}) — sourced from Workday ATS.",
+                            "posted_at": parse_posted_at(posted_raw),
+                        }
+                    )
+                if offset + len(postings) >= total or len(postings) < 20 or len(items) >= 2000:
+                    break
+    except Exception as exc:
+        logger.debug(f"Workday board {tenant}/{site} skipped: {exc}")
+    return items[:2000]
+
+
+async def fetch_workday_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public enterprise Workday career portals."""
+    sem = asyncio.Semaphore(2)
+    batches = await asyncio.gather(
+        *[_fetch_single_workday_board(client, sem, h, t, s, c) for h, t, s, c in WORKDAY_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def _fetch_single_oracle_hcm_board(
+    client: httpx.AsyncClient,
+    host: str,
+    site: str,
+    india_location_id: str,
+    company_name: str,
+    max_pages: int = 35,
+    page_size: int = 200,
+    max_items: int = 6000,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    api_url = f"https://{host}/hcmRestApi/resources/latest/recruitingCEJobRequisitions"
+    headers = {"Accept": "application/json"}
+    try:
+        offset = 0
+        for _ in range(max_pages):
+            if india_location_id:
+                finder = f"findReqs;siteNumber={site},facetsList=LOCATIONS,limit={page_size},offset={offset},locationId={india_location_id}"
+            else:
+                finder = f"findReqs;siteNumber={site},facetsList=LOCATIONS,limit={page_size},offset={offset},keyword=India"
+            resp = await client.get(
+                api_url,
+                params={
+                    "onlyData": "true",
+                    "expand": "requisitionList.secondaryLocations",
+                    "finder": finder,
+                },
+                headers=headers,
+                timeout=30.0,
+            )
+            if resp.status_code != 200:
+                break
+            top_items = (resp.json() or {}).get("items") or []
+            if not top_items:
+                break
+            first = top_items[0]
+            total = int(first.get("TotalJobsCount") or 0)
+            reqs = first.get("requisitionList") or []
+            if not isinstance(reqs, list) or not reqs:
+                break
+            for j in reqs:
+                req_id = str(j.get("Id") or "").strip()
+                title = strip_html(j.get("Title") or "")
+                if not title:
+                    continue
+                primary_country = (j.get("PrimaryLocationCountry") or "").strip().upper()
+                primary_loc = (j.get("PrimaryLocation") or "").strip()
+                sec_locs = [
+                    sl
+                    for sl in (j.get("secondaryLocations") or [])
+                    if isinstance(sl, dict)
+                ]
+                sec_in = [
+                    (sl.get("Name") or "").strip()
+                    for sl in sec_locs
+                    if (sl.get("CountryCode") or "").strip().upper() == "IN" and (sl.get("Name") or "").strip()
+                ]
+                if primary_country == "IN" or is_india_job(primary_loc, title, ""):
+                    loc_str = primary_loc or (sec_in[0] if sec_in else "India")
+                elif sec_in:
+                    loc_str = sec_in[0]
+                else:
+                    continue
+                workplace = f"{j.get('WorkplaceType') or ''} {j.get('WorkplaceTypeCode') or ''}".lower()
+                raw_desc = strip_html(j.get("ShortDescriptionStr") or "")
+                norm_loc = _normalize_location(loc_str)
+                desc = raw_desc or f"{title} at {company_name} ({norm_loc}) — sourced from Oracle Cloud HCM ATS."
+                job_url = (
+                    f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}/job/{req_id}"
+                    if req_id
+                    else f"https://{host}/hcmUI/CandidateExperience/en/sites/{site}"
+                )
+                items.append(
+                    {
+                        "company": company_name,
+                        "domain": "",
+                        "source_name": "Oracle Cloud HCM ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": norm_loc,
+                        "is_remote": "remote" in f"{title} {norm_loc} {workplace}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": job_url,
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("PostedDate")),
+                    }
+                )
+            # Oracle HCM occasionally returns page_size - 1 items (e.g. 199 at limit=200), so advance by len(reqs)
+            offset += len(reqs)
+            if (total and offset >= total) or len(items) >= max_items:
+                break
+    except Exception as exc:
+        logger.debug(f"Oracle HCM board {company_name} ({host}) skipped: {exc}")
+    return items[:max_items]
+
+
+async def fetch_oracle_hcm_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public enterprise Oracle Cloud HCM career portals."""
+    batches = await asyncio.gather(
+        *[_fetch_single_oracle_hcm_board(client, h, s, lid, c) for h, s, lid, c in ORACLE_HCM_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def _fetch_single_eightfold_board(
+    client: httpx.AsyncClient,
+    host: str,
+    domain: str,
+    company_name: str,
+    max_pages: int = 30,
+    page_size: int = 10,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    api_url = f"https://{host}/api/apply/v2/jobs"
+    headers = {"Accept": "application/json"}
+    try:
+        start = 0
+        for _ in range(max_pages):
+            resp = await client.get(
+                api_url,
+                params={"domain": domain, "location": "India", "num": page_size, "start": start},
+                headers=headers,
+                timeout=20.0,
+            )
+            if resp.status_code != 200:
+                break
+            data = resp.json() or {}
+            total = int(data.get("count") or 0)
+            positions = data.get("positions") or []
+            if not isinstance(positions, list) or not positions:
+                break
+            for j in positions:
+                if not isinstance(j, dict):
+                    continue
+                title = strip_html(j.get("name") or j.get("posting_name") or "")
+                if not title:
+                    continue
+                loc_str = (j.get("location") or "").strip()
+                if not loc_str and isinstance(j.get("locations"), list) and j["locations"]:
+                    loc_str = str(j["locations"][0]).strip()
+                if not is_india_job(loc_str, title, ""):
+                    continue
+                work_opt = (j.get("work_location_option") or "").lower()
+                norm_loc = _normalize_location(loc_str)
+                desc = strip_html(j.get("job_description") or "") or f"{title} at {company_name} ({norm_loc}) — sourced from Eightfold ATS."
+                posted_raw = j.get("t_create") or j.get("t_update")
+                job_url = (j.get("canonicalPositionUrl") or f"https://{host}/careers").strip()
+                items.append(
+                    {
+                        "company": company_name,
+                        "domain": domain,
+                        "source_name": "Eightfold ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": norm_loc,
+                        "is_remote": "remote" in f"{title} {norm_loc} {work_opt}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": job_url,
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(posted_raw),
+                    }
+                )
+            start += len(positions)
+            if (total and start >= total) or len(items) >= 1000:
+                break
+    except Exception as exc:
+        logger.debug(f"Eightfold board {company_name} ({host}) skipped: {exc}")
+    return items[:1000]
+
+
+async def fetch_eightfold_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public enterprise Eightfold AI career portals."""
+    batches = await asyncio.gather(
+        *[_fetch_single_eightfold_board(client, h, d, c) for h, d, c in EIGHTFOLD_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def fetch_amazon_india(client: httpx.AsyncClient, max_items: int = 3000) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from Amazon's public iCIMS-backed jobs JSON API."""
+    items: List[Dict[str, Any]] = []
+    page_size = 100
+    try:
+        offset = 0
+        while offset < max_items:
+            resp = await client.get(
+                "https://www.amazon.jobs/en/search.json",
+                params={"country": "IND", "result_limit": page_size, "offset": offset},
+                headers={"Accept": "application/json"},
+                timeout=20.0,
+            )
+            if resp.status_code != 200:
+                break
+            data = resp.json() or {}
+            total = int(data.get("hits") or 0)
+            jobs = data.get("jobs") or []
+            if not isinstance(jobs, list) or not jobs:
+                break
+            for j in jobs:
+                title = strip_html(j.get("title") or "")
+                if not title:
+                    continue
+                loc_raw = (j.get("normalized_location") or j.get("city") or "India").strip()
+                if loc_raw.endswith(", IND"):
+                    loc_raw = f"{loc_raw[:-5]}, India"
+                norm_loc = _normalize_location(loc_raw)
+                desc_parts = [
+                    strip_html(j.get("description") or ""),
+                    strip_html(j.get("basic_qualifications") or ""),
+                    strip_html(j.get("preferred_qualifications") or ""),
+                ]
+                desc = "\n\n".join(p for p in desc_parts if p) or f"{title} at Amazon ({norm_loc})."
+                posted_str = (j.get("posted_date") or "").strip()
+                posted_at = datetime.utcnow()
+                if posted_str:
+                    try:
+                        posted_at = datetime.strptime(posted_str, "%B %d, %Y")
+                    except ValueError:
+                        posted_at = parse_posted_at(posted_str)
+                job_path = (j.get("job_path") or "").strip()
+                job_url = f"https://www.amazon.jobs{job_path}" if job_path.startswith("/") else "https://www.amazon.jobs/en/locations/india"
+                items.append(
+                    {
+                        "company": (j.get("company_name") or "Amazon").strip() or "Amazon",
+                        "domain": "amazon.jobs",
+                        "source_name": "Amazon iCIMS ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": norm_loc,
+                        "is_remote": "virtual" in f"{title} {norm_loc}".lower() or "remote" in f"{title} {norm_loc}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": job_url,
+                        "description": desc[:3500],
+                        "posted_at": posted_at,
+                    }
+                )
+            offset += len(jobs)
+            if (total and offset >= total) or len(jobs) < page_size:
+                break
+    except Exception as exc:
+        logger.debug(f"Amazon India ATS fetch skipped: {exc}")
+    return items[:max_items]
+
+
+async def _fetch_single_phenom_board(
+    client: httpx.AsyncClient,
+    widgets_url: str,
+    lang: str,
+    company_name: str,
+    max_items: int = 2000,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    page_size = 100
+    try:
+        offset = 0
+        while offset < max_items:
+            payload = {
+                "lang": lang,
+                "deviceType": "desktop",
+                "country": "global",
+                "pageName": "search-results",
+                "ddoKey": "refineSearch",
+                "sortBy": "",
+                "subsearch": "",
+                "from": offset,
+                "jobs": True,
+                "counts": False,
+                "all_fields": ["country"],
+                "size": page_size,
+                "selected_fields": {"country": ["India"]},
+            }
+            resp = await client.post(
+                widgets_url,
+                json=payload,
+                headers={"Content-Type": "application/json", "Accept": "application/json"},
+                timeout=20.0,
+            )
+            if resp.status_code != 200:
+                break
+            rs = (resp.json() or {}).get("refineSearch") or {}
+            total = int(rs.get("totalHits") or 0)
+            jobs = (rs.get("data") or {}).get("jobs") or []
+            if not isinstance(jobs, list) or not jobs:
+                break
+            for j in jobs:
+                if not isinstance(j, dict):
+                    continue
+                title = strip_html(j.get("title") or "")
+                if not title:
+                    continue
+                loc_str = (j.get("location") or j.get("cityStateCountry") or "").strip()
+                if not loc_str:
+                    loc_str = ", ".join(p for p in (j.get("city") or "", j.get("state") or "", "India") if p)
+                if not is_india_job(loc_str, title, ""):
+                    continue
+                norm_loc = _normalize_location(loc_str)
+                skills = j.get("ml_skills") or []
+                teaser = strip_html(j.get("descriptionTeaser") or "")
+                desc = teaser or f"{title} at {company_name} ({norm_loc}) — sourced from Phenom ATS."
+                if isinstance(skills, list) and skills:
+                    desc = f"{desc}\n\nSkills: {', '.join(str(s) for s in skills[:25])}"
+                job_url = (j.get("applyUrl") or widgets_url.replace("/widgets", "")).strip()
+                items.append(
+                    {
+                        "company": company_name,
+                        "domain": "",
+                        "source_name": "Phenom ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": norm_loc,
+                        "is_remote": "remote" in f"{title} {norm_loc}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": job_url,
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("postedDate") or j.get("dateCreated")),
+                    }
+                )
+            offset += len(jobs)
+            if (total and offset >= total) or len(jobs) < page_size:
+                break
+    except Exception as exc:
+        logger.debug(f"Phenom board {company_name} skipped: {exc}")
+    return items[:max_items]
+
+
+async def fetch_phenom_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public enterprise Phenom People career portals."""
+    batches = await asyncio.gather(
+        *[_fetch_single_phenom_board(client, u, l, c) for u, l, c in PHENOM_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
+async def _fetch_single_sap_sf_board(
+    client: httpx.AsyncClient,
+    base_url: str,
+    company_name: str,
+    max_pages: int = 180,
+) -> List[Dict[str, Any]]:
+    items: List[Dict[str, Any]] = []
+    seen_urls: set[str] = set()
+    sem_url = f"{base_url.rstrip('/')}/tile-search-results/"
+    headers = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36"}
+    try:
+        for page in range(max_pages):
+            startrow = page * 25
+            resp = await client.get(
+                sem_url,
+                params={"q": "", "locationsearch": "India", "startrow": startrow},
+                headers=headers,
+                timeout=20.0,
+            )
+            if resp.status_code != 200:
+                break
+            body = resp.text or ""
+            tiles = body.split('<li class="job-tile')[1:]
+            if not tiles:
+                break
+            new_on_page = 0
+            for tile in tiles:
+                url_m = re.search(r'data-url="([^"]+)"', tile)
+                title_m = re.search(r'class="jobTitle-link[^"]*"[^>]*>(.*?)</a>', tile, re.I | re.S)
+                if not url_m or not title_m:
+                    continue
+                rel_url = html.unescape(url_m.group(1)).strip()
+                full_url = rel_url if rel_url.startswith("http") else f"{base_url.rstrip('/')}{rel_url}"
+                if full_url in seen_urls:
+                    continue
+                seen_urls.add(full_url)
+                title = strip_html(title_m.group(1))
+                if not title:
+                    continue
+                # Extract city hint from tile location or URL slug when available
+                loc_str = "India"
+                loc_m = re.search(r'class="[^"]*jobLocation[^"]*"[^>]*>(.*?)</span>', tile, re.I | re.S)
+                if loc_m:
+                    cand = strip_html(loc_m.group(1))
+                    if cand and is_india_job(cand, title, ""):
+                        loc_str = cand
+                if loc_str == "India":
+                    seg_m = re.search(r"/job/([^/]+)/", rel_url)
+                    if seg_m:
+                        first_tok = seg_m.group(1).split("-")[0].replace("_", " ").strip()
+                        if first_tok and is_india_job(first_tok, title, ""):
+                            loc_str = first_tok
+                norm_loc = _normalize_location(loc_str)
+                items.append(
+                    {
+                        "company": company_name,
+                        "domain": "",
+                        "source_name": "SAP SuccessFactors ATS",
+                        "source_type": "FEED",
+                        "title": title[:180],
+                        "location": norm_loc,
+                        "is_remote": "remote" in f"{title} {norm_loc}".lower(),
+                        "salary_min": None,
+                        "salary_max": None,
+                        "source_url": full_url,
+                        "description": f"{title} at {company_name} ({norm_loc}) — sourced from SAP SuccessFactors ATS.",
+                        "posted_at": datetime.utcnow(),
+                    }
+                )
+                new_on_page += 1
+            if new_on_page == 0 or len(tiles) < 25:
+                break
+    except Exception as exc:
+        logger.debug(f"SAP SF board {company_name} ({base_url}) skipped: {exc}")
+    return items
+
+
+async def fetch_sap_sf_india(client: httpx.AsyncClient) -> List[Dict[str, Any]]:
+    """Fetch India-based roles from public enterprise SAP SuccessFactors CSB portals."""
+    batches = await asyncio.gather(
+        *[_fetch_single_sap_sf_board(client, u, c) for u, c in SAP_SF_INDIA_BOARDS],
+        return_exceptions=True,
+    )
+    items: List[Dict[str, Any]] = []
+    for batch in batches:
+        if isinstance(batch, list):
+            items.extend(batch)
+    return items
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
@@ -1456,19 +2270,35 @@ async def collect_all_india_jobs(
     foundit_all_jobs: bool = True,
     foundit_skip_ids: Optional[List[str]] = None,
 ) -> List[Dict[str, Any]]:
-    """Collect India-only jobs exclusively from Foundit (via JSearch Foundit query, or Apify if credited)."""
-    if not jsearch_key:
+    """Concurrently collect India-only jobs exclusively from all direct ATS boards (339 boards, free)."""
+    if not include_static_boards:
         return []
-    async with httpx.AsyncClient(timeout=35.0, follow_redirects=True) as client:
-        raw_items = await fetch_jsearch_india(client, f"{query or 'Software Engineer'} Foundit", jsearch_key)
-    foundit_items: List[Dict[str, Any]] = []
-    for item in raw_items:
-        src_low = (item.get("source_name") or "").lower()
-        url_low = (item.get("source_url") or "").lower()
-        if "foundit" in src_low or "foundit.in" in url_low:
-            item["source_name"] = "Foundit"
-            foundit_items.append(item)
-    logger.info(
-        f"Sync batch '{query}' (Foundit-only via JSearch) fetched: {len(foundit_items)} Foundit of {len(raw_items)} JSearch items"
-    )
-    return foundit_items
+    labeled_tasks: List[Tuple[str, Any]] = []
+    async with httpx.AsyncClient(timeout=60.0, follow_redirects=True) as client:
+        labeled_tasks = [
+            ("AmazonICIMS", fetch_amazon_india(client)),
+            ("SAP_SF", fetch_sap_sf_india(client)),
+            ("Phenom", fetch_phenom_india(client)),
+            ("OracleHCM", fetch_oracle_hcm_india(client)),
+            ("Eightfold", fetch_eightfold_india(client)),
+            ("Workday", fetch_workday_india(client)),
+            ("Greenhouse", fetch_greenhouse_india(client)),
+            ("Lever", fetch_lever_india(client)),
+            ("Ashby", fetch_ashby_india(client)),
+            ("SmartRecruiters", fetch_smartrecruiters_india(client)),
+            ("Workable", fetch_workable_india(client)),
+            ("ATS_URLs", fetch_ats_boards_india(client)),
+        ]
+        results = await asyncio.gather(*(t for _, t in labeled_tasks), return_exceptions=True)
+
+    collected: List[Dict[str, Any]] = []
+    breakdown: Dict[str, int] = {}
+    for (label, _), batch in zip(labeled_tasks, results):
+        if isinstance(batch, list):
+            breakdown[label] = len(batch)
+            collected.extend(batch)
+        else:
+            breakdown[label] = -1
+            logger.warning(f"ATS board task {label} failed: {batch}")
+    logger.info(f"ATS-only sync fetched: {breakdown} (total={len(collected)})")
+    return collected

@@ -429,7 +429,7 @@ def extract_skills_from_text(text: str) -> List[str]:
     return found
 
 
-@lru_cache(maxsize=32768)
+@lru_cache(maxsize=65536)
 def _extract_job_skills_cached(job_title: str, job_description: str) -> Tuple[Tuple[str, ...], frozenset]:
     jd_skills = extract_skills_from_text(f"{job_title}\n{job_description}")
     explicit_low: Set[str] = {s.lower() for s in jd_skills}
