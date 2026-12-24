@@ -1849,6 +1849,8 @@ export default function ExplorePage() {
                 </Button>
               </div>
             </div>
+              </>
+            )}
               </Card>
             </motion.div>
           </motion.div>
