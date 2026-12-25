@@ -321,18 +321,25 @@ export default function ExplorePage() {
   const handleSyncLive = async () => {
     setSyncing(true);
     try {
-      const syncParams = query.trim() ? { query: query.trim() } : undefined;
+      const syncParams: Record<string, string> = {};
+      if (query.trim()) syncParams.query = query.trim();
+      if (sourceFilter.trim()) syncParams.source_filter = sourceFilter.trim();
       const res = await apiClient.post("/jobs/sync", null, {
-        params: syncParams,
+        params: Object.keys(syncParams).length ? syncParams : undefined,
       });
       const inserted = res.data?.data?.inserted ?? 0;
+      const updated = res.data?.data?.updated ?? 0;
+      const removed = res.data?.data?.removed ?? 0;
       await fetchJobs();
-      setTrackMessage({
-        text:
-          inserted > 0
-            ? `Synced ${inserted} new India job${inserted === 1 ? "" : "s"} across portals.`
-            : "India portals are up to date — no new duplicates added.",
-      });
+      const parts: string[] = [];
+      if (inserted > 0) parts.push(`synced ${inserted} new`);
+      if (updated > 0) parts.push(`updated ${updated}`);
+      if (removed > 0) parts.push(`removed ${removed} expired/closed`);
+      const syncMsg =
+        parts.length > 0
+          ? `Live portal sync complete: ${parts.join(", ")} India listing(s).`
+          : "India portals are up to date — no new, updated, or removed jobs.";
+      setTrackMessage({ text: syncMsg });
       setTimeout(() => setTrackMessage(null), 4000);
     } catch {
       setTrackMessage({
@@ -480,6 +487,19 @@ export default function ExplorePage() {
   const handleSelectJob = (job: ExploreJob) => {
     setSelected(job);
     void logViewedJob(job, "Viewed profile from", true);
+    void apiClient.get(`/jobs/${encodeURIComponent(job.job_id)}`).catch((err: unknown) => {
+      const status = (err as { response?: { status?: number } })?.response?.status;
+      if (status === 404) {
+        setSelected((curr) => (curr?.job_id === job.job_id ? null : curr));
+        setJobs((prev) => prev.filter((item) => item.job_id !== job.job_id));
+        setTotalJobs((prev) => Math.max(0, prev - 1));
+        setTrackMessage({
+          text: `"${job.title}" was removed or expired on ${job.source_name} and has been cleared from Job360.`,
+          isError: true,
+        });
+        setTimeout(() => setTrackMessage(null), 5000);
+      }
+    });
   };
 
   const handleApplyRedirect = (job: ExploreJob) => {
@@ -646,6 +666,8 @@ export default function ExplorePage() {
               <option value="We Work Remotely">We Work Remotely</option>
               <option value="Indeed">Indeed India</option>
               <option value="Foundit">Foundit</option>
+              <option value="WorkIndia">WorkIndia</option>
+              <option value="JobHai">JobHai</option>
               <option value="Adzuna">Adzuna India</option>
               <option value="Careerjet">Careerjet India</option>
               <option value="Jooble">Jooble India</option>

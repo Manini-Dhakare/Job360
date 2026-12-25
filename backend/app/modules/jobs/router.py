@@ -9,7 +9,7 @@ from app.common.responses import standard_success_response
 from app.core.database import get_db_session
 from app.core.security import get_current_user
 from app.modules.auth.models import User
-from app.modules.jobs.aggregators import strip_html
+from app.modules.jobs.aggregators import ensure_english_ui_job_fields, strip_html
 from app.modules.jobs.models import Company, Job, JobSource
 from app.modules.jobs.service import JobService
 from app.modules.matching.service import MatchingService, compute_job_scores
@@ -54,17 +54,22 @@ async def search_jobs(
 @router.post("/sync")
 async def sync_jobs(
     query: Optional[str] = Query(default=None),
+    source_filter: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
+    """Pull fresh India listings and remove portal-closed/expired jobs across user's roles."""
     target_roles = await JobService.get_user_target_roles(db, current_user)
     primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
     extra_queries = [] if (query and query.strip()) else target_roles[1:]
-    inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries
+    stats = await JobService.sync_external_sources_detailed(
+        db,
+        query=primary_query,
+        extra_queries=extra_queries,
+        verify_limit=40,
+        source_filter=source_filter,
     )
-    return standard_success_response({"inserted": inserted})
+    return standard_success_response(stats)
 
 
 @router.get("/{job_id}")
@@ -91,21 +96,30 @@ async def get_job_detail(
     if not row:
         raise HTTPException(status_code=status.HTTP_404_NOT_FOUND, detail="Job not found.")
     job, company, source = row
+    if not await JobService.verify_single_job_live(db, job):
+        raise HTTPException(
+            status_code=status.HTTP_404_NOT_FOUND,
+            detail="This job listing has expired or was removed on the source portal.",
+        )
+    raw_company = (company.name if company else None) or job.company_name or "Company"
+    ui_title, ui_company, ui_location, ui_desc = ensure_english_ui_job_fields(
+        job.title, raw_company, job.location, strip_html(job.description), job.source_url
+    )
     profile, resume = await MatchingService.get_candidate_context(db, current_user)
     scores = compute_job_scores(
-        job.title, job.description, job.location, bool(job.is_remote), job.min_yoe or 0, profile, resume
+        ui_title, ui_desc, ui_location, bool(job.is_remote), job.min_yoe or 0, profile, resume
     )
     return standard_success_response(
         {
             "job_id": str(job.job_id),
-            "title": job.title,
-            "company_name": (company.name if company else None) or job.company_name or "Company",
+            "title": ui_title,
+            "company_name": ui_company,
             "source_name": (source.source_name if source else None) or job.source_platform or "Direct Portal",
             "source_url": job.source_url,
-            "location": job.location,
+            "location": ui_location,
             "is_remote": bool(job.is_remote),
             "posted_at": job.posted_at.isoformat() if job.posted_at else None,
-            "description": strip_html(job.description),
+            "description": ui_desc,
             **scores,
         }
     )

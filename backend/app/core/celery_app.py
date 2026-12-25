@@ -26,6 +26,16 @@ celery_app.autodiscover_tasks([
 ])
 
 celery_app.conf.beat_schedule = {
+    "sync-jobhai-live-every-30-min": {
+        "task": "tasks.ingest_external_job_feeds",
+        "schedule": 30 * 60,
+        "kwargs": {"query": "", "source_filter": "JobHai"},
+    },
+    "sync-workindia-live-every-60-min": {
+        "task": "tasks.ingest_external_job_feeds",
+        "schedule": 60 * 60,
+        "kwargs": {"query": "", "source_filter": "WorkIndia"},
+    },
     "sync-india-jobs-every-6-hours": {
         "task": "tasks.ingest_external_job_feeds",
         "schedule": 6 * 60 * 60,

@@ -98,7 +98,13 @@ class Settings(BaseSettings):
     APIFY_API_TOKEN: str = ""
     APIFY_NAUKRI_ACTOR_ID: str = ""
     APIFY_LINKEDIN_ACTOR_ID: str = ""
+    APIFY_JOBHAI_ACTOR_ID: str = ""
+    REEFAPI_KEY: str = ""
+    GOOGLE_SEARCH_API_KEY: str = ""
+    EXA_API_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
+    AUTO_JOB_SYNC_ENABLED: bool = True
+    AUTO_JOB_SYNC_INTERVAL_MINUTES: int = 30
 
     # Email & SMS OTP Delivery
     SENDGRID_API_KEY: str = ""

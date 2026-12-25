@@ -335,8 +335,52 @@ async def lifespan(app: FastAPI):
             logger.info("Database schema verified/initialized.")
         except Exception as exc:
             logger.warning(f"Database auto-init skipped (is PostgreSQL running?): {exc}")
+
+    import asyncio
+    import sys
+
+    auto_sync_task = None
+    is_test_runtime = (
+        "pytest" in sys.modules
+        or (settings.ENVIRONMENT or "").strip().lower() == "test"
+    )
+    if settings.AUTO_JOB_SYNC_ENABLED and not is_test_runtime:
+        interval_sec = max(300, int(settings.AUTO_JOB_SYNC_INTERVAL_MINUTES) * 60)
+
+        async def _background_live_job_sync_loop() -> None:
+            from app.core.database import AsyncSessionLocal
+            from app.modules.jobs.service import JobService
+
+            while True:
+                try:
+                    await asyncio.sleep(interval_sec)
+                    async with AsyncSessionLocal() as sync_db:
+                        jh_stats = await JobService.sync_external_sources_detailed(
+                            sync_db, query="", source_filter="JobHai", verify_limit=15
+                        )
+                        wi_stats = await JobService.sync_external_sources_detailed(
+                            sync_db, query="", source_filter="WorkIndia", verify_limit=40
+                        )
+                        logger.info(
+                            "Auto live sync cycle complete | "
+                            f"JobHai(+{jh_stats['inserted']}/~{jh_stats.get('updated', 0)}/-{jh_stats['removed']}) "
+                            f"WorkIndia(+{wi_stats['inserted']}/~{wi_stats.get('updated', 0)}/-{wi_stats['removed']})"
+                        )
+                except asyncio.CancelledError:
+                    break
+                except Exception as exc:
+                    logger.warning(f"Background live job sync cycle error: {exc}")
+
+        auto_sync_task = asyncio.create_task(_background_live_job_sync_loop())
+
     yield
     logger.info("Shutting down Job360 backend application services...")
+    if auto_sync_task is not None:
+        auto_sync_task.cancel()
+        try:
+            await auto_sync_task
+        except asyncio.CancelledError:
+            pass
     try:
         from app.ai.groq_client import close_http_client
         await close_http_client()
