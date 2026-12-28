@@ -46,7 +46,7 @@ async def search_jobs(
         match_roles=match_roles,
         page=page,
         page_size=page_size,
-        auto_sync_if_low=True,
+        auto_sync_if_low=False,
     )
     return standard_success_response(data)
 

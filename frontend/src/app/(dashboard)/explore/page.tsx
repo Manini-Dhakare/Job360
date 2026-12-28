@@ -373,9 +373,17 @@ export default function ExplorePage() {
             : "India portals are up to date — no new duplicates added.",
       });
       setTimeout(() => setTrackMessage(null), 4000);
-    } catch {
+    } catch (err: unknown) {
+      const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
+      const detail = axiosErr?.response?.data?.detail || axiosErr?.response?.data?.message;
+      const status = axiosErr?.response?.status;
+      const text = axiosErr?.response
+        ? detail
+          ? `Failed to sync live jobs (${status}): ${detail}`
+          : `Failed to sync live jobs (${status ?? "unknown"}): ${axiosErr?.message || "Server timed out or returned an error."}`
+        : "Failed to sync live jobs. Unable to reach the backend server.";
       setTrackMessage({
-        text: "Failed to sync live jobs. Make sure the backend server is running on port 8000.",
+        text,
         isError: true,
       });
     } finally {

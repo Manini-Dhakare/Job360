@@ -597,6 +597,8 @@ _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
 _MAX_CANDIDATE_SCAN = 300
+_COUNT_CACHE: Dict[tuple, tuple[int, datetime]] = {}
+_COUNT_CACHE_TTL = timedelta(minutes=5)
 
 
 class JobService:
@@ -829,12 +831,6 @@ class JobService:
         page_size: int = 20,
         auto_sync_if_low: bool = True,
     ) -> Dict[str, Any]:
-        global _LAST_EXPIRY_RUN
-        now = datetime.utcnow()
-        if _LAST_EXPIRY_RUN is None or (now - _LAST_EXPIRY_RUN) >= timedelta(hours=1):
-            _LAST_EXPIRY_RUN = now
-            await JobService.expire_stale_jobs(db, days=90)
-
         await JobService.ensure_seed_jobs(db)
         profile, resume = await MatchingService.get_candidate_context(db, user)
         target_role_str = profile.target_role if profile else None
@@ -957,22 +953,44 @@ class JobService:
         total = len(scored)
         # Report true DB total instead of capping the badge at _MAX_CANDIDATE_SCAN (300)
         if min_score <= 0 and len(rows) >= _MAX_CANDIDATE_SCAN:
-            count_stmt = (
-                select(func.count(Job.job_id))
-                .outerjoin(Company, Job.company_id == Company.company_id)
-                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+            now_ts = datetime.utcnow()
+            cache_key = (
+                str(user.user_id),
+                q_low,
+                tuple(loc_terms),
+                bool(remote) if remote is not None else None,
+                src_low,
+                target_role_str if match_roles and not q_low else "",
+                bool(match_roles),
             )
-            count_stmt = _apply_job_sql_filters(
-                count_stmt,
-                user_id=user.user_id,
-                location=location,
-                remote=remote,
-                query=query,
-                source_filter=source_filter,
-                target_role_str=target_role_str,
-                match_roles=match_roles,
-            )
-            db_total = int((await db.execute(count_stmt)).scalar() or 0)
+            cached = _COUNT_CACHE.get(cache_key)
+            if cached and (now_ts - cached[1]) < _COUNT_CACHE_TTL:
+                db_total = cached[0]
+            else:
+                db_total = total
+                try:
+                    count_stmt = select(func.count(Job.job_id))
+                    if q_low:
+                        count_stmt = count_stmt.outerjoin(Company, Job.company_id == Company.company_id)
+                    if src_low:
+                        count_stmt = count_stmt.outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                    count_stmt = _apply_job_sql_filters(
+                        count_stmt,
+                        user_id=user.user_id,
+                        location=location,
+                        remote=remote,
+                        query=query,
+                        source_filter=source_filter,
+                        target_role_str=target_role_str,
+                        match_roles=match_roles,
+                    )
+                    db_total = int((await db.execute(count_stmt)).scalar() or 0)
+                    if len(_COUNT_CACHE) >= 256:
+                        _COUNT_CACHE.clear()
+                    _COUNT_CACHE[cache_key] = (db_total, now_ts)
+                except Exception as exc:
+                    await db.rollback()
+                    print(f"[JobService] Count query skipped after error: {exc}")
             if db_total > total:
                 total = db_total
         safe_page_size = max(1, min(100, page_size))
