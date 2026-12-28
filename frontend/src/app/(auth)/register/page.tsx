@@ -21,6 +21,7 @@ import {
 } from "lucide-react";
 import { apiClient } from "@/lib/api-client";
 import { isValidEmail } from "@/lib/utils";
+import { useUserStore } from "@/stores/user-store";
 import {
   COUNTRY_CODES,
   DEFAULT_COUNTRY_ISO,
@@ -31,6 +32,7 @@ import {
 
 export default function RegisterPage() {
   const router = useRouter();
+  const { setUser, setCredits } = useUserStore();
 
   const [fullName, setFullName] = useState("");
   const [email, setEmail] = useState("");
@@ -111,15 +113,38 @@ export default function RegisterPage() {
       });
 
       if (response.data?.success) {
-        const emailSent = response.data?.data?.welcome_email_sent;
-        setSuccessMessage(
-          emailSent
-            ? "Account created successfully! A confirmation email has been sent & 5 free credits granted. Redirecting to login..."
-            : "Account created successfully! 5 free credits granted. Redirecting to login..."
-        );
-        setTimeout(() => {
-          router.push("/login?registered=true");
-        }, 1500);
+        const authData = response.data?.data;
+        const emailSent = authData?.welcome_email_sent;
+        if (authData?.access_token && authData?.user) {
+          if (typeof window !== "undefined") {
+            localStorage.setItem("job360_access_token", authData.access_token);
+            localStorage.removeItem("job360_refresh_token");
+            localStorage.setItem("job360_user", JSON.stringify(authData.user));
+          }
+          setUser(authData.user);
+          setCredits({
+            balance: authData.user.credits_balance ?? authData.user.credits ?? 5,
+            lifetime_granted: 5,
+            lifetime_consumed: 0,
+          });
+          setSuccessMessage(
+            emailSent
+              ? "Account created successfully! A confirmation email has been sent & 5 free credits granted. Setting up your profile..."
+              : "Account created successfully! 5 free credits granted. Setting up your profile..."
+          );
+          setTimeout(() => {
+            router.push("/onboarding");
+          }, 800);
+        } else {
+          setSuccessMessage(
+            emailSent
+              ? "Account created successfully! A confirmation email has been sent & 5 free credits granted. Redirecting to login..."
+              : "Account created successfully! 5 free credits granted. Redirecting to login..."
+          );
+          setTimeout(() => {
+            router.push("/login?registered=true");
+          }, 1500);
+        }
       } else {
         setErrorMessage(
           response.data?.error?.message || "Registration failed. Please try again."

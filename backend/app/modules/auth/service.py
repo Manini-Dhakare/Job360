@@ -215,6 +215,7 @@ class AuthService:
                 "role": user.role,
                 "headline": profile.headline if profile else None,
                 "target_role": profile.target_role if profile else None,
+                "onboarding_completed": bool(profile and profile.target_role),
                 "location": profile.location if profile else None,
                 "credits": credit.balance if credit else 0,
             },

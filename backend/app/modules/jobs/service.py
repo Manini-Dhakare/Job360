@@ -6,8 +6,9 @@ import re
 from datetime import datetime, timedelta
 from typing import Any, Dict, List, Optional, Tuple
 
-from sqlalchemy import func, or_, select, update
+from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.orm import defer
 
 from app.core.config import settings
 from app.modules.auth.models import User
@@ -202,15 +203,20 @@ def _apply_job_sql_filters(
             )
         else:
             like_s = f"%{src_low}%"
-            like_s_compact = f"%{src_low.replace(' ', '')}%"
-            stmt = stmt.where(
-                or_(
-                    JobSource.source_name.ilike(like_s),
-                    Job.source_platform.ilike(like_s),
-                    JobSource.source_name.ilike(like_s_compact),
-                    Job.source_platform.ilike(like_s_compact),
+            src_clauses = [
+                JobSource.source_name.ilike(like_s),
+                Job.source_platform.ilike(like_s),
+            ]
+            compact = src_low.replace(" ", "")
+            if compact and compact != src_low:
+                like_s_compact = f"%{compact}%"
+                src_clauses.extend(
+                    [
+                        JobSource.source_name.ilike(like_s_compact),
+                        Job.source_platform.ilike(like_s_compact),
+                    ]
                 )
-            )
+            stmt = stmt.where(or_(*src_clauses))
 
     if match_roles and target_role_str and not q_low:
         role_kws = _target_role_sql_keywords(target_role_str)
@@ -796,10 +802,59 @@ class JobService:
         target_role_str: Optional[str] = None,
         match_roles: bool = False,
     ):
+        try:
+            is_pg = db.get_bind().dialect.name == "postgresql"
+        except Exception:
+            is_pg = False
+        has_ilike_filter = bool(
+            (query and query.strip())
+            or (location and location.strip())
+            or (source_filter and source_filter.strip())
+            or (match_roles and target_role_str and not (query and query.strip()))
+        )
+
+        # On large PostgreSQL tables (600k+ rows), unindexed ILIKE + ORDER BY posted_at
+        # can trigger 69s+ sequential scans. Scan a bounded recent window first.
+        if is_pg and has_ilike_filter:
+            recent_ids_subq = (
+                select(Job.job_id)
+                .where(
+                    Job.status == "ACTIVE",
+                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id)
+                    if user_id is not None
+                    else Job.created_by_user_id.is_(None),
+                )
+                .order_by(Job.posted_at.desc())
+                .limit(2500)
+                .subquery()
+            )
+            fast_stmt = (
+                select(Job, Company, JobSource)
+                .join(recent_ids_subq, Job.job_id == recent_ids_subq.c.job_id)
+                .outerjoin(Company, Job.company_id == Company.company_id)
+                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                .options(defer(Job.embedding))
+            )
+            fast_stmt = _apply_job_sql_filters(
+                fast_stmt,
+                user_id=user_id,
+                location=location,
+                remote=remote,
+                query=query,
+                source_filter=source_filter,
+                target_role_str=target_role_str,
+                match_roles=match_roles,
+            )
+            fast_stmt = fast_stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
+            fast_rows = (await db.execute(fast_stmt)).all()
+            if fast_rows:
+                return fast_rows
+
         stmt = (
             select(Job, Company, JobSource)
             .outerjoin(Company, Job.company_id == Company.company_id)
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+            .options(defer(Job.embedding))
         )
         stmt = _apply_job_sql_filters(
             stmt,
@@ -812,6 +867,15 @@ class JobService:
             match_roles=match_roles,
         )
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
+        if is_pg:
+            try:
+                await db.execute(text("SET LOCAL statement_timeout = '8000ms'"))
+                res = await db.execute(stmt)
+                return res.all()
+            except Exception as exc:
+                await db.rollback()
+                print(f"[JobService] Full candidate scan timed out/skipped: {exc}")
+                return []
         res = await db.execute(stmt)
         return res.all()
 
@@ -969,6 +1033,12 @@ class JobService:
             else:
                 db_total = total
                 try:
+                    try:
+                        is_pg = db.get_bind().dialect.name == "postgresql"
+                    except Exception:
+                        is_pg = False
+                    if is_pg:
+                        await db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
                     count_stmt = select(func.count(Job.job_id))
                     if q_low:
                         count_stmt = count_stmt.outerjoin(Company, Job.company_id == Company.company_id)
