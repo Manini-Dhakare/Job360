@@ -426,9 +426,10 @@ async def fetch_careerjet_india(
     api_key: str,
     locale_code: str = "en_IN",
     user_ip: str = "127.0.0.1",
+    location: str = "India",
     referer_url: str = "https://job360.ai/explore",
     page_size: int = 100,
-    max_pages: int = 2,
+    max_pages: int = 5,
 ) -> List[Dict[str, Any]]:
     """Fetch India jobs via Careerjet Public API v4 (HTTP Basic Auth)."""
     if not api_key:
@@ -439,30 +440,39 @@ async def fetch_careerjet_india(
         "Referer": referer_url,
     }
     try:
-        for page in range(1, max_pages + 1):
-            resp = await client.get(
-                "https://search.api.careerjet.net/v4/query",
-                params={
-                    "locale_code": locale_code or "en_IN",
-                    "keywords": query or "software engineer",
-                    "location": "India",
-                    "sort": "date",
-                    "page": page,
-                    "page_size": page_size,
-                    "user_ip": user_ip or "127.0.0.1",
-                    "user_agent": _DEFAULT_USER_AGENT,
-                },
-                auth=(api_key, ""),
-                headers=headers,
-            )
+        responses = await asyncio.gather(
+            *(
+                client.get(
+                    "https://search.api.careerjet.net/v4/query",
+                    params={
+                        "locale_code": locale_code or "en_IN",
+                        "keywords": query or "software engineer",
+                        "location": location or "India",
+                        "sort": "date",
+                        "page": page,
+                        "page_size": page_size,
+                        "user_ip": user_ip or "127.0.0.1",
+                        "user_agent": _DEFAULT_USER_AGENT,
+                    },
+                    auth=(api_key, ""),
+                    headers=headers,
+                    timeout=25.0,
+                )
+                for page in range(1, max_pages + 1)
+            ),
+            return_exceptions=True,
+        )
+        for resp in responses:
+            if not isinstance(resp, httpx.Response):
+                continue
             if resp.status_code != 200:
                 logger.warning(
                     f"Careerjet v4 returned {resp.status_code}: {resp.text[:200]}"
                 )
-                break
+                continue
             jobs = resp.json().get("jobs", [])
             if not isinstance(jobs, list) or not jobs:
-                break
+                continue
             for j in jobs:
                 if not isinstance(j, dict):
                     continue
@@ -1299,6 +1309,175 @@ async def fetch_apify_linkedin_jobs(
     return items
 
 
+async def fetch_brightdata_jobs(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str = "",
+    dataset_id: str = "",
+    source_name: str = "LinkedIn",
+    limit_per_input: int = 30,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs via Bright Data Web Scraper API v3 (keyword discovery)."""
+    if not api_key or not dataset_id:
+        return []
+    items: List[Dict[str, Any]] = []
+    try:
+        resp = await client.post(
+            "https://api.brightdata.com/datasets/v3/scrape",
+            params={
+                "dataset_id": dataset_id,
+                "format": "json",
+                "type": "discover_new",
+                "discover_by": "keyword",
+                "limit_per_input": str(limit_per_input),
+            },
+            headers={
+                "Authorization": f"Bearer {api_key}",
+                "Content-Type": "application/json",
+            },
+            json=[
+                {
+                    "location": "India",
+                    "keyword": query or "software engineer",
+                }
+            ],
+            timeout=65.0,
+        )
+        if resp.status_code == 202:
+            snapshot_id = (resp.json() or {}).get("snapshot_id")
+            logger.info(f"Bright Data {source_name} queued async snapshot={snapshot_id}")
+            return []
+        if resp.status_code != 200:
+            logger.warning(f"Bright Data {source_name} returned {resp.status_code}: {resp.text[:200]}")
+            return []
+        rows = resp.json()
+        if not isinstance(rows, list):
+            return []
+        for j in rows:
+            if not isinstance(j, dict):
+                continue
+            title = (j.get("job_title") or j.get("title") or "").strip()
+            if not title:
+                continue
+            loc = (j.get("job_location") or j.get("location") or "India").strip()
+            desc = strip_html(str(j.get("job_summary") or j.get("description") or title))
+            if not is_india_job(loc, title, desc):
+                continue
+            company_name = (j.get("company_name") or j.get("company") or "Company").strip()[:255]
+            items.append(
+                {
+                    "company": company_name,
+                    "domain": "",
+                    "source_name": source_name,
+                    "source_type": "API",
+                    "title": title[:255],
+                    "location": _normalize_location(loc)[:255],
+                    "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                    "salary_min": j.get("salary_min") or None,
+                    "salary_max": j.get("salary_max") or None,
+                    "source_url": j.get("url") or j.get("apply_link") or "",
+                    "description": desc[:3500],
+                    "posted_at": parse_posted_at(j.get("job_posted_date") or j.get("posted_date") or j.get("date")),
+                }
+            )
+    except Exception as exc:
+        logger.warning(f"Bright Data {source_name} fetch skipped: {exc}")
+    return items
+
+
+async def fetch_reefapi_naukri_jobs(
+    client: httpx.AsyncClient,
+    query: str,
+    api_key: str = "",
+    location: str = "India",
+    max_pages: int = 2,
+) -> List[Dict[str, Any]]:
+    """Fetch India jobs from Naukri via ReefAPI (1 credit per 20 jobs)."""
+    if not api_key:
+        return []
+    items: List[Dict[str, Any]] = []
+    headers = {"x-api-key": api_key, "content-type": "application/json"}
+    try:
+        responses = await asyncio.gather(
+            *(
+                client.post(
+                    "https://api.reefapi.com/naukri/v1/search",
+                    headers=headers,
+                    json={
+                        "keyword": query or "software engineer",
+                        "location": location or "India",
+                        "page": page,
+                    },
+                    timeout=20.0,
+                )
+                for page in range(1, max_pages + 1)
+            ),
+            return_exceptions=True,
+        )
+        for resp in responses:
+            if not isinstance(resp, httpx.Response) or resp.status_code != 200:
+                continue
+            jobs = (resp.json().get("data") or {}).get("jobs") or []
+            if not isinstance(jobs, list):
+                continue
+            for j in jobs:
+                if not isinstance(j, dict):
+                    continue
+                title = (j.get("title") or "").strip()
+                if not title:
+                    continue
+                comp_obj = j.get("company") or {}
+                company_name = (
+                    comp_obj.get("name") if isinstance(comp_obj, dict) else str(comp_obj or "Company")
+                ) or "Company"
+                locs = j.get("locations") or j.get("location") or []
+                if isinstance(locs, list):
+                    loc = ", ".join(
+                        (x.get("label") or x.get("city") or str(x)) if isinstance(x, dict) else str(x)
+                        for x in locs
+                        if x
+                    )
+                else:
+                    loc = str(locs or "India")
+                loc = loc.strip() or "India"
+                exp_obj = j.get("experience") or {}
+                exp_txt = exp_obj.get("printed") if isinstance(exp_obj, dict) else ""
+                sal_obj = j.get("salary") or {}
+                sal_min = sal_obj.get("min_inr_per_year") if isinstance(sal_obj, dict) else None
+                sal_max = sal_obj.get("max_inr_per_year") if isinstance(sal_obj, dict) else None
+                skills = j.get("skills") or j.get("tags") or []
+                skills_txt = ", ".join(str(s) for s in skills if s) if isinstance(skills, list) else ""
+                desc_parts = [f"{title} at {company_name} ({loc})."]
+                if exp_txt:
+                    desc_parts.append(f"Experience: {exp_txt}.")
+                if skills_txt:
+                    desc_parts.append(f"Skills: {skills_txt}.")
+                if j.get("description") or j.get("snippet"):
+                    desc_parts.append(strip_html(str(j.get("description") or j.get("snippet"))))
+                desc = " ".join(desc_parts)
+                if not is_india_job(loc, title, desc):
+                    continue
+                items.append(
+                    {
+                        "company": company_name.strip()[:255],
+                        "domain": "",
+                        "source_name": "Naukri",
+                        "source_type": "API",
+                        "title": title[:255],
+                        "location": _normalize_location(loc)[:255],
+                        "is_remote": "remote" in f"{title} {loc} {desc}".lower(),
+                        "salary_min": sal_min,
+                        "salary_max": sal_max,
+                        "source_url": j.get("url") or "https://www.naukri.com",
+                        "description": desc[:3500],
+                        "posted_at": parse_posted_at(j.get("created_date") or j.get("posted_at") or j.get("date")),
+                    }
+                )
+    except Exception as exc:
+        logger.warning(f"ReefAPI Naukri fetch skipped: {exc}")
+    return items
+
+
 async def collect_all_india_jobs(
     query: str,
     jsearch_key: str = "",
@@ -1308,10 +1487,15 @@ async def collect_all_india_jobs(
     careerjet_key: str = "",
     careerjet_locale: str = "en_IN",
     careerjet_user_ip: str = "127.0.0.1",
+    careerjet_location: str = "India",
     themuse_key: str = "",
     apify_token: str = "",
     apify_naukri_actor_id: str = "",
     apify_linkedin_actor_id: str = "",
+    brightdata_api_key: str = "",
+    brightdata_linkedin_dataset_id: str = "",
+    brightdata_naukri_dataset_id: str = "",
+    reefapi_key: str = "",
     include_global_remote: bool = True,
     include_static_sources: bool = True,
 ) -> List[Dict[str, Any]]:
@@ -1327,6 +1511,7 @@ async def collect_all_india_jobs(
                 careerjet_key,
                 locale_code=careerjet_locale,
                 user_ip=careerjet_user_ip,
+                location=careerjet_location,
             ),
         ]
         if include_static_sources:
@@ -1350,11 +1535,25 @@ async def collect_all_india_jobs(
                         api_token=apify_token,
                         actor_id=apify_naukri_actor_id,
                     ),
-                    fetch_apify_linkedin_jobs(
+                    fetch_brightdata_jobs(
                         client,
                         query=query,
-                        api_token=apify_token,
-                        actor_id=apify_linkedin_actor_id,
+                        api_key=brightdata_api_key,
+                        dataset_id=brightdata_linkedin_dataset_id,
+                        source_name="LinkedIn",
+                    ),
+                    fetch_brightdata_jobs(
+                        client,
+                        query=query,
+                        api_key=brightdata_api_key,
+                        dataset_id=brightdata_naukri_dataset_id,
+                        source_name="Naukri",
+                    ),
+                    fetch_reefapi_naukri_jobs(
+                        client,
+                        query=query,
+                        api_key=reefapi_key,
+                        location=careerjet_location,
                     ),
                 ]
             )

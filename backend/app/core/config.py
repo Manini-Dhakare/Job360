@@ -83,6 +83,10 @@ class Settings(BaseSettings):
     APIFY_API_TOKEN: str = ""
     APIFY_NAUKRI_ACTOR_ID: str = ""
     APIFY_LINKEDIN_ACTOR_ID: str = ""
+    BRIGHTDATA_API_KEY: str = ""
+    BRIGHTDATA_LINKEDIN_DATASET_ID: str = ""
+    BRIGHTDATA_NAUKRI_DATASET_ID: str = ""
+    REEFAPI_KEY: str = ""
     JOB_SYNC_COUNTRY: str = "in"
 
     # Email & SMS OTP Delivery

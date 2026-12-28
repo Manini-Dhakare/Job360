@@ -31,56 +31,106 @@ from app.modules.jobs.models import Company, Job, JobSource
 from app.modules.jobs.service import make_dedup_hash
 
 KEYWORDS: List[str] = [
-    "relationship manager",
-    "branch manager",
-    "field sales",
-    "telecaller",
-    "store manager",
-    "retail",
-    "warehouse",
-    "pharmacist",
-    "nurse",
-    "healthcare",
-    "doctor",
-    "teacher",
-    "trainer",
-    "receptionist",
-    "cashier",
-    "chef",
-    "hotel",
-    "legal",
-    "compliance",
-    "risk analyst",
-    "payroll",
-    "talent acquisition",
-    "insurance",
-    "loan officer",
-    "underwriter",
-    "claims",
-    "production engineer",
-    "maintenance engineer",
-    "site engineer",
-    "safety officer",
-    "quality control",
-    "chemist",
-    "video editor",
-    "animator",
-    "editor",
-    "event manager",
-    "interior designer",
-    "quantity surveyor",
-    "export import",
-    "electrician",
-    "marketing executive",
-    "sales manager",
-    "hr manager",
-    "finance manager",
-    "operations executive",
-    "business executive",
-    "area sales manager",
-    "regional manager",
-    "key account manager",
-    "client servicing",
+    "back office",
+    "data entry",
+    "office assistant",
+    "admin executive",
+    "bank",
+    "banking",
+    "relationship executive",
+    "loan",
+    "credit",
+    "collections",
+    "counsellor",
+    "customer care",
+    "voice process",
+    "non voice",
+    "international bpo",
+    "chat support",
+    "technical writer",
+    "copywriter",
+    "social media manager",
+    "seo specialist",
+    "performance marketing",
+    "brand manager",
+    "marketing manager",
+    "sales coordinator",
+    "territory manager",
+    "business head",
+    "operations coordinator",
+    "dispatch",
+    "inventory",
+    "fleet",
+    "driver",
+    "delivery executive",
+    "picker",
+    "packer",
+    "security guard",
+    "housekeeping",
+    "facility manager",
+    "maintenance technician",
+    "service engineer",
+    "field engineer",
+    "commissioning engineer",
+    "design engineer",
+    "cad engineer",
+    "solidworks",
+    "autocad",
+    "structural engineer",
+    "architectural",
+    "interior",
+    "lab technician",
+    "microbiologist",
+    "biotechnologist",
+    "clinical research",
+    "medical coder",
+    "hospital",
+    "physiotherapist",
+    "dentist",
+    "dietitian",
+    "optometrist",
+    "professor",
+    "lecturer",
+    "tutor",
+    "school principal",
+    "academic coordinator",
+    "travel consultant",
+    "cabin crew",
+    "ground staff",
+    "chef de partie",
+    "sous chef",
+    "restaurant manager",
+    "front office",
+    "steward",
+    "bartender",
+    "real estate",
+    "property manager",
+    "fashion designer",
+    "merchandiser",
+    "textile",
+    "garment",
+    "jewellery",
+    "automobile",
+    "welder",
+    "fitter",
+    "turner",
+    "cnc operator",
+    "plumber",
+    "carpenter",
+    "painter",
+    "gardener",
+    "agronomist",
+    "agriculture",
+    "journalist",
+    "reporter",
+    "photographer",
+    "videographer",
+    "audio engineer",
+    "music",
+    "fitness trainer",
+    "yoga",
+    "beautician",
+    "salon",
 ]
 
 LOCATIONS: List[str] = [
@@ -272,11 +322,26 @@ async def run_bulk_careerjet(target_total: int, max_pages: int, delay_sec: float
 
                     if to_add:
                         async with SessionLocal() as db:
+                            batch_hashes = [j.deduplication_hash for j in to_add]
+                            already = set(
+                                (await db.execute(select(Job.deduplication_hash).where(Job.deduplication_hash.in_(batch_hashes)))).scalars().all()
+                            )
+                            if already:
+                                to_add = [j for j in to_add if j.deduplication_hash not in already]
+                            if not to_add:
+                                continue
                             if new_companies:
-                                db.add_all(list(new_companies.values()))
-                                await db.flush()
-                                for cname, cobj in new_companies.items():
-                                    company_cache[cname] = cobj.company_id
+                                existing_c = (
+                                    await db.execute(select(Company).where(Company.name.in_(list(new_companies.keys()))))
+                                ).scalars().all()
+                                for ec in existing_c:
+                                    company_cache[ec.name] = ec.company_id
+                                    new_companies.pop(ec.name, None)
+                                if new_companies:
+                                    db.add_all(list(new_companies.values()))
+                                    await db.flush()
+                                    for cname, cobj in new_companies.items():
+                                        company_cache[cname] = cobj.company_id
                                 for job_obj in to_add:
                                     if job_obj.company_id is None:
                                         job_obj.company_id = company_cache.get(job_obj.company_name)

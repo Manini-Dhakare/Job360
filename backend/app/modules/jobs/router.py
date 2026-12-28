@@ -51,20 +51,82 @@ async def search_jobs(
     return standard_success_response(data)
 
 
+_SYNC_ROTATION_ROLES = [
+    # IT & Data
+    "Software Engineer",
+    "Data Analyst",
+    "Product Manager",
+    "Business Analyst",
+    "Cyber Security",
+    "DevOps Engineer",
+    # Non-IT & Core
+    "Accountant",
+    "Digital Marketing",
+    "Sales Executive",
+    "Human Resources",
+    "Operations Manager",
+    "Financial Analyst",
+    "Mechanical Engineer",
+    "Civil Engineer",
+    "Electrical Engineer",
+    "Graphic Designer",
+    "Content Writer",
+    "Customer Support",
+    "Supply Chain",
+    "Pharmacist",
+    "Nurse",
+    "Teacher",
+    "Legal",
+    "Fresher",
+]
+_SYNC_ROTATION_LOCATIONS = [
+    "India",
+    "Bengaluru",
+    "Hyderabad",
+    "Pune",
+    "Mumbai",
+    "Chennai",
+    "Gurugram",
+    "Noida",
+    "Kolkata",
+    "Ahmedabad",
+    "Jaipur",
+    "Kochi",
+    "Indore",
+    "Chandigarh",
+    "Surat",
+    "Nagpur",
+]
+_sync_rotation_idx = 0
+_sync_loc_idx = 0
+
+
 @router.post("/sync")
 async def sync_jobs(
     query: Optional[str] = Query(default=None),
     current_user: User = Depends(get_current_user),
     db: AsyncSession = Depends(get_db_session),
 ):
-    """Pull fresh India listings from ATS feeds & configured aggregator APIs across user's roles."""
-    target_roles = await JobService.get_user_target_roles(db, current_user)
-    primary_query = (query or "").strip() or (target_roles[0] if target_roles else "Software Engineer")
-    extra_queries = [] if (query and query.strip()) else target_roles[1:]
+    """Pull fresh India IT + non-IT listings rotating roles and Indian cities on each click."""
+    global _sync_rotation_idx, _sync_loc_idx
+    if query and query.strip():
+        primary_query = query.strip()
+        extra_queries = []
+        sync_location = "India"
+    else:
+        n = len(_SYNC_ROTATION_ROLES)
+        picked = [_SYNC_ROTATION_ROLES[(_sync_rotation_idx + i) % n] for i in range(3)]
+        _sync_rotation_idx = (_sync_rotation_idx + 3) % n
+        sync_location = _SYNC_ROTATION_LOCATIONS[_sync_loc_idx % len(_SYNC_ROTATION_LOCATIONS)]
+        _sync_loc_idx = (_sync_loc_idx + 1) % len(_SYNC_ROTATION_LOCATIONS)
+        primary_query = picked[0]
+        extra_queries = picked[1:]
     inserted = await JobService.sync_external_sources(
-        db, query=primary_query, extra_queries=extra_queries
+        db, query=primary_query, extra_queries=extra_queries, location=sync_location
     )
-    return standard_success_response({"inserted": inserted})
+    return standard_success_response(
+        {"inserted": inserted, "queries": [primary_query, *extra_queries], "location": sync_location}
+    )
 
 
 @router.get("/{job_id}")

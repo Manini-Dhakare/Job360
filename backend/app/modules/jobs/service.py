@@ -592,6 +592,7 @@ class JobService:
         db: AsyncSession,
         query: str = "Software Engineer",
         extra_queries: Optional[List[str]] = None,
+        location: str = "India",
     ) -> int:
         """Fetch live India-only jobs across Greenhouse, Lever, JSearch, Adzuna India, and Jooble."""
         jsearch_key = (settings.JSEARCH_RAPIDAPI_KEY or os.getenv("JSEARCH_RAPIDAPI_KEY", "")).strip()
@@ -605,6 +606,14 @@ class JobService:
         apify_token = (settings.APIFY_API_TOKEN or os.getenv("APIFY_API_TOKEN", "")).strip()
         apify_naukri_actor_id = (settings.APIFY_NAUKRI_ACTOR_ID or os.getenv("APIFY_NAUKRI_ACTOR_ID", "")).strip()
         apify_linkedin_actor_id = (settings.APIFY_LINKEDIN_ACTOR_ID or os.getenv("APIFY_LINKEDIN_ACTOR_ID", "")).strip()
+        brightdata_api_key = (settings.BRIGHTDATA_API_KEY or os.getenv("BRIGHTDATA_API_KEY", "")).strip()
+        brightdata_linkedin_dataset_id = (
+            settings.BRIGHTDATA_LINKEDIN_DATASET_ID or os.getenv("BRIGHTDATA_LINKEDIN_DATASET_ID", "")
+        ).strip()
+        brightdata_naukri_dataset_id = (
+            settings.BRIGHTDATA_NAUKRI_DATASET_ID or os.getenv("BRIGHTDATA_NAUKRI_DATASET_ID", "")
+        ).strip()
+        reefapi_key = (settings.REEFAPI_KEY or os.getenv("REEFAPI_KEY", "")).strip()
 
         queries_to_run: List[str] = []
         for q in [query, *(extra_queries or [])]:
@@ -625,17 +634,23 @@ class JobService:
                 careerjet_key=careerjet_key,
                 careerjet_locale=careerjet_locale,
                 careerjet_user_ip=careerjet_user_ip,
+                careerjet_location=location or "India",
                 themuse_key=themuse_key,
                 apify_token=apify_token,
                 apify_naukri_actor_id=apify_naukri_actor_id,
                 apify_linkedin_actor_id=apify_linkedin_actor_id,
+                brightdata_api_key=brightdata_api_key,
+                brightdata_linkedin_dataset_id=brightdata_linkedin_dataset_id,
+                brightdata_naukri_dataset_id=brightdata_naukri_dataset_id,
+                reefapi_key=reefapi_key,
                 include_static_sources=(idx == 0),
             )
             items_to_insert.extend(batch)
             if idx == 0 and not (jsearch_key or adzuna_id or jooble_key or careerjet_key):
                 break
 
-        inserted = 0
+        # Pre-filter & batch-check deduplication hashes in one query instead of N individual SELECTs
+        candidates: List[Tuple[Dict[str, Any], str, str, str, str]] = []
         seen_hashes: set[str] = set()
         for item in items_to_insert:
             loc = item.get("location") or ""
@@ -644,18 +659,40 @@ class JobService:
             is_rem = bool(item.get("is_remote"))
             if not is_india_or_global_remote_job(loc, title, desc, is_remote=is_rem):
                 continue
-
             d_hash = make_dedup_hash(item["company"], title, loc)
             if d_hash in seen_hashes:
                 continue
-            dup = await db.execute(select(Job).where(Job.deduplication_hash == d_hash))
-            if dup.scalar_one_or_none():
-                seen_hashes.add(d_hash)
-                continue
             seen_hashes.add(d_hash)
+            candidates.append((item, loc, title, desc, d_hash))
 
-            company = await _get_or_create_company(db, item["company"], item.get("domain", ""))
-            source = await _get_or_create_source(db, item["source_name"], item.get("source_type", "API"))
+        existing_hashes: set[str] = set()
+        all_hashes = [c[4] for c in candidates]
+        for i in range(0, len(all_hashes), 500):
+            chunk = all_hashes[i : i + 500]
+            res = await db.execute(
+                select(Job.deduplication_hash).where(Job.deduplication_hash.in_(chunk))
+            )
+            existing_hashes.update(res.scalars().all())
+
+        inserted = 0
+        company_cache: Dict[str, Company] = {}
+        source_cache: Dict[str, JobSource] = {}
+        for item, loc, title, desc, d_hash in candidates:
+            if d_hash in existing_hashes:
+                continue
+
+            comp_name = item["company"]
+            company = company_cache.get(comp_name)
+            if company is None:
+                company = await _get_or_create_company(db, comp_name, item.get("domain", ""))
+                company_cache[comp_name] = company
+
+            src_name = item["source_name"]
+            source = source_cache.get(src_name)
+            if source is None:
+                source = await _get_or_create_source(db, src_name, item.get("source_type", "API"))
+                source_cache[src_name] = source
+
             db.add(
                 Job(
                     company_id=company.company_id,
