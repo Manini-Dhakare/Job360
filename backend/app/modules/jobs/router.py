@@ -17,6 +17,16 @@ from app.modules.matching.service import MatchingService, compute_job_scores
 router = APIRouter()
 
 
+@router.get("/sources")
+async def get_job_sources(
+    current_user: User = Depends(get_current_user),
+    db: AsyncSession = Depends(get_db_session),
+):
+    """Return normalized India Non-Remote and Global Remote portals with exact complete job counts."""
+    data = await JobService.get_portal_sources_summary(db=db, user=current_user)
+    return standard_success_response(data)
+
+
 @router.get("/search")
 async def search_jobs(
     query: Optional[str] = Query(default=None),

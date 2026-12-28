@@ -27,6 +27,32 @@ from app.modules.jobs.aggregators import (
     strip_html,
 )
 from app.modules.jobs.models import Company, Job, JobSource, SavedJob
+from app.modules.jobs.portals import (
+    ALL_CANONICAL_INDIA_DROPDOWN_LOWERS,
+    ALL_CANONICAL_INTERNATIONAL_DROPDOWN_LOWERS,
+    ALL_CANONICAL_REMOTE_DROPDOWN_LOWERS,
+    ALL_INDIA_ALIASES,
+    ALL_INTERNATIONAL_ALIASES,
+    ALL_INTERNATIONAL_VALUE,
+    ALL_JOBS_ALIASES,
+    ALL_JOBS_VALUE,
+    COMPANY_PORTALS_VALUE,
+    GLOBAL_REMOTE_ALIASES,
+    INDIA_PORTAL_DEFS,
+    INTERNATIONAL_PORTAL_DEFS,
+    OTHER_INTERNATIONAL_PORTALS_VALUE,
+    OTHER_REMOTE_PORTALS_VALUE,
+    REMOTE_PORTAL_DEFS,
+    build_sql_india_predicate,
+    build_sql_international_predicate,
+    build_sql_source_predicate,
+    build_sql_strict_remote_predicate,
+    canonicalize_raw_source,
+    is_international_portal_filter,
+    is_remote_portal_filter,
+    matches_source_bucket,
+    resolve_portal_def,
+)
 from app.modules.matching.service import (
     MatchingService,
     ROLE_KEYWORDS_MAP,
@@ -37,8 +63,9 @@ from app.modules.matching.service import (
 )
 
 
-def make_dedup_hash(company: str, title: str, location: str) -> str:
-    raw = f"{company.strip().lower()}|{title.strip().lower()}|{location.strip().lower()}"
+def make_dedup_hash(company: str, title: str, location: str, extra_key: str = "") -> str:
+    base = f"{company.strip().lower()}|{title.strip().lower()}|{location.strip().lower()}"
+    raw = f"{base}|{extra_key.strip().lower()}" if extra_key and extra_key.strip() else base
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 
@@ -571,12 +598,19 @@ _RECENT_SYNC_CACHE: Dict[str, datetime] = {}
 _SYNC_COOLDOWN = timedelta(minutes=15)
 _LAST_EXPIRY_RUN: Optional[datetime] = None
 _MAX_CANDIDATE_SCAN = 50000
+_SMALL_EXACT_FILTER_LIMIT = 12000
+_LARGE_SQL_SCORE_WINDOW = 500
 _SEARCH_CACHE_TTL = timedelta(minutes=3)
+_PORTAL_COUNTS_TTL = timedelta(minutes=15)
+_CATALOG_FP_TTL = timedelta(seconds=30)
 _SEARCH_CACHE_MAX = 128
 _STRICT_REMOTE_CACHE: "OrderedDict[Tuple[str, bool], bool]" = OrderedDict()
 _STRICT_REMOTE_CACHE_MAX = 40000
-# Cache entry: (cached_at, auto_synced, mode, payload, page_memo)
-_SEARCH_RESULTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, int, str, List[Any], Dict[Tuple[int, int], List[dict]]]]" = OrderedDict()
+_CATALOG_FP_CACHE: Dict[int, Tuple[datetime, Tuple[Any, ...]]] = {}
+_PUBLIC_PORTAL_COUNTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, Tuple[int, Dict[str, int], Dict[str, int]]]]" = OrderedDict()
+_PORTAL_COUNTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, Dict[str, Any]]]" = OrderedDict()
+# Cache entry: (cached_at, auto_synced, mode, total_count, payload, page_memo)
+_SEARCH_RESULTS_CACHE: "OrderedDict[Tuple[Any, ...], Tuple[datetime, int, str, int, List[Any], Dict[Any, Any]]]" = OrderedDict()
 
 
 def _candidate_cache_fingerprint(user: User, profile: Optional[Any], resume: Optional[Any]) -> str:
@@ -620,28 +654,34 @@ def _candidate_cache_fingerprint(user: User, profile: Optional[Any], resume: Opt
 
 
 async def _catalog_fingerprint(db: AsyncSession) -> Tuple[Any, ...]:
-    """Read a fast aggregate signature of ACTIVE jobs so sync/edits bust pagination cache."""
+    """Read an index-only aggregate signature of ACTIVE jobs so sync/edits bust cache cleanly."""
+    bind = db.get_bind()
+    bind_id = id(bind) if bind is not None else 0
+    bind_url = str(getattr(bind, "url", "")).lower() if bind is not None else ""
+    db_name = getattr(getattr(bind, "url", None), "database", None) if bind is not None else None
+    is_memory_db = db_name == ":memory:" or ":memory:" in bind_url or "%3amemory%3a" in bind_url
+    now = datetime.utcnow()
+    if not is_memory_db:
+        memo = _CATALOG_FP_CACHE.get(bind_id)
+        if memo is not None and (now - memo[0]) <= _CATALOG_FP_TTL:
+            return memo[1]
+
     row = (
         await db.execute(
             select(
                 func.count(Job.job_id),
-                func.max(Job.synced_at),
                 func.max(Job.posted_at),
-                func.coalesce(func.sum(Job.min_yoe), 0),
             ).where(Job.status == "ACTIVE")
         )
     ).first()
-    bind = db.get_bind()
-    bind_id = id(bind) if bind is not None else 0
-    if not row:
-        return (bind_id, 0, None, None, 0)
-    return (
-        bind_id,
-        int(row[0] or 0),
-        row[1].isoformat() if row[1] else None,
-        row[2].isoformat() if row[2] else None,
-        int(row[3] or 0),
+    sig = (
+        (bind_id, int(row[0] or 0), row[1].isoformat() if row[1] else None)
+        if row
+        else (bind_id, 0, None)
     )
+    if not is_memory_db:
+        _CATALOG_FP_CACHE[bind_id] = (now, sig)
+    return sig
 
 
 def _build_base_job_item(
@@ -715,51 +755,41 @@ _PORTAL_SYNC_SOURCES = frozenset(
         "apprenticeship",
         "apprenticeship india",
         "naps",
+        "timesjobs",
+        "timesjobs fresher",
+        "timesjobs.com",
+        "international timesjobs",
+        "timesjobs global",
+        "timesjobs (global)",
+        "timesjobs international",
+        "unstop",
+        "unstop jobs",
+        "unstop internships",
+        "internshala",
+        "internshala.com",
+        "adzuna",
+        "adzuna india",
+        "jooble",
+        "jooble india",
+        "greenhouse",
+        "greenhouse ats",
+        "lever",
+        "lever ats",
     }
 )
 
 
-_SOURCE_ALIAS_MAP: Dict[str, str] = {
-    "jobhai": "Job Hai",
-    "job hai": "Job Hai",
-    "placement": "Placement India",
-    "placementindia": "Placement India",
-    "placement india": "Placement India",
-    "randstad": "Randstad",
-    "randstad india": "Randstad",
-    "randstand": "Randstad",
-    "michael page": "Michael Page",
-    "michael page india": "Michael Page",
-    "teamlease": "TeamLease",
-    "teamlease digital": "TeamLease",
-    "ciel": "CIEL HR",
-    "cielhr": "CIEL HR",
-    "ciel hr": "CIEL HR",
-    "vahan": "Vahan",
-    "apprenticeship": "Apprenticeship India",
-    "apprenticeship india": "Apprenticeship India",
-    "naps": "Apprenticeship India",
-    "ncs": "NCS",
-    "national career service": "NCS",
-    "jora": "Jora",
-    "jora india": "Jora",
-    "manpowergroup services india": "ManpowerGroup",
-    "manpowergroup india": "ManpowerGroup",
-    "greenhouse ats": "Greenhouse",
-    "lever ats": "Lever",
-    "company portals": "Company Career",
-    "company career portal": "Company Career",
-}
-
-
 def _normalize_source_filter(source_filter: Optional[str]) -> Tuple[str, str]:
-    """Normalize portal aliases (e.g. 'JobHai' -> 'Job Hai') for DB and filter matching."""
+    """Normalize portal aliases (e.g. 'JobHai' -> 'Job Hai') via canonical portal taxonomy."""
     raw = (source_filter or "").strip()
     low = raw.lower()
-    canonical = _SOURCE_ALIAS_MAP.get(low)
-    if canonical:
-        return (canonical, canonical.lower())
+    if not low or low in ALL_JOBS_ALIASES or low in ALL_INDIA_ALIASES or low in GLOBAL_REMOTE_ALIASES:
+        return (raw, low)
+    pdef = resolve_portal_def(raw)
+    if pdef is not None:
+        return (pdef.value, pdef.value.lower())
     return (raw, low)
+
 
 _GLOBAL_REMOTE_DISPLAY_NAMES = (
     "Himalayas Remote",
@@ -791,50 +821,10 @@ _TRUSTED_REMOTE_DISPLAY_NAMES = frozenset(
     }
 )
 
-_GLOBAL_REMOTE_ALIASES = frozenset(
-    {
-        "global remote",
-        "all remote",
-        "all global remote",
-        "remote only",
-        "remote_global",
-    }
-)
+_GLOBAL_REMOTE_ALIASES = GLOBAL_REMOTE_ALIASES
+_ALL_INDIA_ALIASES = ALL_INDIA_ALIASES
 
-_ALL_INDIA_ALIASES = frozenset(
-    {
-        "all india portals",
-        "all india",
-        "india portals",
-        "all india portals (non remote)",
-    }
-)
-
-_INDIA_DROPDOWN_PORTAL_SOURCES = frozenset(
-    {
-        "naukri",
-        "linkedin",
-        "linkedin india",
-        "indeed",
-        "indeed india",
-        "foundit",
-        "adzuna",
-        "adzuna india",
-        "jooble",
-        "jooble india",
-        "greenhouse",
-        "greenhouse ats",
-        "lever",
-        "lever ats",
-        "company career",
-        "company career portal",
-        "company portals",
-    }
-)
-
-_REMOTE_PORTAL_SYNC_SOURCES = _GLOBAL_REMOTE_ALIASES | frozenset(
-    name.lower() for name in _GLOBAL_REMOTE_DISPLAY_NAMES
-)
+_REMOTE_PORTAL_SYNC_SOURCES = GLOBAL_REMOTE_ALIASES | ALL_CANONICAL_REMOTE_DROPDOWN_LOWERS
 
 
 class JobService:
@@ -856,6 +846,10 @@ class JobService:
         closed = int(res.rowcount or 0)
         if closed > 0:
             await db.commit()
+            _SEARCH_RESULTS_CACHE.clear()
+            _PORTAL_COUNTS_CACHE.clear()
+            _PUBLIC_PORTAL_COUNTS_CACHE.clear()
+            _CATALOG_FP_CACHE.clear()
         return closed
 
     @staticmethod
@@ -946,17 +940,19 @@ class JobService:
 
         if is_remote_global:
             remote_q = (query or "").strip()
-            if remote_q.lower() in ("software engineer", "jobs", "remote", "global remote"):
+            if remote_q.lower() in ("software engineer", "jobs", "remote", "global remote", "other remote portals"):
                 remote_q = ""
+            remote_sync_src = "Global Remote" if src_low == OTHER_REMOTE_PORTALS_VALUE.lower() else source_filter
             items_to_insert = list(
                 await collect_all_remote_jobs(
                     query=remote_q,
                     adzuna_app_id=adzuna_id,
                     adzuna_app_key=adzuna_key,
-                    source_filter=source_filter,
+                    source_filter=remote_sync_src,
                 )
             )
         else:
+            india_sync_src = None if (src_low in _ALL_INDIA_ALIASES or src_low in ALL_JOBS_ALIASES) else source_filter
             queries_to_run: List[str] = []
             for q in [query, *(extra_queries or [])]:
                 clean = (q or "").strip()
@@ -983,7 +979,7 @@ class JobService:
                         jooble_key=jooble_key,
                         include_static_feeds=True,
                         include_openweb_portals=True,
-                        source_filter=source_filter,
+                        source_filter=india_sync_src,
                     )
                 )
             else:
@@ -998,7 +994,7 @@ class JobService:
                             jooble_key=jooble_key,
                             include_static_feeds=(idx == 0),
                             include_openweb_portals=(idx == 0),
-                            source_filter=source_filter,
+                            source_filter=india_sync_src,
                         )
                         for idx, q in enumerate(selected_queries)
                     ),
@@ -1023,9 +1019,19 @@ class JobService:
                 trusted_board = source_raw in _TRUSTED_REMOTE_DISPLAY_NAMES
                 if not is_strictly_remote_job(title, loc, desc, trusted_remote_board=trusted_board):
                     continue
-            else:
+            elif src_low not in ("timesjobs", "timesjobs fresher", "timesjobs.com", "international timesjobs", "timesjobs global"):
                 if not is_india_job(loc, title, desc):
                     continue
+                if (
+                    not bool(item.get("is_remote"))
+                    and (
+                        loc.lower().startswith(("remote,", "remote -", "work from home", "home based - worldwide"))
+                        or loc.lower() == "worldwide"
+                    )
+                ):
+                    item["is_remote"] = True
+            elif loc.lower().startswith(("remote,", "remote -")) or loc.lower() in ("remote", "anywhere"):
+                item["is_remote"] = True
 
             company_raw = (item.get("company") or "Company").strip()[:255] or "Company"
             raw_yoe = item.get("min_yoe")
@@ -1034,7 +1040,10 @@ class JobService:
                 if raw_yoe is not None
                 else extract_required_yoe(title, desc)
             )
-            d_hash = make_dedup_hash(company_raw, title, loc)
+            extra_dedup_key = str(item.get("external_id") or "").strip()
+            if not extra_dedup_key and source_raw.lower() == "timesjobs":
+                extra_dedup_key = str(item.get("source_url") or "").split("&source=")[0].strip()
+            d_hash = make_dedup_hash(company_raw, title, loc, extra_key=extra_dedup_key)
             if d_hash in seen_hashes:
                 continue
             seen_hashes.add(d_hash)
@@ -1162,8 +1171,202 @@ class JobService:
         if inserted or updated_existing:
             await db.commit()
             _SEARCH_RESULTS_CACHE.clear()
+            _PORTAL_COUNTS_CACHE.clear()
+            _PUBLIC_PORTAL_COUNTS_CACHE.clear()
+            _CATALOG_FP_CACHE.clear()
         await JobService.expire_stale_jobs(db, days=90)
         return inserted
+
+    @staticmethod
+    async def _query_public_portal_counts(
+        db: AsyncSession,
+    ) -> Tuple[int, Dict[str, int], Dict[str, int], Dict[str, int]]:
+        src_expr = func.lower(func.coalesce(Job.source_platform, JobSource.source_name, ""))
+        india_pred = build_sql_india_predicate()
+        intl_pred = build_sql_international_predicate()
+        strict_remote_pred = build_sql_strict_remote_predicate()
+        pub_vis = Job.created_by_user_id.is_(None)
+        base_all_cnt = int(
+            (
+                await db.execute(
+                    select(func.count(Job.job_id)).where(Job.status == "ACTIVE", pub_vis)
+                )
+            ).scalar()
+            or 0
+        )
+        ind_rows = (
+            await db.execute(
+                select(src_expr, func.count(Job.job_id))
+                .select_from(Job)
+                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                .where(Job.status == "ACTIVE", Job.is_remote.is_(False), pub_vis, india_pred)
+                .group_by(src_expr)
+            )
+        ).all()
+        rem_rows = (
+            await db.execute(
+                select(src_expr, func.count(Job.job_id))
+                .select_from(Job)
+                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                .where(Job.status == "ACTIVE", pub_vis, strict_remote_pred)
+                .group_by(src_expr)
+            )
+        ).all()
+        intl_rows = (
+            await db.execute(
+                select(src_expr, func.count(Job.job_id))
+                .select_from(Job)
+                .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                .where(Job.status == "ACTIVE", pub_vis, intl_pred)
+                .group_by(src_expr)
+            )
+        ).all()
+
+        base_ind_raw = {p.value: 0 for p in INDIA_PORTAL_DEFS}
+        for raw_src, cnt in ind_rows:
+            n = int(cnt or 0)
+            canon = canonicalize_raw_source(raw_src, is_remote=False, is_india=True)
+            base_ind_raw[canon] = base_ind_raw.get(canon, 0) + n
+
+        base_rem_raw = {p.value: 0 for p in REMOTE_PORTAL_DEFS}
+        for raw_src, cnt in rem_rows:
+            n = int(cnt or 0)
+            canon = canonicalize_raw_source(raw_src, is_remote=True)
+            base_rem_raw[canon] = base_rem_raw.get(canon, 0) + n
+
+        base_intl_raw = {p.value: 0 for p in INTERNATIONAL_PORTAL_DEFS}
+        for raw_src, cnt in intl_rows:
+            n = int(cnt or 0)
+            canon = canonicalize_raw_source(raw_src, is_remote=False, is_india=False)
+            base_intl_raw[canon] = base_intl_raw.get(canon, 0) + n
+
+        return base_all_cnt, base_ind_raw, base_rem_raw, base_intl_raw
+
+    @staticmethod
+    def _build_portal_summary_payload(
+        all_jobs_cnt: int,
+        india_counts: Dict[str, int],
+        remote_counts: Dict[str, int],
+        intl_counts: Dict[str, int],
+    ) -> Dict[str, Any]:
+        all_india_count = sum(india_counts.values())
+        all_remote_count = sum(remote_counts.values())
+        all_international_count = sum(intl_counts.values())
+
+        def _order_portal_items(defs, counts_map: Dict[str, int]) -> List[Dict[str, Any]]:
+            populated = []
+            catchalls = []
+            zeros = []
+            for p in defs:
+                item = {"value": p.value, "label": p.label, "count": counts_map.get(p.value, 0)}
+                if p.is_catchall:
+                    catchalls.append(item)
+                elif item["count"] > 0:
+                    populated.append(item)
+                else:
+                    zeros.append(item)
+            populated.sort(key=lambda x: (-x["count"], x["label"]))
+            return [*populated, *catchalls, *zeros]
+
+        return {
+            "total_active": all_jobs_cnt,
+            "all_jobs_count": all_jobs_cnt,
+            "all_india_count": all_india_count,
+            "all_remote_count": all_remote_count,
+            "all_international_count": all_international_count,
+            "india_portals": _order_portal_items(INDIA_PORTAL_DEFS, india_counts),
+            "remote_portals": _order_portal_items(REMOTE_PORTAL_DEFS, remote_counts),
+            "international_portals": _order_portal_items(INTERNATIONAL_PORTAL_DEFS, intl_counts),
+        }
+
+    @staticmethod
+    async def get_portal_sources_summary(db: AsyncSession, user: Optional[User] = None) -> Dict[str, Any]:
+        """Return canonical normalized India Non-Remote, Global Remote, and International portals with exact complete counts."""
+        await JobService.ensure_seed_jobs(db)
+        cat_fp = await _catalog_fingerprint(db)
+        uid_key = str(user.user_id) if user is not None else "__public__"
+        cache_key = (cat_fp, uid_key)
+        now = datetime.utcnow()
+        cached = _PORTAL_COUNTS_CACHE.get(cache_key)
+        if cached is not None and (now - cached[0]) <= _PORTAL_COUNTS_TTL:
+            _PORTAL_COUNTS_CACHE.move_to_end(cache_key)
+            return cached[1]
+
+        src_expr = func.lower(func.coalesce(Job.source_platform, JobSource.source_name, ""))
+        india_pred = build_sql_india_predicate()
+        intl_pred = build_sql_international_predicate()
+        strict_remote_pred = build_sql_strict_remote_predicate()
+
+        pub_entry = _PUBLIC_PORTAL_COUNTS_CACHE.get(cat_fp)
+        if pub_entry is not None and (now - pub_entry[0]) <= _PORTAL_COUNTS_TTL:
+            base_all_cnt, base_ind_raw, base_rem_raw, base_intl_raw = pub_entry[1]
+            all_jobs_cnt = int(base_all_cnt)
+            india_counts: Dict[str, int] = dict(base_ind_raw)
+            remote_counts: Dict[str, int] = dict(base_rem_raw)
+            intl_counts: Dict[str, int] = dict(base_intl_raw)
+        else:
+            base_all_cnt, base_ind_raw, base_rem_raw, base_intl_raw = await JobService._query_public_portal_counts(db)
+            if len(_PUBLIC_PORTAL_COUNTS_CACHE) >= _SEARCH_CACHE_MAX:
+                _PUBLIC_PORTAL_COUNTS_CACHE.popitem(last=False)
+            _PUBLIC_PORTAL_COUNTS_CACHE[cat_fp] = (now, (base_all_cnt, base_ind_raw, base_rem_raw, base_intl_raw))
+            all_jobs_cnt = int(base_all_cnt)
+            india_counts = dict(base_ind_raw)
+            remote_counts = dict(base_rem_raw)
+            intl_counts = dict(base_intl_raw)
+
+        # Merge user-private jobs cleanly via indexed created_by_user_id lookup (1 ms when empty)
+        if user is not None:
+            user_vis = Job.created_by_user_id == user.user_id
+            u_all = int(
+                (await db.execute(select(func.count(Job.job_id)).where(Job.status == "ACTIVE", user_vis))).scalar()
+                or 0
+            )
+            if u_all > 0:
+                all_jobs_cnt += u_all
+                u_ind_rows = (
+                    await db.execute(
+                        select(src_expr, func.count(Job.job_id))
+                        .select_from(Job)
+                        .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                        .where(Job.status == "ACTIVE", Job.is_remote.is_(False), user_vis, india_pred)
+                        .group_by(src_expr)
+                    )
+                ).all()
+                for raw_src, cnt in u_ind_rows:
+                    canon = canonicalize_raw_source(raw_src, is_remote=False, is_india=True)
+                    india_counts[canon] = india_counts.get(canon, 0) + int(cnt or 0)
+
+                u_rem_rows = (
+                    await db.execute(
+                        select(src_expr, func.count(Job.job_id))
+                        .select_from(Job)
+                        .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                        .where(Job.status == "ACTIVE", user_vis, strict_remote_pred)
+                        .group_by(src_expr)
+                    )
+                ).all()
+                for raw_src, cnt in u_rem_rows:
+                    canon = canonicalize_raw_source(raw_src, is_remote=True)
+                    remote_counts[canon] = remote_counts.get(canon, 0) + int(cnt or 0)
+
+                u_intl_rows = (
+                    await db.execute(
+                        select(src_expr, func.count(Job.job_id))
+                        .select_from(Job)
+                        .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                        .where(Job.status == "ACTIVE", user_vis, intl_pred)
+                        .group_by(src_expr)
+                    )
+                ).all()
+                for raw_src, cnt in u_intl_rows:
+                    canon = canonicalize_raw_source(raw_src, is_remote=False, is_india=False)
+                    intl_counts[canon] = intl_counts.get(canon, 0) + int(cnt or 0)
+
+        summary = JobService._build_portal_summary_payload(all_jobs_cnt, india_counts, remote_counts, intl_counts)
+        if len(_PORTAL_COUNTS_CACHE) >= _SEARCH_CACHE_MAX:
+            _PORTAL_COUNTS_CACHE.popitem(last=False)
+        _PORTAL_COUNTS_CACHE[cache_key] = (now, summary)
+        return summary
 
     @staticmethod
     async def get_user_target_roles(db: AsyncSession, user: User) -> List[str]:
@@ -1178,6 +1381,7 @@ class JobService:
         query: Optional[str] = None,
         source_filter: Optional[str] = None,
         user_id: Optional[Any] = None,
+        effective_international: bool = False,
     ):
         stmt = (
             select(Job, Company, JobSource)
@@ -1189,8 +1393,10 @@ class JobService:
             stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
         else:
             stmt = stmt.where(Job.created_by_user_id.is_(None))
-        if remote is True:
-            stmt = stmt.where(Job.is_remote.is_(True))
+        if effective_international:
+            stmt = stmt.where(build_sql_international_predicate())
+        elif remote is True:
+            stmt = stmt.where(build_sql_strict_remote_predicate())
         elif remote is False:
             stmt = stmt.where(Job.is_remote.is_(False))
         if location and location.strip():
@@ -1210,20 +1416,114 @@ class JobService:
                 )
             )
         if source_filter and source_filter.strip():
-            src_term, src_low = _normalize_source_filter(source_filter)
-            if src_low in _GLOBAL_REMOTE_ALIASES:
-                stmt = stmt.where(Job.is_remote.is_(True))
-            elif src_low in _ALL_INDIA_ALIASES:
-                stmt = stmt.where(Job.is_remote.is_(False))
-            else:
-                src_esc = _escape_like(src_term)
-                stmt = stmt.where(
-                    or_(
-                        Job.source_platform.ilike(f"%{src_esc}%", escape="\\"),
-                        JobSource.source_name.ilike(f"%{src_esc}%", escape="\\"),
-                    )
-                )
+            src_pred = build_sql_source_predicate(source_filter, remote, effective_international)
+            if src_pred is not None:
+                stmt = stmt.where(src_pred)
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
+        res = await db.execute(stmt)
+        return res.all()
+
+    @staticmethod
+    def _build_role_title_sql_clause(effective_role_str: Optional[str]):
+        roles = parse_target_roles(effective_role_str)
+        if not roles:
+            return None
+        generic_stops = {"engineer", "developer", "specialist", "lead", "senior", "junior", "associate", "and", "or"}
+        kws: List[str] = []
+        for role in roles:
+            r_low = role.lower()
+            kws.append(r_low)
+            mapped = ROLE_KEYWORDS_MAP.get(r_low)
+            if mapped:
+                kws.extend(mapped)
+            else:
+                toks = [t for t in re.findall(r"[a-z0-9]+", r_low) if len(t) > 1 and t not in generic_stops]
+                kws.extend(toks or [r_low])
+        unique_kws = list(dict.fromkeys(k.strip() for k in kws if k and k.strip()))
+        if not unique_kws:
+            return None
+        return or_(*[Job.title.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in unique_kws])
+
+    @staticmethod
+    def _build_sql_search_clauses(
+        user: User,
+        query: Optional[str],
+        location: Optional[str],
+        effective_remote: Optional[bool],
+        effective_india_only: bool,
+        source_filter: Optional[str],
+        effective_role_str: Optional[str],
+        apply_role_filter: bool,
+        effective_international: bool = False,
+    ) -> Tuple[List[Any], bool, bool]:
+        clauses: List[Any] = [
+            Job.status == "ACTIVE",
+            or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
+        ]
+        need_company_join = False
+        need_source_join = False
+
+        if effective_international:
+            clauses.append(build_sql_international_predicate())
+        elif effective_remote is True:
+            clauses.append(build_sql_strict_remote_predicate())
+        elif effective_remote is False:
+            clauses.append(Job.is_remote.is_(False))
+
+        if effective_india_only:
+            clauses.append(build_sql_india_predicate())
+
+        if location and location.strip():
+            loc_terms = [part.strip() for part in re.split(r"[,/]", location) if part.strip()]
+            if loc_terms:
+                clauses.append(
+                    or_(*[Job.location.ilike(f"%{_escape_like(term)}%", escape="\\") for term in loc_terms])
+                )
+
+        if query and query.strip():
+            need_company_join = True
+            q_esc = _escape_like(query.strip())
+            clauses.append(
+                or_(
+                    Job.title.ilike(f"%{q_esc}%", escape="\\"),
+                    Job.company_name.ilike(f"%{q_esc}%", escape="\\"),
+                    Job.description.ilike(f"%{q_esc}%", escape="\\"),
+                    Company.name.ilike(f"%{q_esc}%", escape="\\"),
+                )
+            )
+
+        if source_filter and source_filter.strip():
+            src_pred = build_sql_source_predicate(source_filter, effective_remote, effective_international)
+            if src_pred is not None:
+                need_source_join = True
+                clauses.append(src_pred)
+
+        if apply_role_filter and effective_role_str:
+            role_clause = JobService._build_role_title_sql_clause(effective_role_str)
+            if role_clause is not None:
+                clauses.append(role_clause)
+
+        return clauses, need_company_join, need_source_join
+
+    @staticmethod
+    async def _fetch_sql_rows(
+        db: AsyncSession,
+        clauses: List[Any],
+        extra_clauses: Optional[List[Any]] = None,
+        limit: Optional[int] = None,
+        offset: int = 0,
+    ):
+        stmt = (
+            select(Job, Company, JobSource)
+            .outerjoin(Company, Job.company_id == Company.company_id)
+            .outerjoin(JobSource, Job.source_id == JobSource.source_id)
+            .where(*clauses, *(extra_clauses or []))
+            .order_by(Job.posted_at.desc(), Job.job_id.desc())
+        )
+        if offset > 0:
+            stmt = stmt.offset(offset)
+        if limit is not None:
+            stmt = stmt.limit(limit)
         res = await db.execute(stmt)
         return res.all()
 
@@ -1263,17 +1563,32 @@ class JobService:
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         _, src_low = _normalize_source_filter(source_filter)
-        is_global_remote_filter = src_low in _REMOTE_PORTAL_SYNC_SOURCES
-        is_all_india_filter = src_low in _ALL_INDIA_ALIASES
+        is_all_jobs_filter = src_low in ALL_JOBS_ALIASES
+        is_global_remote_filter = not is_all_jobs_filter and is_remote_portal_filter(source_filter)
+        is_intl_filter = (
+            not is_all_jobs_filter
+            and not is_global_remote_filter
+            and is_international_portal_filter(source_filter)
+        )
+        is_all_india_filter = not is_all_jobs_filter and not is_intl_filter and src_low in _ALL_INDIA_ALIASES
         effective_india_only = (
             False
-            if is_global_remote_filter
+            if (is_all_jobs_filter or is_global_remote_filter or is_intl_filter)
             else (True if is_all_india_filter else bool(india_only))
         )
+        effective_international = is_intl_filter
         effective_remote: Optional[bool] = (
-            True
-            if is_global_remote_filter
-            else (False if is_all_india_filter else (bool(remote) if remote is not None else None))
+            None
+            if is_all_jobs_filter
+            else (
+                True
+                if is_global_remote_filter
+                else (
+                    False
+                    if (is_all_india_filter or is_intl_filter)
+                    else (bool(remote) if remote is not None else None)
+                )
+            )
         )
         min_score_val = float(min_score or 0.0)
         safe_page_size = max(1, min(100, page_size))
@@ -1290,6 +1605,7 @@ class JobService:
             min_score_val,
             sort_by,
             effective_india_only,
+            effective_international,
             bool(match_roles),
             (effective_role_str or "").strip().lower(),
         )
@@ -1297,11 +1613,55 @@ class JobService:
         saved_res = await db.execute(select(SavedJob.job_id).where(SavedJob.user_id == user.user_id))
         saved_ids = {str(jid) for jid in saved_res.scalars().all()}
 
+        _exempt_role_sources = (
+            _PORTAL_SYNC_SOURCES
+            | _REMOTE_PORTAL_SYNC_SOURCES
+            | _ALL_INDIA_ALIASES
+            | ALL_INTERNATIONAL_ALIASES
+            | ALL_JOBS_ALIASES
+            | ALL_CANONICAL_INDIA_DROPDOWN_LOWERS
+            | ALL_CANONICAL_REMOTE_DROPDOWN_LOWERS
+            | ALL_CANONICAL_INTERNATIONAL_DROPDOWN_LOWERS
+        )
+        apply_role_filter = bool(match_roles and effective_role_str and not q_low and src_low not in _exempt_role_sources)
+        sql_clauses, need_company_join, need_source_join = JobService._build_sql_search_clauses(
+            user=user,
+            query=query,
+            location=location,
+            effective_remote=effective_remote,
+            effective_india_only=effective_india_only,
+            source_filter=source_filter,
+            effective_role_str=effective_role_str,
+            apply_role_filter=apply_role_filter,
+            effective_international=effective_international,
+        )
+
+        def _score_rows_sync(raw_rows) -> List[dict]:
+            c_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
+            out_items: List[dict] = []
+            for row in raw_rows:
+                job, company, source = row
+                c_name = (company.name if company else None) or job.company_name or "Company"
+                s_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
+                scores = compute_job_scores(
+                    job.title,
+                    job.description,
+                    job.location,
+                    bool(job.is_remote),
+                    job.min_yoe or 0,
+                    profile,
+                    resume,
+                    use_neural=False,
+                    candidate_context=c_ctx,
+                )
+                out_items.append(_build_base_job_item(job, c_name, s_name, scores))
+            return out_items
+
         cached_entry = _SEARCH_RESULTS_CACHE.get(cache_key)
         if cached_entry is not None and (now - cached_entry[0]) <= _SEARCH_CACHE_TTL:
             _SEARCH_RESULTS_CACHE.move_to_end(cache_key)
-            _, cached_auto_synced, mode, cached_payload, page_memo = cached_entry
-            total = len(cached_payload)
+            _, cached_auto_synced, mode, cached_total, cached_payload, page_memo = cached_entry
+            total = int(cached_total)
             total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
             safe_page = max(1, min(page, total_pages))
             start = (safe_page - 1) * safe_page_size
@@ -1309,9 +1669,8 @@ class JobService:
 
             if mode == "scored":
                 raw_slice = cached_payload[start : start + safe_page_size]
-                page_items = _materialize_page_items(raw_slice, saved_ids)
                 return {
-                    "jobs": page_items,
+                    "jobs": _materialize_page_items(raw_slice, saved_ids),
                     "total": total,
                     "page": safe_page,
                     "page_size": safe_page_size,
@@ -1320,7 +1679,30 @@ class JobService:
                     "auto_synced": cached_auto_synced,
                 }
 
-            # Lazy / hybrid slice mode: return pre-scored dicts directly, compute snapshots lazily on demand
+            if mode == "sql_paged":
+                if start + safe_page_size <= len(cached_payload) or (
+                    cached_payload and start < len(cached_payload) and start + safe_page_size >= total
+                ):
+                    raw_slice = cached_payload[start : start + safe_page_size]
+                else:
+                    raw_slice = page_memo.get(slice_key)
+                    if raw_slice is None:
+                        db_rows = await JobService._fetch_sql_rows(
+                            db, sql_clauses, limit=safe_page_size, offset=start
+                        )
+                        raw_slice = await asyncio.to_thread(_score_rows_sync, db_rows)
+                        page_memo[slice_key] = raw_slice
+                return {
+                    "jobs": _materialize_page_items(raw_slice, saved_ids),
+                    "total": total,
+                    "page": safe_page,
+                    "page_size": safe_page_size,
+                    "total_pages": total_pages,
+                    "target_roles": target_roles,
+                    "auto_synced": cached_auto_synced,
+                }
+
+            # Lazy / hybrid slice mode: compute snapshots lazily on demand
             memo_slice = page_memo.get(slice_key)
             if memo_slice is None:
                 slice_snaps = cached_payload[start : start + safe_page_size]
@@ -1359,12 +1741,6 @@ class JobService:
                 "auto_synced": cached_auto_synced,
             }
 
-        _exempt_role_sources = (
-            _PORTAL_SYNC_SOURCES
-            | _REMOTE_PORTAL_SYNC_SOURCES
-            | _ALL_INDIA_ALIASES
-            | _INDIA_DROPDOWN_PORTAL_SOURCES
-        )
         _global_remote_lower = {name.lower() for name in _GLOBAL_REMOTE_DISPLAY_NAMES}
 
         def _filter_rows(raw_rows):
@@ -1375,6 +1751,8 @@ class JobService:
 
                 if effective_india_only and not is_india_job(job.location or "", job.title, job.description):
                     continue
+                if effective_international and is_india_job(job.location or "", job.title, job.description):
+                    continue
                 if match_roles and effective_role_str and not q_low and src_low not in _exempt_role_sources and not matches_target_roles(job.title, job.description, effective_role_str):
                     continue
                 if q_low and q_low not in job.title.lower() and q_low not in company_name.lower() and q_low not in job.description.lower():
@@ -1384,15 +1762,14 @@ class JobService:
                 if effective_remote is True:
                     if not job.is_remote:
                         continue
-                    is_trusted = source_name in _TRUSTED_REMOTE_DISPLAY_NAMES
-                    cache_rem_key = (job.deduplication_hash, is_trusted)
+                    cache_rem_key = (job.deduplication_hash, True)
                     is_strict = _STRICT_REMOTE_CACHE.get(cache_rem_key)
                     if is_strict is None:
                         is_strict = is_strictly_remote_job(
                             job.title,
                             job.location or "",
                             job.description or "",
-                            trusted_remote_board=is_trusted,
+                            trusted_remote_board=True,
                         )
                         if len(_STRICT_REMOTE_CACHE) >= _STRICT_REMOTE_CACHE_MAX:
                             _STRICT_REMOTE_CACHE.popitem(last=False)
@@ -1402,28 +1779,86 @@ class JobService:
                 elif effective_remote is False and job.is_remote:
                     continue
                 if src_low:
-                    if src_low in _GLOBAL_REMOTE_ALIASES or src_low in _ALL_INDIA_ALIASES:
+                    if (
+                        src_low in _GLOBAL_REMOTE_ALIASES
+                        or src_low in _ALL_INDIA_ALIASES
+                        or src_low in ALL_INTERNATIONAL_ALIASES
+                        or src_low in ALL_JOBS_ALIASES
+                    ):
                         pass
-                    elif src_low not in source_name.lower():
+                    elif not matches_source_bucket(source_name, source_filter, effective_remote, effective_international):
                         continue
                 matched.append((job, company_name, source_name))
             return matched
 
-        rows = await JobService._fetch_candidate_rows(
-            db, location, effective_remote, query=query, source_filter=source_filter, user_id=user.user_id
-        )
-        filtered = _filter_rows(rows)
+        async def _count_sql() -> int:
+            cached_summary_entry = _PORTAL_COUNTS_CACHE.get((cat_fp, str(user.user_id)))
+            if cached_summary_entry is None:
+                pub_summary = _PORTAL_COUNTS_CACHE.get((cat_fp, "__public__"))
+                if pub_summary is not None and (now - pub_summary[0]) <= _PORTAL_COUNTS_TTL:
+                    u_priv = int(
+                        (
+                            await db.execute(
+                                select(func.count(Job.job_id)).where(
+                                    Job.status == "ACTIVE", Job.created_by_user_id == user.user_id
+                                )
+                            )
+                        ).scalar()
+                        or 0
+                    )
+                    if u_priv == 0:
+                        cached_summary_entry = pub_summary
+            if (
+                cached_summary_entry is not None
+                and (now - cached_summary_entry[0]) <= _PORTAL_COUNTS_TTL
+                and not q_low
+                and not loc_terms
+                and not apply_role_filter
+            ):
+                s_data = cached_summary_entry[1]
+                if is_all_jobs_filter:
+                    return int(s_data.get("all_jobs_count", s_data["total_active"]))
+                if effective_remote is False and effective_india_only:
+                    if not src_low or src_low in _ALL_INDIA_ALIASES:
+                        return int(s_data["all_india_count"])
+                    pdef = resolve_portal_def(source_filter, False)
+                    if pdef is not None:
+                        return int(next((x["count"] for x in s_data["india_portals"] if x["value"] == pdef.value), 0))
+                elif effective_remote is False and effective_international and not effective_india_only:
+                    if src_low in ALL_INTERNATIONAL_ALIASES:
+                        return int(s_data.get("all_international_count", 0))
+                    pdef = resolve_portal_def(source_filter, False, True)
+                    if pdef is not None:
+                        return int(next((x["count"] for x in s_data.get("international_portals", []) if x["value"] == pdef.value), 0))
+                elif effective_remote is True and not effective_india_only:
+                    if not src_low or src_low in _GLOBAL_REMOTE_ALIASES:
+                        return int(s_data["all_remote_count"])
+                    pdef = resolve_portal_def(source_filter, True)
+                    if pdef is not None:
+                        return int(next((x["count"] for x in s_data["remote_portals"] if x["value"] == pdef.value), 0))
+            cnt_q = select(func.count(Job.job_id)).select_from(Job)
+            if need_company_join:
+                cnt_q = cnt_q.outerjoin(Company, Job.company_id == Company.company_id)
+            if need_source_join:
+                cnt_q = cnt_q.outerjoin(JobSource, Job.source_id == JobSource.source_id)
+            cnt_q = cnt_q.where(*sql_clauses)
+            return int((await db.execute(cnt_q)).scalar() or 0)
 
+        sql_total = await _count_sql()
         auto_synced = 0
         portal_specific_sync = src_low in _PORTAL_SYNC_SOURCES
-        remote_auto_sync = effective_remote is True and (not src_low or src_low in _REMOTE_PORTAL_SYNC_SOURCES)
-        if auto_sync_if_low and len(filtered) < 5 and (
+        remote_auto_sync = effective_remote is True and (not src_low or is_global_remote_filter)
+        if auto_sync_if_low and sql_total < 5 and (
             (not src_low or portal_specific_sync) and effective_remote is not True and (q_low or effective_roles or portal_specific_sync)
             or remote_auto_sync
         ):
             if remote_auto_sync:
                 sync_term = (query or "").strip()
-                sync_src = source_filter or "Global Remote"
+                sync_src = (
+                    "Global Remote"
+                    if (not source_filter or src_low == OTHER_REMOTE_PORTALS_VALUE.lower())
+                    else source_filter
+                )
             else:
                 default_portal_term = "ManpowerGroup Services India" if "manpower" in src_low else "jobs"
                 sync_term = (query or "").strip() or (default_portal_term if portal_specific_sync else effective_roles[0])
@@ -1446,12 +1881,7 @@ class JobService:
                 (effective_role_str or "").strip().lower(),
             )
             if auto_synced > 0:
-                rows = await JobService._fetch_candidate_rows(
-                    db, location, effective_remote, query=query, source_filter=source_filter, user_id=user.user_id
-                )
-                filtered = _filter_rows(rows)
-
-        snapshots = [_CachedJobSnapshot.from_orm(job, c_name, s_name) for job, c_name, s_name in filtered]
+                sql_total = await _count_sql()
 
         empty_candidate_baseline = (
             min_score_val <= 0.0
@@ -1462,6 +1892,119 @@ class JobService:
             and (resume is None or not ((resume.raw_text or "").strip() or (resume.parsed_json or {}).get("skills")))
             and (profile is None or (not (profile.skills or []) and not parse_target_roles(profile.target_role) and not (profile.location or "").strip()))
         )
+
+        # Fast unlimited SQL path for 4L+ catalogs / large portals (>12k rows): exact SQL COUNT(*), zero truncation
+        if sql_total > _SMALL_EXACT_FILTER_LIMIT:
+            total = sql_total
+            total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
+            safe_page = max(1, min(page, total_pages))
+            start = (safe_page - 1) * safe_page_size
+            slice_key = (start, safe_page_size)
+
+            if min_score_val <= 0.0 and (sort_by == "recent" or empty_candidate_baseline or start >= _LARGE_SQL_SCORE_WINDOW):
+                page_rows = await JobService._fetch_sql_rows(
+                    db, sql_clauses, limit=safe_page_size, offset=start
+                )
+                scored_slice = await asyncio.to_thread(_score_rows_sync, page_rows)
+                page_memo_sql: Dict[Any, Any] = {slice_key: scored_slice}
+                if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+                    _SEARCH_RESULTS_CACHE.popitem(last=False)
+                _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "sql_paged", total, [], page_memo_sql)
+                return {
+                    "jobs": _materialize_page_items(scored_slice, saved_ids),
+                    "total": total,
+                    "page": safe_page,
+                    "page_size": safe_page_size,
+                    "total_pages": total_pages,
+                    "target_roles": target_roles,
+                    "auto_synced": auto_synced,
+                }
+
+            # Pull a bounded blend of recent rows + role/skill SQL title matches so top pages are both fast & relevant
+            c_ctx_fast = build_candidate_match_context(profile, resume, precompute_lexical=False)
+            priority_terms: List[str] = []
+            if profile and profile.target_role:
+                for role in parse_target_roles(profile.target_role):
+                    priority_terms.append(role.lower())
+                    priority_terms.extend(ROLE_KEYWORDS_MAP.get(role.lower(), ()))
+            for sk in c_ctx_fast.candidate_skills[:8]:
+                priority_terms.append(sk.lower())
+            priority_kws = list(dict.fromkeys(t.strip() for t in priority_terms if len(t.strip()) >= 2))[:14]
+
+            recent_rows = await JobService._fetch_sql_rows(
+                db, sql_clauses, limit=250, offset=0
+            )
+            matched_rows = []
+            if priority_kws:
+                prio_clause = or_(*[Job.title.ilike(f"%{_escape_like(kw)}%", escape="\\") for kw in priority_kws])
+                matched_rows = await JobService._fetch_sql_rows(
+                    db, sql_clauses, extra_clauses=[prio_clause], limit=250, offset=0
+                )
+
+            dedup_rows = []
+            seen_jids = set()
+            for r in (*matched_rows, *recent_rows):
+                jid_str = str(r[0].job_id)
+                if jid_str not in seen_jids:
+                    seen_jids.add(jid_str)
+                    dedup_rows.append(r)
+
+            scored_top = await asyncio.to_thread(_score_rows_sync, dedup_rows)
+            if min_score_val > 0.0:
+                scored_top = [item for item in scored_top if item["best_match_score"] >= min_score_val]
+            if sort_by in ("ats_score", "resume_match", "cv_alignment"):
+                scored_top.sort(
+                    key=lambda x: (x["resume_match_score"], x["best_match_score"], x["posted_at"] or ""),
+                    reverse=True,
+                )
+            else:
+                scored_top.sort(
+                    key=lambda x: (x["best_match_score"], x["resume_match_score"], x["posted_at"] or ""),
+                    reverse=True,
+                )
+
+            if min_score_val > 0.0:
+                filtered_total = len(scored_top)
+                total_pages = max(1, math.ceil(filtered_total / safe_page_size)) if filtered_total > 0 else 1
+                safe_page = max(1, min(page, total_pages))
+                start = (safe_page - 1) * safe_page_size
+                if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+                    _SEARCH_RESULTS_CACHE.popitem(last=False)
+                _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "scored", filtered_total, scored_top, {})
+                return {
+                    "jobs": _materialize_page_items(scored_top[start : start + safe_page_size], saved_ids),
+                    "total": filtered_total,
+                    "page": safe_page,
+                    "page_size": safe_page_size,
+                    "total_pages": total_pages,
+                    "target_roles": target_roles,
+                    "auto_synced": auto_synced,
+                }
+
+            if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
+                _SEARCH_RESULTS_CACHE.popitem(last=False)
+            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "sql_paged", total, scored_top, {})
+            return {
+                "jobs": _materialize_page_items(scored_top[start : start + safe_page_size], saved_ids),
+                "total": total,
+                "page": safe_page,
+                "page_size": safe_page_size,
+                "total_pages": total_pages,
+                "target_roles": target_roles,
+                "auto_synced": auto_synced,
+            }
+
+        rows = await JobService._fetch_candidate_rows(
+            db,
+            location,
+            effective_remote,
+            query=query,
+            source_filter=source_filter,
+            user_id=user.user_id,
+            effective_international=effective_international,
+        )
+        filtered = _filter_rows(rows)
+        snapshots = [_CachedJobSnapshot.from_orm(job, c_name, s_name) for job, c_name, s_name in filtered]
 
         if (sort_by == "recent" and min_score_val <= 0.0) or (empty_candidate_baseline and sort_by != "ats_score"):
             snapshots.sort(
@@ -1498,7 +2041,7 @@ class JobService:
             page_memo: Dict[Tuple[int, int], List[dict]] = {slice_key: scored_slice}
             if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
                 _SEARCH_RESULTS_CACHE.popitem(last=False)
-            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "recent", snapshots, page_memo)
+            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "recent", total, snapshots, page_memo)
 
             return {
                 "jobs": _materialize_page_items(scored_slice, saved_ids),
@@ -1586,7 +2129,7 @@ class JobService:
             page_memo_hybrid: Dict[Tuple[int, int], List[dict]] = {slice_key: scored_slice}
             if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
                 _SEARCH_RESULTS_CACHE.popitem(last=False)
-            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "hybrid", hybrid_payload, page_memo_hybrid)
+            _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "hybrid", total, hybrid_payload, page_memo_hybrid)
 
             return {
                 "jobs": _materialize_page_items(scored_slice, saved_ids),
@@ -1641,11 +2184,10 @@ class JobService:
                 reverse=True,
             )
 
+        total = len(scored)
         if len(_SEARCH_RESULTS_CACHE) >= _SEARCH_CACHE_MAX:
             _SEARCH_RESULTS_CACHE.popitem(last=False)
-        _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "scored", scored, {})
-
-        total = len(scored)
+        _SEARCH_RESULTS_CACHE[cache_key] = (now, auto_synced, "scored", total, scored, {})
         total_pages = max(1, math.ceil(total / safe_page_size)) if total > 0 else 1
         safe_page = max(1, min(page, total_pages))
         start = (safe_page - 1) * safe_page_size

@@ -70,20 +70,159 @@ interface ExploreJob {
 
 const GLOBAL_REMOTE_SOURCES = new Set([
   "Global Remote",
+  "Internshala Remote",
   "Himalayas Remote",
-  "Jobicy Remote",
+  "Wellfound Remote",
+  "Jobspresso",
+  "Indeed India Remote",
+  "IIMJobs Remote",
+  "Job Hai Remote",
   "We Work Remotely",
+  "DailyRemote",
+  "Adzuna Remote",
+  "Hirist Remote",
+  "Jobicy Remote",
   "Greenhouse Remote ATS",
+  "WorkIndia Remote",
   "Arbeitnow Remote",
+  "Careerjet India Remote",
+  "SmartRecruiters Remote",
+  "LinkedIn Remote",
+  "Ashby Remote",
+  "Unstop Remote",
   "RemoteOK",
+  "Jobgether",
+  "TimesJobs Remote",
+  "Naukri Remote",
+  "Foundit Remote",
+  "Lever Remote",
+  "Glassdoor Remote",
+  "CATS Remote",
+  "Workable Remote",
+  "Cutshort Remote",
   "Working Nomads Remote",
   "Remotive Remote",
-  "Adzuna Remote",
-  "Jobspresso",
-  "DailyRemote",
-  "Jobgether",
+  "Workday Remote",
+  "Michael Page Remote",
   "NoDesk",
+  "Other Remote Portals",
 ]);
+
+const INTERNATIONAL_SOURCES = new Set([
+  "All International",
+  "International TimesJobs",
+  "Arbeitnow International",
+  "Other International Portals",
+]);
+
+interface PortalOptionItem {
+  value: string;
+  label: string;
+  count: number;
+}
+
+interface PortalSourcesSummary {
+  total_active: number;
+  all_jobs_count?: number;
+  all_india_count: number;
+  all_remote_count: number;
+  all_international_count?: number;
+  india_portals: PortalOptionItem[];
+  remote_portals: PortalOptionItem[];
+  international_portals?: PortalOptionItem[];
+}
+
+const DEFAULT_INDIA_PORTALS: PortalOptionItem[] = [
+  { value: "Naukri", label: "Naukri", count: 0 },
+  { value: "WorkIndia", label: "WorkIndia", count: 0 },
+  { value: "Job Hai", label: "Job Hai", count: 0 },
+  { value: "Apna", label: "Apna", count: 0 },
+  { value: "Careerjet India", label: "Careerjet India", count: 0 },
+  { value: "IIMJobs", label: "IIMJobs", count: 0 },
+  { value: "LinkedIn India", label: "LinkedIn India", count: 0 },
+  { value: "Foundit", label: "Foundit", count: 0 },
+  { value: "Adzuna India", label: "Adzuna India", count: 0 },
+  { value: "Indeed India", label: "Indeed India", count: 0 },
+  { value: "Hirist", label: "Hirist", count: 0 },
+  { value: "Glassdoor", label: "Glassdoor", count: 0 },
+  { value: "Internshala", label: "Internshala", count: 0 },
+  { value: "Unstop", label: "Unstop", count: 0 },
+  { value: "SmartRecruiters ATS", label: "SmartRecruiters ATS", count: 0 },
+  { value: "Greenhouse ATS", label: "Greenhouse ATS", count: 0 },
+  { value: "Workday ATS", label: "Workday ATS", count: 0 },
+  { value: "Wellfound", label: "Wellfound", count: 0 },
+  { value: "Apprenticeship India", label: "Apprenticeship India", count: 0 },
+  { value: "Freshersworld", label: "Freshersworld", count: 0 },
+  { value: "Michael Page", label: "Michael Page India", count: 0 },
+  { value: "Placement India", label: "Placement India", count: 0 },
+  { value: "Lever ATS", label: "Lever ATS", count: 0 },
+  { value: "Randstad", label: "Randstad India", count: 0 },
+  { value: "CATS", label: "CATS", count: 0 },
+  { value: "Workable ATS", label: "Workable ATS", count: 0 },
+  { value: "Cutshort", label: "Cutshort", count: 0 },
+  { value: "Shine", label: "Shine", count: 0 },
+  { value: "Vahan", label: "Vahan", count: 0 },
+  { value: "Ashby ATS", label: "Ashby ATS", count: 0 },
+  { value: "TeamLease", label: "TeamLease", count: 0 },
+  { value: "YC Work at a Startup", label: "YC Work at a Startup", count: 0 },
+  { value: "SimplyHired", label: "SimplyHired", count: 0 },
+  { value: "Recruitee ATS", label: "Recruitee ATS", count: 0 },
+  { value: "Recruiterbox", label: "Recruiterbox", count: 0 },
+  { value: "CIEL HR", label: "CIEL HR", count: 0 },
+  { value: "ManpowerGroup", label: "ManpowerGroup Services India", count: 0 },
+  { value: "Instahyre", label: "Instahyre", count: 0 },
+  { value: "Manatal", label: "Manatal", count: 0 },
+  { value: "Quikr", label: "QuikrJobs", count: 0 },
+  { value: "Jooble", label: "Jooble India", count: 0 },
+  { value: "Sulekha", label: "Sulekha", count: 0 },
+  { value: "TimesJobs", label: "TimesJobs", count: 0 },
+  { value: "Company Career", label: "Company Portals & Direct Sites", count: 0 },
+];
+
+const DEFAULT_REMOTE_PORTALS: PortalOptionItem[] = [
+  { value: "Internshala Remote", label: "Internshala (Remote)", count: 0 },
+  { value: "Himalayas Remote", label: "Himalayas (Remote)", count: 0 },
+  { value: "Wellfound Remote", label: "Wellfound (Remote)", count: 0 },
+  { value: "Jobspresso", label: "Jobspresso", count: 0 },
+  { value: "Indeed India Remote", label: "Indeed India (Remote)", count: 0 },
+  { value: "IIMJobs Remote", label: "IIMJobs (Remote)", count: 0 },
+  { value: "Job Hai Remote", label: "Job Hai (Remote)", count: 0 },
+  { value: "We Work Remotely", label: "We Work Remotely", count: 0 },
+  { value: "DailyRemote", label: "DailyRemote", count: 0 },
+  { value: "Adzuna Remote", label: "Adzuna (Remote)", count: 0 },
+  { value: "Hirist Remote", label: "Hirist (Remote)", count: 0 },
+  { value: "Jobicy Remote", label: "Jobicy (Remote)", count: 0 },
+  { value: "Greenhouse Remote ATS", label: "Greenhouse ATS (Remote)", count: 0 },
+  { value: "WorkIndia Remote", label: "WorkIndia (Remote)", count: 0 },
+  { value: "Arbeitnow Remote", label: "Arbeitnow (Remote)", count: 0 },
+  { value: "Careerjet India Remote", label: "Careerjet India (Remote)", count: 0 },
+  { value: "SmartRecruiters Remote", label: "SmartRecruiters ATS (Remote)", count: 0 },
+  { value: "LinkedIn Remote", label: "LinkedIn India (Remote)", count: 0 },
+  { value: "Ashby Remote", label: "Ashby ATS (Remote)", count: 0 },
+  { value: "Unstop Remote", label: "Unstop (Remote)", count: 0 },
+  { value: "RemoteOK", label: "RemoteOK", count: 0 },
+  { value: "Jobgether", label: "Jobgether", count: 0 },
+  { value: "TimesJobs Remote", label: "TimesJobs (Remote)", count: 0 },
+  { value: "Naukri Remote", label: "Naukri (Remote)", count: 0 },
+  { value: "Foundit Remote", label: "Foundit (Remote)", count: 0 },
+  { value: "Lever Remote", label: "Lever ATS (Remote)", count: 0 },
+  { value: "Glassdoor Remote", label: "Glassdoor (Remote)", count: 0 },
+  { value: "CATS Remote", label: "CATS (Remote)", count: 0 },
+  { value: "Workable Remote", label: "Workable ATS (Remote)", count: 0 },
+  { value: "Cutshort Remote", label: "Cutshort (Remote)", count: 0 },
+  { value: "Working Nomads Remote", label: "Working Nomads", count: 0 },
+  { value: "Remotive Remote", label: "Remotive", count: 0 },
+  { value: "Workday Remote", label: "Workday ATS (Remote)", count: 0 },
+  { value: "Michael Page Remote", label: "Michael Page India (Remote)", count: 0 },
+  { value: "NoDesk", label: "NoDesk", count: 0 },
+  { value: "Other Remote Portals", label: "Other Remote Portals", count: 0 },
+];
+
+const DEFAULT_INTERNATIONAL_PORTALS: PortalOptionItem[] = [
+  { value: "International TimesJobs", label: "International TimesJobs", count: 0 },
+  { value: "Arbeitnow International", label: "Arbeitnow (International)", count: 0 },
+  { value: "Other International Portals", label: "Other International Portals", count: 0 },
+];
 
 function formatInrSalary(min?: number | null, max?: number | null): string | null {
   const fmt = (val: number) => {
@@ -106,7 +245,7 @@ export default function ExplorePage() {
 
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("");
-  const [sourceFilter, setSourceFilter] = useState("");
+  const [sourceFilter, setSourceFilter] = useState("All Jobs");
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(false);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
@@ -117,6 +256,7 @@ export default function ExplorePage() {
   const [page, setPage] = useState(1);
   const [totalJobs, setTotalJobs] = useState(0);
   const [totalPages, setTotalPages] = useState(1);
+  const [portalSummary, setPortalSummary] = useState<PortalSourcesSummary | null>(null);
   const [sortBy, setSortBy] = useState<"best_match" | "ats_score" | "recent">("best_match");
   const [viewMode, setViewMode] = useState<"grid" | "list" | "compact">("grid");
   const [trackMessage, setTrackMessage] = useState<{
@@ -183,9 +323,22 @@ export default function ExplorePage() {
     }
   };
 
+  const fetchPortalSources = async () => {
+    try {
+      const res = await apiClient.get("/jobs/sources");
+      const summary: PortalSourcesSummary | undefined = res.data?.data;
+      if (summary && Array.isArray(summary.india_portals)) {
+        setPortalSummary(summary);
+      }
+    } catch {
+      // Fall back cleanly to static portal definitions
+    }
+  };
+
   useEffect(() => {
     loadAppliedJobIds();
     checkPendingApply();
+    void fetchPortalSources();
 
     const handleReturnToTab = () => {
       if (document.visibilityState === "visible") {
@@ -233,8 +386,15 @@ export default function ExplorePage() {
       if (q.trim()) params.query = q.trim();
       if (loc.trim()) params.location = loc.trim();
       if (sourceFilter) params.source = sourceFilter;
+      const isAllJobsPortal = sourceFilter === "All Jobs";
       const isGlobalRemotePortal = GLOBAL_REMOTE_SOURCES.has(sourceFilter);
-      if (remoteOnly || isGlobalRemotePortal) {
+      const isInternationalPortal = INTERNATIONAL_SOURCES.has(sourceFilter);
+      if (isAllJobsPortal) {
+        params.india_only = false;
+      } else if (isInternationalPortal) {
+        params.remote = false;
+        params.india_only = false;
+      } else if (remoteOnly || isGlobalRemotePortal) {
         params.remote = true;
         params.india_only = false;
       } else {
@@ -310,14 +470,14 @@ export default function ExplorePage() {
       if (isRemoteSync) {
         syncParams.scope = "remote_global";
         syncParams.source = sourceFilter || "Global Remote";
-      } else if (sourceFilter) {
+      } else if (sourceFilter && sourceFilter !== "All Jobs") {
         syncParams.source = sourceFilter;
       }
       const res = await apiClient.post("/jobs/sync", null, {
         params: Object.keys(syncParams).length > 0 ? syncParams : undefined,
       });
       const inserted = res.data?.data?.inserted ?? 0;
-      await fetchJobs();
+      await Promise.all([fetchJobs(), fetchPortalSources()]);
       setTrackMessage({
         text:
           inserted > 0
@@ -520,8 +680,12 @@ export default function ExplorePage() {
   };
 
   const visibleTargetRoles = targetRoles.filter((r) => !dismissedRoles.includes(r));
+  const isAllJobsMode = sourceFilter === "All Jobs";
+  const isInternationalMode = INTERNATIONAL_SOURCES.has(sourceFilter);
   const isRemoteMode =
-    GLOBAL_REMOTE_SOURCES.has(sourceFilter) || (remoteOnly && !sourceFilter);
+    !isAllJobsMode &&
+    !isInternationalMode &&
+    (GLOBAL_REMOTE_SOURCES.has(sourceFilter) || (remoteOnly && !sourceFilter));
 
   return (
     <div className="space-y-6">
@@ -529,10 +693,17 @@ export default function ExplorePage() {
         title="Explore India Jobs"
         badge={
           <Badge variant="indigo">
-            {totalJobs} {isRemoteMode ? "Remote Roles" : "India Roles"}
+            {totalJobs.toLocaleString()}{" "}
+            {isAllJobsMode
+              ? "Total Roles"
+              : isInternationalMode
+              ? "International Roles"
+              : isRemoteMode
+              ? "Remote Roles"
+              : "India Roles"}
           </Badge>
         }
-        description="India-only jobs & dedicated Global Remote portals aggregated across Naukri, LinkedIn, Indeed, Foundit, Sulekha, QuikrJobs, ManpowerGroup Services India, Job Hai, Placement India, TeamLease, Randstad India, CIEL HR, Michael Page India, Vahan, Apprenticeship India, Adzuna, Jooble, Himalayas, Jobicy, We Work Remotely, RemoteOK, Arbeitnow & ATS feeds."
+        description="Normalized multi-portal jobs across Naukri, WorkIndia, Job Hai, Apna, Careerjet India, IIMJobs, LinkedIn India, Foundit, Adzuna India, Indeed India, Internshala, Hirist, Glassdoor, Wellfound, SmartRecruiters, Workday, Greenhouse, Lever, Apprenticeship India, Placement India, Michael Page India, Randstad India, Freshersworld, Vahan, TeamLease, Global Remote & Company Portals."
         actions={
           <Button
             variant="outline"
@@ -595,46 +766,69 @@ export default function ExplorePage() {
               }}
               className="w-full px-3 py-2.5 rounded-xl border border-slate-200 text-sm bg-white focus:outline-none focus:ring-2 focus:ring-brand-indigo/30"
             >
+              <optgroup label="All Portals (Remote + Non-Remote)">
+                <option value="All Jobs">
+                  {portalSummary
+                    ? `All Jobs — Remote + Non-Remote (${(
+                        portalSummary.all_jobs_count ?? portalSummary.total_active
+                      ).toLocaleString()})`
+                    : "All Jobs — Remote + Non-Remote"}
+                </option>
+              </optgroup>
               <optgroup label="All India Portals (Non Remote)">
-                <option value="">All India Portals</option>
-                <option value="Naukri">Naukri</option>
-                <option value="LinkedIn">LinkedIn India</option>
-                <option value="Indeed">Indeed India</option>
-                <option value="Foundit">Foundit</option>
-                <option value="Sulekha">Sulekha</option>
-                <option value="Quikr">QuikrJobs</option>
-                <option value="ManpowerGroup">ManpowerGroup Services India</option>
-                <option value="Job Hai">Job Hai</option>
-                <option value="Placement India">Placement India</option>
-                <option value="TeamLease">TeamLease</option>
-                <option value="Randstad">Randstad India</option>
-                <option value="CIEL HR">CIEL HR</option>
-                <option value="Michael Page">Michael Page India</option>
-                <option value="Vahan">Vahan</option>
-                <option value="Apprenticeship India">Apprenticeship India</option>
-                <option value="NCS">NCS (National Career Service)</option>
-                <option value="Jora">Jora India</option>
-                <option value="Adzuna">Adzuna India</option>
-                <option value="Jooble">Jooble India</option>
-                <option value="Greenhouse">Greenhouse ATS</option>
-                <option value="Lever">Lever ATS</option>
-                <option value="Company Career">Company Portals</option>
+                <option value="">
+                  {portalSummary
+                    ? `All India Portals (${portalSummary.all_india_count.toLocaleString()})`
+                    : "All India Portals"}
+                </option>
+                {(portalSummary
+                  ? portalSummary.india_portals.filter((p) => p.count > 0)
+                  : DEFAULT_INDIA_PORTALS
+                ).map((portal) => (
+                  <option key={`in-${portal.value}`} value={portal.value}>
+                    {portalSummary
+                      ? `${portal.label} (${portal.count.toLocaleString()})`
+                      : portal.label}
+                  </option>
+                ))}
               </optgroup>
               <optgroup label="All Global Remote">
-                <option value="Global Remote">All Global Remote</option>
-                <option value="Himalayas Remote">Himalayas (Remote)</option>
-                <option value="Jobicy Remote">Jobicy (Remote)</option>
-                <option value="We Work Remotely">We Work Remotely</option>
-                <option value="Greenhouse Remote ATS">Greenhouse Remote ATS</option>
-                <option value="Arbeitnow Remote">Arbeitnow (Remote)</option>
-                <option value="RemoteOK">RemoteOK</option>
-                <option value="Working Nomads Remote">Working Nomads</option>
-                <option value="Remotive Remote">Remotive</option>
-                <option value="Adzuna Remote">Adzuna Global Remote</option>
-                <option value="Jobspresso">Jobspresso</option>
-                <option value="DailyRemote">DailyRemote</option>
-                <option value="Jobgether">Jobgether</option>
-                <option value="NoDesk">NoDesk</option>
+                <option value="Global Remote">
+                  {portalSummary
+                    ? `All Global Remote (${portalSummary.all_remote_count.toLocaleString()})`
+                    : "All Global Remote"}
+                </option>
+                {(portalSummary
+                  ? portalSummary.remote_portals.filter((p) => p.count > 0)
+                  : DEFAULT_REMOTE_PORTALS
+                ).map((portal) => (
+                  <option key={`rem-${portal.value}`} value={portal.value}>
+                    {portalSummary
+                      ? `${portal.label} (${portal.count.toLocaleString()})`
+                      : portal.label}
+                  </option>
+                ))}
+              </optgroup>
+              <optgroup label="All International (Non-Remote)">
+                <option value="All International">
+                  {portalSummary
+                    ? `All International (${(
+                        portalSummary.all_international_count ?? 0
+                      ).toLocaleString()})`
+                    : "All International"}
+                </option>
+                {(portalSummary?.international_portals
+                  ? portalSummary.international_portals.filter((p) => p.count > 0)
+                  : DEFAULT_INTERNATIONAL_PORTALS
+                ).map(
+                  (portal) => (
+                    <option key={`intl-${portal.value}`} value={portal.value}>
+                      {portalSummary
+                        ? `${portal.label} (${portal.count.toLocaleString()})`
+                        : portal.label}
+                    </option>
+                  )
+                )}
               </optgroup>
             </select>
           </div>
@@ -667,7 +861,7 @@ export default function ExplorePage() {
                     }
                     setMyRolesOnly(false);
                   } else if (GLOBAL_REMOTE_SOURCES.has(sourceFilter)) {
-                    setSourceFilter("");
+                    setSourceFilter("All Jobs");
                   }
                 }}
                 className="rounded border-slate-300 text-brand-indigo focus:ring-brand-indigo"
@@ -793,8 +987,15 @@ export default function ExplorePage() {
               </>
             ) : (
               <span className="text-xs text-brand-muted">
-                Showing {jobs.length} of {totalJobs} matching{" "}
-                {isRemoteMode ? "remote" : "India"} jobs
+                Showing {jobs.length.toLocaleString()} of {totalJobs.toLocaleString()} matching{" "}
+                {isAllJobsMode
+                  ? "all"
+                  : isInternationalMode
+                  ? "international"
+                  : isRemoteMode
+                  ? "remote"
+                  : "India"}{" "}
+                jobs
               </span>
             )}
           </div>
@@ -1246,7 +1447,8 @@ export default function ExplorePage() {
                 Previous
               </Button>
               <span className="text-xs font-semibold text-brand-muted tabular-nums">
-                Page {page} of {totalPages}
+                Page {page.toLocaleString()} of {totalPages.toLocaleString()} (
+                {totalJobs.toLocaleString()} jobs)
               </span>
               <Button
                 variant="outline"

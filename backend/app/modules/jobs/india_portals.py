@@ -21,6 +21,8 @@ from app.modules.jobs.aggregators import (
     _normalize_location,
     _safe_job_url,
     extract_required_yoe,
+    is_india_job,
+    is_strictly_remote_job,
     parse_posted_at,
     strip_html,
 )
@@ -290,6 +292,12 @@ def _matches_optional_query(query: str, title: str, company: str, desc: str) -> 
         "vahan",
         "ncs",
         "jora",
+        "timesjobs",
+        "timesjobs fresher",
+        "unstop",
+        "internshala",
+        "fresher",
+        "freshers",
     )
     if any(tok == q for tok in portal_noise):
         return True
@@ -300,60 +308,60 @@ def _matches_optional_query(query: str, title: str, company: str, desc: str) -> 
 async def fetch_apprenticeship_india(
     client: httpx.AsyncClient,
     query: str = "",
-    max_pages: int = 60,
+    max_pages: Optional[int] = 60,
+    concurrency: int = 16,
 ) -> List[Dict[str, Any]]:
-    """Fetch live apprenticeship opportunities via Apprenticeship India public JSON API (74k+ total)."""
+    """Fetch live 0-year apprenticeship opportunities via Apprenticeship India public JSON API (74k+ total)."""
     items: List[Dict[str, Any]] = []
     q_clean = (query or "").strip()
     pass_search = (
         q_clean
-        if q_clean and q_clean.lower() not in ("jobs", "software engineer", "apprenticeship", "apprenticeship india")
+        if q_clean and q_clean.lower() not in ("jobs", "software engineer", "apprenticeship", "apprenticeship india", "naps", "fresher")
         else ""
     )
 
-    first_params: Dict[str, Any] = {"page": 1, "page_size": 50}
-    if pass_search:
-        first_params["search"] = pass_search
-    first_resp = await _safe_get(
-        client,
-        "https://api.apprenticeshipindia.gov.in/opportunities/search",
-        params=first_params,
-        headers={"Accept": "application/json"},
-    )
-    if not first_resp or first_resp.status_code != 200:
-        return []
-    try:
-        first_payload = first_resp.json()
-    except Exception:
-        return []
-
-    pages_data: List[List[Dict[str, Any]]] = [first_payload.get("data") or []]
-    meta = first_payload.get("meta") or {}
-    last_page = min(max_pages, int(meta.get("last_page") or 1))
-    sem = asyncio.Semaphore(20)
-
-    async def _get_page(p: int) -> List[Dict[str, Any]]:
-        async with sem:
-            params: Dict[str, Any] = {"page": p, "page_size": 50}
-            if pass_search:
-                params["search"] = pass_search
+    async def _get_page_json(p: int) -> Optional[Dict[str, Any]]:
+        params: Dict[str, Any] = {"page": p, "page_size": 50}
+        if pass_search:
+            params["search"] = pass_search
+        for attempt in range(3):
             resp = await _safe_get(
                 client,
                 "https://api.apprenticeshipindia.gov.in/opportunities/search",
                 params=params,
                 headers={"Accept": "application/json"},
             )
-            if not resp or resp.status_code != 200:
-                return []
-            try:
-                return resp.json().get("data") or []
-            except Exception:
-                return []
+            if resp and resp.status_code == 200:
+                try:
+                    data = resp.json()
+                    if isinstance(data, dict):
+                        return data
+                except Exception:
+                    pass
+            if attempt < 2:
+                await asyncio.sleep(0.3 * (attempt + 1))
+        return None
+
+    first_payload = await _get_page_json(1)
+    if not first_payload:
+        return []
+
+    pages_data: List[List[Dict[str, Any]]] = [first_payload.get("data") or []]
+    meta = first_payload.get("meta") or {}
+    total_pages = int(meta.get("last_page") or 1)
+    last_page = min(max_pages, total_pages) if max_pages is not None else total_pages
+    sem = asyncio.Semaphore(max(1, concurrency))
+
+    async def _get_page(p: int) -> List[Dict[str, Any]]:
+        async with sem:
+            payload = await _get_page_json(p)
+            return list(payload.get("data") or []) if payload else []
 
     if last_page > 1:
         rest = await asyncio.gather(*(_get_page(p) for p in range(2, last_page + 1)))
         pages_data.extend(rest)
 
+    seen_ids: set[str] = set()
     for rows in pages_data:
         for row in rows:
             if not isinstance(row, dict):
@@ -382,7 +390,7 @@ async def fetch_apprenticeship_india(
             course_name = ((row.get("course") or {}).get("name") or "").strip() if isinstance(row.get("course"), dict) else ""
             short_desc = (row.get("short_description") or "").strip()
             naps = "NAPS Benefit: Yes" if row.get("naps_benefit") else "NAPS Benefit: No"
-            desc = " | ".join(p for p in (short_desc, f"Course: {course_name}" if course_name else "", naps) if p)
+            desc = " | ".join(p for p in (short_desc, f"Course: {course_name}" if course_name else "", naps, "Experience: 0 Yrs (Apprenticeship)") if p)
             if not _matches_optional_query(query, title, company, desc):
                 continue
             try:
@@ -391,25 +399,36 @@ async def fetch_apprenticeship_india(
             except (TypeError, ValueError):
                 s_min, s_max = None, None
 
-            items.append(
-                _build_entry(
-                    company=company,
-                    domain="apprenticeshipindia.gov.in",
-                    source_name="Apprenticeship India",
-                    source_type="API",
-                    title=title,
-                    location=loc_norm,
-                    description=desc,
-                    source_url="https://www.apprenticeshipindia.gov.in/apprenticeship/opportunity",
-                    fallback_url="https://www.apprenticeshipindia.gov.in/apprenticeship/opportunity",
-                    posted_at=row.get("updated_at") or row.get("created_at"),
-                    min_yoe=0,
-                    salary_min=s_min,
-                    salary_max=s_max,
-                    is_remote=False,
-                )
+            raw_posted = row.get("updated_at") or row.get("created_at")
+            if isinstance(raw_posted, dict):
+                raw_posted = raw_posted.get("date")
+
+            ext_id = str(row.get("code") or row.get("id") or "").strip()
+            req_key = ext_id or f"{company.lower()}::{title.lower()}::{loc_norm.lower()}"
+            if req_key in seen_ids:
+                continue
+            seen_ids.add(req_key)
+
+            entry = _build_entry(
+                company=company,
+                domain="apprenticeshipindia.gov.in",
+                source_name="Apprenticeship India",
+                source_type="API",
+                title=title,
+                location=loc_norm,
+                description=desc,
+                source_url="https://www.apprenticeshipindia.gov.in/apprenticeship/opportunity",
+                fallback_url="https://www.apprenticeshipindia.gov.in/apprenticeship/opportunity",
+                posted_at=raw_posted,
+                min_yoe=0,
+                salary_min=s_min,
+                salary_max=s_max,
+                is_remote=False,
             )
-    return _dedup_entries(items)
+            if ext_id:
+                entry["external_id"] = ext_id
+            items.append(entry)
+    return items
 
 
 def _parse_placementindia_cards(html_text: str) -> List[Dict[str, Any]]:
@@ -1091,3 +1110,666 @@ async def fetch_jora_india(client: httpx.AsyncClient, query: str = "") -> List[D
     """Jora India (in.jora.com) shut down permanently in India (HTTP 410 Gone); returns []."""
     logger.debug("Jora India (in.jora.com) returned HTTP 410 Gone ('Jora has closed in India.'); skipping cleanly.")
     return []
+
+
+_TIMESJOBS_API_BASE = "https://tjapi.timesjobs.com"
+_TIMESJOBS_HEADERS: Dict[str, str] = {
+    "User-Agent": BROWSER_HEADERS["User-Agent"],
+    "Accept": "application/json, text/plain, */*",
+    "Content-Type": "application/json",
+    "Origin": "https://www.timesjobs.com",
+    "Referer": "https://www.timesjobs.com/job-search",
+}
+_TIMESJOBS_FRESHER_TITLE_RE = re.compile(
+    r"\b(?:fresher|freshers|intern|interns|internship|internships|trainee|trainees|"
+    r"apprentice|apprenticeship|campus|entry[- ]?level|graduate\s+engineer|"
+    r"graduate\s+trainee|management\s+trainee|junior|jr\.?|"
+    r"0\s*(?:to|[-–])\s*[0-3]\s*(?:yrs?|years?|yr)?)\b",
+    re.IGNORECASE,
+)
+_TIMESJOBS_CASE_GET_DET_RE = re.compile(r"\b(?:GET|DET)\b")
+_TIMESJOBS_EXP_RANGE_RE = re.compile(
+    r"\b0\s*(?:to|[-–])\s*[0-3]\s*(?:yrs?|years?|yr)\b",
+    re.IGNORECASE,
+)
+_TIMESJOBS_SENIOR_TITLE_RE = re.compile(
+    r"\b(?:senior|sr\.?|manager|mgr|team\s+lead|tech\s+lead|"
+    r"lead\s+(?:engineer|developer|architect|scientist|analyst|consultant|designer|devops|sre|qa)|"
+    r"principal|architect|director|head\s+of|vp|vice\s+president|chief|"
+    r"avp|dgm|gm|agm|superintendent|supervisor|staff\s+engineer|"
+    r"specialist\s*(?:iii|iv|3|4))\b",
+    re.IGNORECASE,
+)
+_TIMESJOBS_HIGHER_EXP_DESC_RE = re.compile(
+    r"(?<!\d[-–\s])(?<!to\s)\b[1-9]\d?\+?\s*(?:to|[-–])\s*[2-9]\d?\s*(?:years?|yrs?)\b|"
+    r"\b(?:minimum|at\s*least|min\.?)\s*[1-9]\d?\+?\s*(?:years?|yrs?)\b|"
+    r"\b[1-9]\d?\+\s*(?:years?|yrs?)\b",
+    re.IGNORECASE,
+)
+_TIMESJOBS_EXPERIENCE_BANDS: Tuple[str, ...] = ("0",)
+_TIMESJOBS_VARIATION_KEYWORDS: Tuple[str, ...] = (
+    "fresher",
+    "freshers",
+    "intern",
+    "internship",
+    "trainee",
+    "apprentice",
+    "campus",
+    "graduate trainee",
+    "0-1",
+    "0-2",
+    "0-3",
+)
+
+
+def _is_timesjobs_fresher_or_0_to_3(row: Dict[str, Any]) -> bool:
+    """Return True strictly for TimesJobs 0-year fresher, intern, trainee, or 0-to-3 listings."""
+    title = str(row.get("title") or "").strip()
+    desc = str(row.get("description") or "")
+    if not title:
+        return False
+    if _TIMESJOBS_SENIOR_TITLE_RE.search(title):
+        return False
+    if _TIMESJOBS_HIGHER_EXP_DESC_RE.search(f"{title} {desc}"):
+        return False
+
+    exp_from = row.get("experienceFrom")
+    exp_to = row.get("experienceTo")
+    if exp_from is not None:
+        try:
+            ef_i = int(exp_from)
+            et_i = int(exp_to) if exp_to is not None else ef_i
+        except (TypeError, ValueError):
+            return False
+        return ef_i == 0 and 0 <= et_i <= 3
+
+    return bool(
+        _TIMESJOBS_FRESHER_TITLE_RE.search(title)
+        or _TIMESJOBS_CASE_GET_DET_RE.search(title)
+        or _TIMESJOBS_EXP_RANGE_RE.search(desc)
+    )
+
+
+def _parse_timesjobs_salary(row: Dict[str, Any]) -> Tuple[Optional[float], Optional[float]]:
+    """Normalize TimesJobs salary bounds; treat -1/undisclosed values as None."""
+    currency = str(row.get("currency") or "INR").strip().upper()
+    vals: List[float] = []
+    for key in ("lowSalary", "highSalary", "minCtc", "maxCtc"):
+        raw = row.get(key)
+        if raw is None:
+            continue
+        try:
+            num = float(raw)
+        except (TypeError, ValueError):
+            continue
+        if num <= 0:
+            continue
+        if currency == "INR" and num < 100:
+            num = num * 100000.0
+        vals.append(round(num, 2))
+    if not vals:
+        return None, None
+    smin = min(vals)
+    smax = max(vals)
+    return smin, max(smin, smax)
+
+
+async def _timesjobs_post_json(
+    client: httpx.AsyncClient,
+    url: str,
+    payload: Dict[str, Any],
+    retries: int = 4,
+) -> Optional[Dict[str, Any]]:
+    """Execute resilient POST JSON request against tjapi.timesjobs.com."""
+    for attempt in range(retries):
+        try:
+            resp = await client.post(url, json=payload, headers=_TIMESJOBS_HEADERS)
+            if resp.status_code == 200:
+                data = resp.json()
+                if isinstance(data, dict):
+                    return data
+        except Exception:
+            pass
+        if attempt < retries - 1:
+            await asyncio.sleep(0.35 * (attempt + 1))
+    return None
+
+
+async def _collect_timesjobs_sweep(
+    client: httpx.AsyncClient,
+    sem: asyncio.Semaphore,
+    extra_body: Dict[str, Any],
+    page_size: int = 1000,
+    max_pages: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """Fetch one TimesJobs search sweep across pages concurrently with retry."""
+    body0: Dict[str, Any] = {
+        "keyword": "",
+        "location": "",
+        "experience": "",
+        "jobFunction": "",
+        "company": "",
+        "industry": "",
+        "size": str(page_size),
+        "page": "1",
+        **extra_body,
+    }
+    first = await _timesjobs_post_json(client, f"{_TIMESJOBS_API_BASE}/search/api/v1/search/jobs/list", body0)
+    if not first:
+        return []
+    total = int(first.get("total") or 0)
+    items: List[Dict[str, Any]] = list(first.get("jobs") or [])
+    total_pages = (total + page_size - 1) // page_size
+    if max_pages is not None:
+        total_pages = min(total_pages, max(1, max_pages))
+    if total_pages <= 1:
+        return items
+
+    async def _get_page(pg: int) -> List[Dict[str, Any]]:
+        async with sem:
+            data = await _timesjobs_post_json(
+                client,
+                f"{_TIMESJOBS_API_BASE}/search/api/v1/search/jobs/list",
+                {**body0, "page": str(pg)},
+            )
+            return list(data.get("jobs") or []) if data else []
+
+    batches = await asyncio.gather(*(_get_page(pg) for pg in range(2, total_pages + 1)))
+    for batch in batches:
+        items.extend(batch)
+    return items
+
+
+async def fetch_timesjobs_fresher(
+    client: httpx.AsyncClient,
+    query: str = "",
+    *,
+    india_only: bool = False,
+    page_size: int = 1000,
+    max_pages_per_sweep: Optional[int] = None,
+    concurrency: int = 6,
+    discover_facets: bool = True,
+    enrich_details: bool = False,
+) -> List[Dict[str, Any]]:
+    """Fetch live TimesJobs Fresher, Intern, Trainee, and 0-3 year openings across open APIs.
+
+    Combines experience-band sweeps (0, 1, 2, 3), keyword variation sweeps (fresher, intern,
+    internship, trainee, apprentice, campus, graduate trainee, entry level, 0-1, 0-2, 0-3),
+    live functional-area facet discovery, and optional public detail enrichment.
+    """
+    sem = asyncio.Semaphore(max(1, concurrency))
+    by_id: Dict[str, Dict[str, Any]] = {}
+
+    if discover_facets:
+        # Query live functional-area stats & facet metadata to discover active fresher buckets
+        await asyncio.gather(
+            _safe_get(
+                client,
+                f"{_TIMESJOBS_API_BASE}/search/api/v1/search/jobs/stats/functional-area",
+                headers=_TIMESJOBS_HEADERS,
+            ),
+            _timesjobs_post_json(
+                client,
+                f"{_TIMESJOBS_API_BASE}/search/api/v1/search/jobs/facet",
+                {
+                    "keyword": "",
+                    "location": "",
+                    "jobFunction": "",
+                    "industry": "",
+                    "experience": "0",
+                    "facet": {"fields": ["ExperienceCode", "Jobfunction", "Location"], "limit": 50, "minCount": 1, "sort": True},
+                },
+            ),
+            return_exceptions=True,
+        )
+
+    def _ingest_rows(rows: List[Dict[str, Any]]) -> None:
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            jid = str(row.get("jobId") or row.get("id") or "").strip()
+            key = jid or f"{(row.get('company') or '').strip().lower()}::{(row.get('title') or '').strip().lower()}::{(row.get('location') or '').strip().lower()}"
+            if not key or key in by_id:
+                continue
+            by_id[key] = row
+
+    # 1. Experience-band sweeps (0, 1, 2, 3) covering 0-1, 0-2, 0-3, 1-2, 1-3, 2-3, and <=3 start bands
+    for exp_band in _TIMESJOBS_EXPERIENCE_BANDS:
+        rows = await _collect_timesjobs_sweep(
+            client,
+            sem,
+            {"experience": exp_band},
+            page_size=page_size,
+            max_pages=max_pages_per_sweep,
+        )
+        _ingest_rows(rows)
+
+    # 2. Fresher / Intern / Trainee / Apprentice / Graduate / 0-3 variation sweeps + explicit query
+    kw_list = list(_TIMESJOBS_VARIATION_KEYWORDS)
+    clean_q = (query or "").strip()
+    if clean_q and clean_q.lower() not in {k.lower() for k in kw_list} and clean_q.lower() not in (
+        "jobs",
+        "software engineer",
+        "timesjobs",
+        "timesjobs fresher",
+    ):
+        kw_list.insert(0, clean_q)
+
+    kw_cap = max_pages_per_sweep if max_pages_per_sweep is not None else 90
+    for kw in kw_list:
+        rows = await _collect_timesjobs_sweep(
+            client,
+            sem,
+            {"keyword": kw},
+            page_size=page_size,
+            max_pages=kw_cap,
+        )
+        _ingest_rows(rows)
+
+    eligible_rows = [row for row in by_id.values() if _is_timesjobs_fresher_or_0_to_3(row)]
+
+    if enrich_details and eligible_rows:
+        async def _enrich_one(r: Dict[str, Any]) -> None:
+            jid = str(r.get("jobId") or "").strip()
+            if not jid:
+                return
+            async with sem:
+                dresp = await _safe_get(
+                    client,
+                    f"{_TIMESJOBS_API_BASE}/job-api/api/jobs/public/{jid}",
+                    headers=_TIMESJOBS_HEADERS,
+                )
+            if dresp and dresp.status_code == 200:
+                try:
+                    detail = dresp.json()
+                    if isinstance(detail, dict):
+                        if detail.get("description"):
+                            r["description"] = detail["description"]
+                        if detail.get("skills"):
+                            r["skills"] = detail["skills"]
+                        if detail.get("postedAt"):
+                            r["postDate"] = detail["postedAt"]
+                except Exception:
+                    pass
+
+        await asyncio.gather(*(_enrich_one(r) for r in eligible_rows[:120]))
+
+    items: List[Dict[str, Any]] = []
+    for row in eligible_rows:
+        title = re.sub(r"\s+", " ", strip_html(row.get("title") or "")).strip()
+        if not title:
+            continue
+        raw_desc = strip_html(row.get("description") or "").strip()
+        raw_loc = re.sub(r"\s+", " ", str(row.get("location") or "")).strip()
+        jtype = str(row.get("jobType") or "").strip().lower()
+        comp = (row.get("company") or row.get("hfCompany") or "Company").strip()
+        skills_txt = str(row.get("skills") or "").strip()
+        job_fn = str(row.get("jobFunction") or "").strip()
+
+        loc_low = raw_loc.lower()
+        is_ind = is_india_job(raw_loc, title, raw_desc)
+        is_hybrid = "hybrid" in loc_low or "hybrid" in title.lower()
+        is_rem = (not is_hybrid) and (
+            loc_low == "remote"
+            or "remote" in jtype
+            or is_strictly_remote_job(title, raw_loc, raw_desc)
+        )
+
+        if india_only and not is_ind:
+            continue
+
+        if is_ind:
+            loc_norm = _format_india_location(raw_loc, "India") or "India"
+        elif is_rem:
+            loc_norm = _normalize_location(raw_loc) if raw_loc else "Remote"
+        else:
+            loc_norm = _normalize_location(raw_loc) or "Global"
+
+        exp_from = row.get("experienceFrom")
+        exp_to = row.get("experienceTo")
+        try:
+            min_yoe = max(0, min(20, int(exp_from))) if exp_from is not None else 0
+        except (TypeError, ValueError):
+            min_yoe = 0
+
+        desc_parts = [raw_desc or title]
+        if exp_from is not None or exp_to is not None:
+            desc_parts.append(f"Experience: {exp_from if exp_from is not None else 0} - {exp_to if exp_to is not None else min_yoe} Yrs")
+        if skills_txt:
+            desc_parts.append(f"Skills: {skills_txt}")
+        if job_fn:
+            desc_parts.append(f"Function: {job_fn}")
+        full_desc = " | ".join(p for p in desc_parts if p)
+
+        if not _matches_optional_query(query, title, comp, full_desc):
+            continue
+
+        smin, smax = _parse_timesjobs_salary(row)
+        raw_url = str(row.get("jobDetailUrl") or "").replace(" ", "%20")
+        entry = _build_entry(
+            company=comp,
+            domain="timesjobs.com",
+            source_name="TimesJobs",
+            source_type="API",
+            title=title,
+            location=loc_norm,
+            description=full_desc,
+            source_url=raw_url,
+            fallback_url="https://www.timesjobs.com/job-search?experience=0",
+            posted_at=row.get("postDate"),
+            min_yoe=min_yoe,
+            salary_min=smin,
+            salary_max=smax,
+            is_remote=is_rem,
+        )
+        ext_id = str(row.get("jobId") or row.get("id") or "").strip()
+        if ext_id:
+            entry["external_id"] = ext_id
+        items.append(entry)
+
+    # Preserve distinct requisitions by TimesJobs jobId/URL while deduplicating sweep overlaps
+    deduped_items: List[Dict[str, Any]] = []
+    seen_req_keys: set[str] = set()
+    for it in items:
+        req_key = str(it.get("external_id") or "").strip() or (
+            f"{it['company'].lower()}::{it['title'].lower()}::{it['location'].lower()}::{it['source_url'].split('&source=')[0]}"
+        )
+        if req_key in seen_req_keys:
+            continue
+        seen_req_keys.add(req_key)
+        deduped_items.append(it)
+    return deduped_items
+
+
+async def fetch_unstop_fresher(
+    client: httpx.AsyncClient,
+    query: str = "",
+    *,
+    max_pages_per_type: Optional[int] = None,
+    concurrency: int = 6,
+) -> List[Dict[str, Any]]:
+    """Fetch open fresher jobs and internships from Unstop's public REST opportunity API."""
+    sem = asyncio.Semaphore(max(1, concurrency))
+    headers = {
+        "User-Agent": BROWSER_HEADERS["User-Agent"],
+        "Accept": "application/json, text/plain, */*",
+    }
+    raw_items: List[Tuple[str, Dict[str, Any]]] = []
+
+    async def _fetch_opp_page(opp_type: str, pg: int) -> Optional[Dict[str, Any]]:
+        url = "https://unstop.com/api/public/opportunity/search-result"
+        params = {"opportunity": opp_type, "oppstatus": "open", "per_page": 100, "page": pg}
+        for attempt in range(3):
+            async with sem:
+                resp = await _safe_get(client, url, params=params, headers=headers)
+            if resp and resp.status_code == 200:
+                try:
+                    data = (resp.json() or {}).get("data") or {}
+                    if isinstance(data, dict):
+                        return data
+                except Exception:
+                    pass
+            if attempt < 2:
+                await asyncio.sleep(0.35 * (attempt + 1))
+        return None
+
+    for opp_type in ("jobs", "internships"):
+        first = await _fetch_opp_page(opp_type, 1)
+        if not first:
+            continue
+        for row in first.get("data") or []:
+            if isinstance(row, dict):
+                raw_items.append((opp_type, row))
+        last_page = int(first.get("last_page") or 1)
+        if max_pages_per_type is not None:
+            last_page = min(last_page, max(1, max_pages_per_type))
+        if last_page > 1:
+            pages = await asyncio.gather(*(_fetch_opp_page(opp_type, p) for p in range(2, last_page + 1)))
+            for pg_data in pages:
+                if pg_data:
+                    for row in pg_data.get("data") or []:
+                        if isinstance(row, dict):
+                            raw_items.append((opp_type, row))
+
+    items: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for opp_type, row in raw_items:
+        title = re.sub(r"\s+", " ", strip_html(row.get("title") or "")).strip()
+        if not title:
+            continue
+        if opp_type == "internships" and "intern" not in title.lower():
+            title = f"{title} Internship"
+        jd = row.get("jobDetail") or {}
+        if not isinstance(jd, dict):
+            jd = {}
+        min_exp = jd.get("min_experience")
+        max_exp = jd.get("max_experience")
+        try:
+            if min_exp is not None and int(min_exp) > 0:
+                continue
+            if max_exp is not None and int(max_exp) > 3:
+                continue
+        except (TypeError, ValueError):
+            pass
+
+        if opp_type != "internships" and _TIMESJOBS_SENIOR_TITLE_RE.search(title):
+            continue
+
+        raw_details = strip_html(row.get("details") or "").strip()
+        if _TIMESJOBS_HIGHER_EXP_DESC_RE.search(f"{title} {raw_details}"):
+            continue
+
+        org = row.get("organisation") or {}
+        comp = re.sub(r"\s+", " ", str((org.get("name") if isinstance(org, dict) else "") or "Company")).strip()
+        locs_list = jd.get("locations") or row.get("locations") or []
+        if isinstance(locs_list, list):
+            raw_loc = ", ".join(str(x).strip() for x in locs_list if x and str(x).strip())
+        else:
+            raw_loc = str(locs_list or "").strip()
+
+        work_type = str(jd.get("type") or "").strip().lower()
+        is_rem = work_type in ("wfh", "remote", "virtual") or "remote" in raw_loc.lower() or "work from home" in raw_loc.lower()
+        if is_rem:
+            loc_norm = _format_india_location(raw_loc, "Remote (India)") or "Remote (India)"
+        else:
+            loc_norm = _format_india_location(raw_loc, "India")
+            if not loc_norm:
+                continue
+
+        skills_raw = row.get("required_skills") or []
+        skill_names = [
+            str(s.get("skill_name") or s.get("name") or s).strip()
+            for s in skills_raw
+            if (isinstance(s, dict) and (s.get("skill_name") or s.get("name"))) or isinstance(s, str)
+        ]
+        elig_filters = [
+            str(f.get("name") or "").strip()
+            for f in (row.get("filters") or [])
+            if isinstance(f, dict) and f.get("name")
+        ]
+        desc_parts = [raw_details or title]
+        desc_parts.append("Experience: 0 Yrs" if max_exp is None else f"Experience: 0 - {int(max_exp)} Yrs")
+        if skill_names:
+            desc_parts.append("Skills: " + ", ".join(dict.fromkeys(skill_names)))
+        if elig_filters:
+            desc_parts.append("Eligibility: " + ", ".join(dict.fromkeys(elig_filters)))
+        full_desc = " | ".join(p for p in desc_parts if p)
+
+        if not _matches_optional_query(query, title, comp, full_desc):
+            continue
+
+        s_min: Optional[float] = None
+        s_max: Optional[float] = None
+        if not jd.get("not_disclosed"):
+            try:
+                raw_smin = float(jd["min_salary"]) if jd.get("min_salary") else None
+                raw_smax = float(jd["max_salary"]) if jd.get("max_salary") else raw_smin
+                if raw_smin and raw_smin > 0:
+                    mult = 12.0 if str(jd.get("pay_in") or "").lower() == "monthly" and raw_smin < 100000 else 1.0
+                    s_min = round(raw_smin * mult, 2)
+                    s_max = round((raw_smax or raw_smin) * mult, 2)
+            except (TypeError, ValueError):
+                pass
+
+        pub_url = str(row.get("public_url") or row.get("seo_url") or "").strip().lstrip("/")
+        job_url = f"https://unstop.com/{pub_url}" if pub_url else "https://unstop.com/jobs"
+        opp_id = str(row.get("id") or "").strip()
+        ext_id = f"unstop-{opp_id}" if opp_id else ""
+        key = ext_id or f"{comp.lower()}::{title.lower()}::{loc_norm.lower()}"
+        if key in seen_ids:
+            continue
+        seen_ids.add(key)
+
+        entry = _build_entry(
+            company=comp,
+            domain="unstop.com",
+            source_name="Unstop",
+            source_type="API",
+            title=title,
+            location=loc_norm,
+            description=full_desc,
+            source_url=job_url,
+            fallback_url="https://unstop.com/jobs",
+            posted_at=row.get("approved_date") or row.get("updated_at"),
+            min_yoe=0,
+            salary_min=s_min,
+            salary_max=s_max,
+            is_remote=is_rem,
+        )
+        if ext_id:
+            entry["external_id"] = ext_id
+        items.append(entry)
+    return items
+
+
+async def fetch_internshala_fresher(
+    client: httpx.AsyncClient,
+    query: str = "",
+    *,
+    max_pages_per_section: int = 35,
+    concurrency: int = 6,
+) -> List[Dict[str, Any]]:
+    """Fetch live fresher jobs (0-3 yrs) and internships from Internshala public HTML pages."""
+    sem = asyncio.Semaphore(max(1, concurrency))
+    items: List[Dict[str, Any]] = []
+    seen_ids: set[str] = set()
+
+    async def _fetch_section_page(section: str, pg: int) -> str:
+        url = f"https://internshala.com/{section}/" if pg == 1 else f"https://internshala.com/{section}/page-{pg}/"
+        for attempt in range(3):
+            async with sem:
+                resp = await _safe_get(client, url)
+            if resp and resp.status_code == 200 and resp.text:
+                return resp.text
+            if attempt < 2:
+                await asyncio.sleep(0.35 * (attempt + 1))
+        return ""
+
+    for section in ("fresher-jobs", "internships"):
+        first_html = await _fetch_section_page(section, 1)
+        if not first_html:
+            continue
+        total_match = re.search(
+            r"(\d[\d,]*)\s*(?:Total\s*)?(?:Fresher\s*Jobs|Internships)",
+            first_html,
+            re.IGNORECASE,
+        )
+        est_pages = 10
+        if total_match:
+            total_val = int(total_match.group(1).replace(",", ""))
+            est_pages = max(1, (total_val + 39) // 40)
+        last_page = min(max_pages_per_section, est_pages)
+
+        html_pages: List[str] = [first_html]
+        if last_page > 1:
+            rest = await asyncio.gather(*(_fetch_section_page(section, p) for p in range(2, last_page + 1)))
+            html_pages.extend(h for h in rest if h)
+
+        for html_text in html_pages:
+            try:
+                doc = lxml_html.fromstring(html_text)
+            except Exception:
+                continue
+            for card in doc.xpath('//div[contains(@class,"individual_internship") and @internshipid]'):
+                iid = str(card.get("internshipid") or "").strip()
+                title_nodes = card.xpath('.//a[@id="job_title"]/text() | .//h2[contains(@class,"job-internship-name")]//text()')
+                title = re.sub(r"\s+", " ", "".join(title_nodes)).strip()
+                if not title:
+                    continue
+                if section == "internships" and "intern" not in title.lower():
+                    title = f"{title} Internship"
+
+                comp_nodes = card.xpath('.//p[contains(@class,"company-name")]//text()')
+                comp = re.sub(r"\s+", " ", "".join(comp_nodes)).strip() or "Company"
+                loc_nodes = card.xpath('.//*[contains(@class,"locations")]//text()')
+                raw_loc = re.sub(r"\s+", " ", " ".join(t.strip() for t in loc_nodes if t.strip())).strip(" ,")
+                skill_nodes = card.xpath('.//*[contains(@class,"job_skill")]//text()')
+                skills = [re.sub(r"\s+", " ", s).strip() for s in skill_nodes if s.strip()]
+                detail_lines = [
+                    re.sub(r"\s+", " ", t).strip()
+                    for t in card.xpath('.//*[contains(@class,"row-1-item")]//text() | .//*[contains(@class,"about_job")]//text() | .//*[contains(@class,"status-")]//text()')
+                    if t.strip()
+                ]
+                detail_blob = " | ".join(detail_lines)
+                if _TIMESJOBS_HIGHER_EXP_DESC_RE.search(f"{title} {detail_blob}"):
+                    continue
+                if section == "fresher-jobs" and extract_required_yoe(title, detail_blob) > 0:
+                    continue
+
+                is_rem = "work from home" in raw_loc.lower() or "remote" in raw_loc.lower()
+                if is_rem:
+                    loc_norm = _format_india_location(raw_loc, "Remote (India)") or "Remote (India)"
+                else:
+                    loc_norm = _format_india_location(raw_loc, "India")
+                    if not loc_norm:
+                        continue
+
+                s_min, s_max = _parse_inr_salary_bounds(detail_blob)
+                if s_min is not None and "/month" in detail_blob.lower() and s_min < 100000:
+                    s_min = round(s_min * 12.0, 2)
+                    s_max = round((s_max or s_min) * 12.0, 2)
+
+                href = str(card.get("data-href") or "").strip()
+                if not href:
+                    a_hrefs = card.xpath('.//a[@id="job_title"]/@href')
+                    href = str(a_hrefs[0]).strip() if a_hrefs else ""
+                job_url = urljoin("https://internshala.com", href) if href else f"https://internshala.com/{section}/"
+
+                desc_parts = [detail_blob or title]
+                if skills:
+                    desc_parts.append("Skills: " + ", ".join(dict.fromkeys(skills)))
+                full_desc = " | ".join(p for p in desc_parts if p)
+
+                if not _matches_optional_query(query, title, comp, full_desc):
+                    continue
+
+                posted_raw = next(
+                    (ln for ln in detail_lines if any(u in ln.lower() for u in ("today", "just now", "day", "week", "hour", "month"))),
+                    None,
+                )
+                ext_id = f"internshala-{iid}" if iid else ""
+                key = ext_id or f"{comp.lower()}::{title.lower()}::{loc_norm.lower()}"
+                if key in seen_ids:
+                    continue
+                seen_ids.add(key)
+
+                entry = _build_entry(
+                    company=comp,
+                    domain="internshala.com",
+                    source_name="Internshala",
+                    source_type="SCRAPER",
+                    title=title,
+                    location=loc_norm,
+                    description=full_desc,
+                    source_url=job_url,
+                    fallback_url=f"https://internshala.com/{section}/",
+                    posted_at=posted_raw,
+                    min_yoe=0,
+                    salary_min=s_min,
+                    salary_max=s_max,
+                    is_remote=is_rem,
+                )
+                if ext_id:
+                    entry["external_id"] = ext_id
+                items.append(entry)
+    return items

@@ -1,4 +1,5 @@
 """Unit tests for India-only job aggregators, timestamp parsing, and JobService sync/search."""
+import json
 from datetime import datetime, timedelta
 from unittest.mock import AsyncMock, patch
 
@@ -179,7 +180,7 @@ async def test_provider_fetchers_filter_non_india_and_keep_posted_at():
     assert adzuna_jobs[0]["posted_at"] == datetime(2026, 12, 1, 7, 0, 0)
 
     assert len(jooble_jobs) == 1
-    assert jooble_jobs[0]["source_name"] == "Naukri"
+    assert jooble_jobs[0]["source_name"] == "Jooble India"
     assert jooble_jobs[0]["posted_at"] == datetime(2026, 12, 1, 9, 30, 0)
 
     assert len(jsearch_jobs) == 1
@@ -1325,3 +1326,605 @@ async def test_all_india_portals_returns_all_non_remote_india_jobs():
         assert "Sales Executive" in {j["title"] for j in naukri_res["jobs"]}
 
     await engine.dispose()
+
+
+def test_is_india_job_diacritics_and_extended_cities():
+    assert is_india_job("Hyderābād") is True
+    assert is_india_job("Gāndhīnagar") is True
+    assert is_india_job("Farīdābād") is True
+    assert is_india_job("Calcutta") is True
+    assert is_india_job("Sahibzada Ajit Singh Nagar, Punjab") is True
+    assert is_india_job("Vijayawada, Andhra Pradesh") is True
+    assert is_india_job("Ghaziabad") is True
+    assert is_india_job("Dehradun") is True
+    assert is_india_job("Shillong, Meghalaya") is True
+    assert is_india_job("kanchipuram") is True
+    assert is_india_job("Panchkula") is True
+    assert is_india_job("IN") is True
+
+    assert is_india_job("Indianapolis, IN") is False
+    assert is_india_job("Evansville, IN") is False
+    assert is_india_job("Niagara, Canada") is False
+    assert is_india_job("Berlin, Germany") is False
+    assert is_india_job("London, UK") is False
+
+
+@pytest.mark.asyncio
+async def test_normalized_portal_counts_and_large_sql_scaling():
+    from app.modules.jobs.service import _PORTAL_COUNTS_CACHE, _SEARCH_RESULTS_CACHE, make_dedup_hash
+    from app.modules.profiles.models import Profile
+
+    _SEARCH_RESULTS_CACHE.clear()
+    _PORTAL_COUNTS_CACHE.clear()
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_maker = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_maker() as db:
+        user = User(email="norm@example.in", password_hash="hashed")
+        db.add(user)
+        await db.commit()
+        await db.refresh(user)
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                target_role="Software Engineer",
+                location="Hyderabad, India",
+                yoe=3.0,
+                skills=["Python"],
+            )
+        )
+        await db.commit()
+
+        base_summary = await JobService.get_portal_sources_summary(db, user)
+        base_ind = {item["value"]: item["count"] for item in base_summary["india_portals"]}
+        base_rem = {item["value"]: item["count"] for item in base_summary["remote_portals"]}
+
+        now = datetime.utcnow()
+        fixtures = [
+            ("JobHai", "Telecaller Executive", "Hyderābād", False, 1),
+            ("Job Hai", "Field Coordinator", "Calcutta", False, 2),
+            ("Hirist", "Backend Python Dev", "Bengaluru, India", False, 3),
+            ("hirist.com", "Frontend React Dev", "Ghaziabad", False, 4),
+            ("LinkedIn", "Product Designer", "Mumbai, India", False, 5),
+            ("LinkedIn India", "QA Lead", "Farīdābād", False, 6),
+            ("adsolave.monster.com", "Associate Analyst", "Chennai, India", False, 7),
+            ("zoho.com", "Member Technical Staff", "Chennai, India", False, 8),
+            ("Arbeitnow", "Backend Dev Europe", "Berlin, Germany", False, 9),
+            ("Arbeitnow", "Fullstack Remote India", "Remote, India", True, 10),
+            ("WeWorkRemotely", "Remote Support Lead", "Remote - Worldwide", True, 11),
+            ("We Work Remotely", "Remote DevOps", "Anywhere in the World", True, 12),
+            ("Remote OK", "Remote Engineer", "Remote", True, 13),
+            ("RemoteOK", "Remote Designer", "Worldwide", True, 14),
+            ("Internshala", "WFH Content Writer", "Work from home", True, 15),
+        ]
+        for idx, (sp, title, loc, is_rem, hrs) in enumerate(fixtures):
+            db.add(
+                Job(
+                    title=title,
+                    company_name=f"Comp{idx}",
+                    description=f"{title} in {loc}",
+                    location=loc,
+                    is_remote=is_rem,
+                    min_yoe=1,
+                    source_url=f"https://example.in/j/{idx}",
+                    source_platform=sp,
+                    deduplication_hash=make_dedup_hash(f"Comp{idx}", title, loc),
+                    status="ACTIVE",
+                    posted_at=now - timedelta(hours=hrs),
+                    synced_at=now,
+                )
+            )
+        await db.commit()
+        _PORTAL_COUNTS_CACHE.clear()
+        _SEARCH_RESULTS_CACHE.clear()
+
+        summary = await JobService.get_portal_sources_summary(db, user)
+        ind_map = {item["value"]: item["count"] for item in summary["india_portals"]}
+        rem_map = {item["value"]: item["count"] for item in summary["remote_portals"]}
+
+        intl_map = {item["value"]: item["count"] for item in summary["international_portals"]}
+
+        assert sum(ind_map.values()) == summary["all_india_count"]
+        assert sum(rem_map.values()) == summary["all_remote_count"]
+        assert sum(intl_map.values()) == summary["all_international_count"]
+        assert ind_map["Job Hai"] - base_ind["Job Hai"] == 2
+        assert ind_map["Hirist"] - base_ind["Hirist"] == 2
+        assert ind_map["LinkedIn India"] - base_ind["LinkedIn India"] == 2
+        assert ind_map["Company Career"] - base_ind["Company Career"] == 2
+        assert "Arbeitnow" not in ind_map
+        assert rem_map["Arbeitnow Remote"] - base_rem["Arbeitnow Remote"] == 1
+        assert intl_map["Arbeitnow International"] == 1  # Berlin Europe stays International
+        assert rem_map["We Work Remotely"] - base_rem["We Work Remotely"] == 2
+        assert rem_map["RemoteOK"] - base_rem["RemoteOK"] == 2
+        assert rem_map["Internshala Remote"] - base_rem["Internshala Remote"] == 1
+        assert rem_map["Other Remote Portals"] - base_rem["Other Remote Portals"] == 0
+
+        # Querying Job Hai catches both "JobHai" and "Job Hai"
+        jh_res = await JobService.search_jobs_paginated(
+            db, user=user, source_filter="Job Hai", remote=False, match_roles=False, auto_sync_if_low=False
+        )
+        assert jh_res["total"] == ind_map["Job Hai"]
+        assert {j["title"] for j in jh_res["jobs"]} == {"Telecaller Executive", "Field Coordinator"}
+
+        # Querying Company Career catches direct company domains (adsolave.monster.com + zoho.com)
+        cp_res = await JobService.search_jobs_paginated(
+            db, user=user, source_filter="Company Career", remote=False, match_roles=False, auto_sync_if_low=False
+        )
+        assert cp_res["total"] == ind_map["Company Career"]
+        cp_titles = {j["title"] for j in cp_res["jobs"]}
+        assert {"Associate Analyst", "Member Technical Staff"}.issubset(cp_titles)
+
+        # Force large-scale SQL pagination mode (_SMALL_EXACT_FILTER_LIMIT=2) & verify complete un-truncated totals and paging
+        with patch("app.modules.jobs.service._SMALL_EXACT_FILTER_LIMIT", 2), patch(
+            "app.modules.jobs.service._LARGE_SQL_SCORE_WINDOW", 2
+        ):
+            _SEARCH_RESULTS_CACHE.clear()
+            p1 = await JobService.search_jobs_paginated(
+                db, user=user, remote=False, india_only=True, match_roles=False, page=1, page_size=3, auto_sync_if_low=False
+            )
+            p2 = await JobService.search_jobs_paginated(
+                db, user=user, remote=False, india_only=True, match_roles=False, page=2, page_size=3, auto_sync_if_low=False
+            )
+            p3 = await JobService.search_jobs_paginated(
+                db, user=user, remote=False, india_only=True, match_roles=False, page=3, page_size=3, auto_sync_if_low=False
+            )
+            assert p1["total"] == summary["all_india_count"]
+            assert p2["total"] == summary["all_india_count"]
+            assert p3["total"] == summary["all_india_count"]
+            assert len(p1["jobs"]) == 3 and len(p2["jobs"]) == 3 and len(p3["jobs"]) == 3
+            all_ids = {j["job_id"] for j in p1["jobs"] + p2["jobs"] + p3["jobs"]}
+            assert len(all_ids) == 9
+
+            rem_all = await JobService.search_jobs_paginated(
+                db, user=user, source_filter="Global Remote", page=1, page_size=10, auto_sync_if_low=False
+            )
+            assert rem_all["total"] == summary["all_remote_count"]
+
+            all_combined = await JobService.search_jobs_paginated(
+                db, user=user, source_filter="All Jobs", match_roles=True, remote=False, india_only=True, page=1, page_size=10, auto_sync_if_low=False
+            )
+            assert all_combined["total"] == summary["all_jobs_count"]
+            assert all_combined["total"] >= summary["all_india_count"] + summary["all_remote_count"]
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fetch_timesjobs_fresher_variations_and_portal_mapping():
+    from app.modules.jobs.india_portals import fetch_timesjobs_fresher
+    from app.modules.jobs.portals import (
+        canonicalize_raw_source,
+        is_international_portal_filter,
+        is_remote_portal_filter,
+        resolve_portal_def,
+    )
+
+    def tj_handler(request: httpx.Request) -> httpx.Response:
+        path = str(request.url.path)
+        if path == "/search/api/v1/search/jobs/stats/functional-area":
+            return httpx.Response(200, json={"success": True, "data": {"stats": [{"name": "Freshers", "count": 4}]}})
+        if path == "/search/api/v1/search/jobs/facet":
+            return httpx.Response(200, json={"facets": {"ExperienceCode": [{"value": "0", "count": 2}]}})
+        if path == "/job-api/api/jobs/public/tj-101":
+            return httpx.Response(
+                200,
+                json={
+                    "jobId": 101,
+                    "description": "<p>Full Python & SQL Graduate Trainee onboarding program.</p>",
+                    "skills": "Python, SQL, REST APIs",
+                    "postedAt": "2026-12-27T12:00:00",
+                },
+            )
+        if path == "/search/api/v1/search/jobs/list":
+            payload = json.loads(request.content.decode("utf-8"))
+            exp = payload.get("experience", "")
+            kw = payload.get("keyword", "")
+            if exp == "0":
+                return httpx.Response(
+                    200,
+                    json={
+                        "total": 8,
+                        "jobs": [
+                            {
+                                "jobId": "tj-101",
+                                "title": "Graduate Engineer Trainee",
+                                "company": "Acme India",
+                                "location": "Erode",
+                                "jobType": "On-site",
+                                "experienceFrom": 0,
+                                "experienceTo": 1,
+                                "lowSalary": -1,
+                                "highSalary": -1,
+                                "currency": "INR",
+                                "skills": "Python",
+                                "jobFunction": "IT Software",
+                                "description": "Fresher 0-1 yr role",
+                                "postDate": "2026-12-27",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/get-101",
+                            },
+                            {
+                                "jobId": "tj-102",
+                                "title": "Campus-Trainee",
+                                "company": "HCL Technologies",
+                                "location": "Remote",
+                                "jobType": "On-site",
+                                "experienceFrom": 0,
+                                "experienceTo": 2,
+                                "lowSalary": 3.5,
+                                "highSalary": 5.0,
+                                "currency": "INR",
+                                "skills": "Communication",
+                                "jobFunction": "HR",
+                                "description": "Remote fresher opening",
+                                "postDate": "2026-12-26",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/campus-102",
+                            },
+                            {
+                                "jobId": "tj-103",
+                                "title": "Software Development Intern",
+                                "company": "GlobalTech",
+                                "location": "United States of America (USA)",
+                                "jobType": "On-site",
+                                "experienceFrom": 0,
+                                "experienceTo": 3,
+                                "lowSalary": -1,
+                                "highSalary": -1,
+                                "currency": "USD",
+                                "description": "0 to 3 years early career intern",
+                                "postDate": "2026-12-25",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/intern-103",
+                            },
+                            {
+                                "jobId": "tj-104a",
+                                "title": "Trust & Safety Associate",
+                                "company": "Accenture",
+                                "location": "Navi Mumbai",
+                                "jobType": "On-site",
+                                "experienceFrom": 0,
+                                "experienceTo": 2,
+                                "description": "Workplace facilities operations",
+                                "postDate": "2026-12-25",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/acc-104a",
+                            },
+                            {
+                                "jobId": "tj-104b",
+                                "title": "Trust & Safety Associate",
+                                "company": "Accenture",
+                                "location": "Navi Mumbai",
+                                "jobType": "On-site",
+                                "experienceFrom": 0,
+                                "experienceTo": 2,
+                                "description": "Order to cash workflow associate",
+                                "postDate": "2026-12-25",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/acc-104b",
+                            },
+                            {
+                                "jobId": "tj-bad-senior",
+                                "title": "Senior Software Engineer",
+                                "company": "SomeCo",
+                                "location": "Bengaluru",
+                                "experienceFrom": 0,
+                                "experienceTo": 2,
+                                "description": "Backend lead role",
+                                "postDate": "2026-12-25",
+                            },
+                            {
+                                "jobId": "tj-bad-range",
+                                "title": "Associate Consultant",
+                                "company": "SomeCo",
+                                "location": "Pune",
+                                "experienceFrom": 0,
+                                "experienceTo": 10,
+                                "description": "0 to 10 years consultant role",
+                                "postDate": "2026-12-25",
+                            },
+                            {
+                                "jobId": "tj-bad-desc",
+                                "title": "Back Office Executive",
+                                "company": "SomeCo",
+                                "location": "Ghaziabad",
+                                "experienceFrom": 0,
+                                "experienceTo": 3,
+                                "description": "Purchase executive 2 - 4 Yr required",
+                                "postDate": "2026-12-25",
+                            },
+                        ],
+                    },
+                )
+            if kw == "fresher":
+                return httpx.Response(
+                    200,
+                    json={
+                        "total": 3,
+                        "jobs": [
+                            {
+                                "jobId": "tj-bad-exp1",
+                                "title": "Support Engineer",
+                                "company": "OnePlus",
+                                "location": "Mumbai",
+                                "experienceFrom": 1,
+                                "experienceTo": 3,
+                                "description": "1 to 3 years support",
+                                "postDate": "2026-12-25",
+                            },
+                            {
+                                "jobId": "tj-bad-exp3",
+                                "title": "Delivery Engineer",
+                                "company": "ThreePlus",
+                                "location": "Delhi",
+                                "experienceFrom": 3,
+                                "experienceTo": 5,
+                                "description": "3-5 years experience",
+                                "postDate": "2026-12-25",
+                            },
+                            {
+                                "jobId": "tj-bad-get",
+                                "title": "Data Entry - get started today",
+                                "company": "TestCo",
+                                "location": "Noida",
+                                "experienceFrom": None,
+                                "experienceTo": None,
+                                "description": "General clerical posting",
+                                "postDate": "2026-12-25",
+                            },
+                        ],
+                    },
+                )
+            if kw == "intern":
+                return httpx.Response(
+                    200,
+                    json={
+                        "total": 1,
+                        "jobs": [
+                            {
+                                "jobId": "tj-999",
+                                "title": "Senior Internal Audit Director",
+                                "company": "LegacyBank",
+                                "location": "Mumbai",
+                                "experienceFrom": 10,
+                                "experienceTo": 15,
+                                "description": "Manage internal audit controls",
+                                "postDate": "2026-12-25",
+                                "jobDetailUrl": "https://www.timesjobs.com/job-detail/dir-999",
+                            }
+                        ],
+                    },
+                )
+            return httpx.Response(200, json={"total": 0, "jobs": []})
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(tj_handler)) as client:
+        all_items = await fetch_timesjobs_fresher(
+            client, india_only=False, discover_facets=True, enrich_details=True
+        )
+        india_items = await fetch_timesjobs_fresher(
+            client, india_only=True, discover_facets=False, enrich_details=False
+        )
+
+    assert len(all_items) == 5
+    ext_ids = {it.get("external_id") for it in all_items}
+    assert {"tj-104a", "tj-104b"}.issubset(ext_ids)
+    assert "tj-bad-senior" not in ext_ids
+    assert "tj-bad-range" not in ext_ids
+    assert "tj-bad-desc" not in ext_ids
+    assert "tj-bad-exp1" not in ext_ids
+    assert "tj-bad-exp3" not in ext_ids
+    assert "tj-bad-get" not in ext_ids
+    assert "tj-999" not in ext_ids
+    by_title = {it["title"]: it for it in all_items}
+    assert "Senior Internal Audit Director" not in by_title  # expFrom=10 + "internal" rejected
+    assert by_title["Graduate Engineer Trainee"]["location"] == "Erode, India"
+    assert by_title["Graduate Engineer Trainee"]["salary_min"] is None
+    assert "Python & SQL Graduate Trainee onboarding program" in by_title["Graduate Engineer Trainee"]["description"]
+    assert by_title["Campus-Trainee"]["is_remote"] is True
+    assert by_title["Campus-Trainee"]["salary_min"] == 350000.0
+    assert by_title["Campus-Trainee"]["salary_max"] == 500000.0
+    assert by_title["Software Development Intern"]["min_yoe"] == 0
+    assert len(india_items) == 3
+    assert any(it["title"] == "Graduate Engineer Trainee" for it in india_items)
+
+    # Portal normalization handles India, Remote, and International TimesJobs slices without filter collision
+    assert is_remote_portal_filter("TimesJobs") is False
+    assert is_remote_portal_filter("TimesJobs Remote") is True
+    assert is_international_portal_filter("TimesJobs") is False
+    assert is_international_portal_filter("International TimesJobs") is True
+    assert is_international_portal_filter("All International") is True
+    assert canonicalize_raw_source("TimesJobs", is_remote=False, is_india=True) == "TimesJobs"
+    assert canonicalize_raw_source("TimesJobs", is_remote=False, is_india=False) == "International TimesJobs"
+    assert canonicalize_raw_source("TimesJobs", is_remote=True) == "TimesJobs Remote"
+    assert resolve_portal_def("TimesJobs", False).value == "TimesJobs"
+    assert resolve_portal_def("TimesJobs Remote", True).value == "TimesJobs Remote"
+    assert resolve_portal_def("International TimesJobs", False, True).value == "International TimesJobs"
+
+    # Verify DB summary and paginated search isolate India vs Remote vs International TimesJobs cleanly
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+    async with session_factory() as db:
+        user = User(email="intl-test@example.com", password_hash="x", role="CANDIDATE", status="ACTIVE")
+        db.add(user)
+        await db.flush()
+        for idx, item in enumerate(all_items):
+            db.add(
+                Job(
+                    title=item["title"],
+                    company_name=item["company"],
+                    description=item["description"],
+                    location=item["location"],
+                    is_remote=item["is_remote"],
+                    min_yoe=item["min_yoe"],
+                    source_platform="TimesJobs",
+                    source_url=item["source_url"],
+                    deduplication_hash=f"tj-split-{idx}",
+                    status="ACTIVE",
+                )
+            )
+        await db.commit()
+
+        summary = await JobService.get_portal_sources_summary(db, user)
+        ind_map = {x["value"]: x["count"] for x in summary["india_portals"]}
+        rem_map = {x["value"]: x["count"] for x in summary["remote_portals"]}
+        intl_map = {x["value"]: x["count"] for x in summary["international_portals"]}
+
+        assert ind_map["TimesJobs"] == 3
+        assert rem_map["TimesJobs Remote"] == 1
+        assert intl_map["International TimesJobs"] == 1
+
+        intl_res = await JobService.search_jobs_paginated(
+            db,
+            user=user,
+            source_filter="International TimesJobs",
+            remote=False,
+            india_only=False,
+            match_roles=False,
+            auto_sync_if_low=False,
+        )
+        assert intl_res["total"] == 1
+        assert intl_res["jobs"][0]["title"] == "Software Development Intern"
+
+        all_intl_res = await JobService.search_jobs_paginated(
+            db,
+            user=user,
+            source_filter="All International",
+            remote=False,
+            india_only=False,
+            match_roles=False,
+            auto_sync_if_low=False,
+        )
+        assert all_intl_res["total"] == summary["all_international_count"]
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_fetch_unstop_and_internshala_fresher_filters():
+    from app.modules.jobs.india_portals import fetch_internshala_fresher, fetch_unstop_fresher
+    from app.modules.jobs.portals import canonicalize_raw_source
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        url_str = str(request.url)
+        if "unstop.com/api/public/opportunity/search-result" in url_str:
+            opp = request.url.params.get("opportunity", "")
+            if opp == "jobs":
+                return httpx.Response(
+                    200,
+                    json={
+                        "data": {
+                            "last_page": 1,
+                            "data": [
+                                {
+                                    "id": 901,
+                                    "title": "Junior Backend Engineer",
+                                    "public_url": "jobs/junior-backend-901",
+                                    "organisation": {"name": "TechNova"},
+                                    "jobDetail": {
+                                        "locations": ["Bengaluru"],
+                                        "type": "in_office",
+                                        "min_experience": 0,
+                                        "max_experience": 2,
+                                        "min_salary": 450000,
+                                        "max_salary": 600000,
+                                        "pay_in": "annually",
+                                        "not_disclosed": False,
+                                    },
+                                    "required_skills": [{"skill_name": "Python"}, {"skill_name": "FastAPI"}],
+                                    "filters": [{"name": "Fresher"}],
+                                    "approved_date": "2026-12-27T10:00:00Z",
+                                },
+                                {
+                                    "id": 902,
+                                    "title": "Experienced Lead",
+                                    "public_url": "jobs/experienced-902",
+                                    "organisation": {"name": "BigCo"},
+                                    "jobDetail": {
+                                        "locations": ["Pune"],
+                                        "min_experience": 3,
+                                        "max_experience": 6,
+                                    },
+                                },
+                            ],
+                        }
+                    },
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "data": {
+                        "last_page": 1,
+                        "data": [
+                            {
+                                "id": 903,
+                                "title": "Data Science",
+                                "public_url": "internships/data-science-903",
+                                "organisation": {"name": "InsightAI"},
+                                "jobDetail": {
+                                    "locations": ["Hyderabad"],
+                                    "type": "wfh",
+                                    "min_salary": 15000,
+                                    "max_salary": 20000,
+                                    "pay_in": "monthly",
+                                    "not_disclosed": False,
+                                },
+                            }
+                        ],
+                    }
+                },
+            )
+        if "internshala.com/fresher-jobs/" in url_str:
+            return httpx.Response(
+                200,
+                text="""
+                <div>10 Total Fresher Jobs</div>
+                <div class="individual_internship" internshipid="501" data-href="/job/detail/sde-501">
+                  <h2 class="job-internship-name"><a id="job_title" href="/job/detail/sde-501">Graduate Software Trainee</a></h2>
+                  <p class="company-name">StartScale</p>
+                  <div class="locations"><a>Chennai</a></div>
+                  <div class="row-1-item">₹ 4,00,000 /year</div>
+                  <div class="row-1-item">No experience required</div>
+                  <span class="job_skill">Python</span>
+                  <div class="status-success">2 days ago</div>
+                </div>
+                <div class="individual_internship" internshipid="502" data-href="/job/detail/sr-502">
+                  <h2 class="job-internship-name"><a id="job_title" href="/job/detail/sr-502">Ops Coordinator</a></h2>
+                  <p class="company-name">OldCorp</p>
+                  <div class="locations"><a>Delhi</a></div>
+                  <div class="row-1-item">2 - 4 years experience</div>
+                </div>
+                """,
+            )
+        if "internshala.com/internships/" in url_str:
+            return httpx.Response(
+                200,
+                text="""
+                <div>10 Total Internships</div>
+                <div class="individual_internship" internshipid="601" data-href="/internship/detail/ui-601">
+                  <h2 class="job-internship-name"><a id="job_title" href="/internship/detail/ui-601">UI Design</a></h2>
+                  <p class="company-name">StudioX</p>
+                  <div class="locations"><a>Work From Home</a></div>
+                  <div class="row-1-item">₹ 10,000 - 15,000 /month</div>
+                </div>
+                """,
+            )
+        return httpx.Response(404)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as client:
+        unstop_items = await fetch_unstop_fresher(client, max_pages_per_type=1)
+        intern_items = await fetch_internshala_fresher(client, max_pages_per_section=1)
+
+    assert len(unstop_items) == 2  # excludes min_experience=3 Lead
+    assert unstop_items[0]["source_name"] == "Unstop"
+    assert unstop_items[0]["min_yoe"] == 0
+    assert unstop_items[1]["title"] == "Data Science Internship"
+    assert unstop_items[1]["is_remote"] is True
+    assert unstop_items[1]["salary_min"] == 180000.0  # 15k/mo annualized
+
+    assert len(intern_items) == 2  # excludes 2-4 years listing
+    assert intern_items[0]["source_name"] == "Internshala"
+    assert intern_items[0]["location"] == "Chennai, India"
+    assert intern_items[0]["salary_min"] == 400000.0
+    assert intern_items[1]["title"] == "UI Design Internship"
+    assert intern_items[1]["is_remote"] is True
+    assert intern_items[1]["salary_min"] == 120000.0  # 10k/mo annualized
+    assert canonicalize_raw_source("Unstop", is_remote=False) == "Unstop"

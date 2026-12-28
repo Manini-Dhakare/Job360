@@ -3,6 +3,7 @@ import asyncio
 import html
 import re
 import time
+import unicodedata
 from datetime import datetime, timedelta, timezone
 from email.utils import parsedate_to_datetime
 from typing import Any, Dict, List, Optional, Tuple
@@ -84,6 +85,193 @@ INDIA_LOCATIONS = (
     "gujarat",
     "kerala",
     "rajasthan",
+    "punjab",
+    "andhra pradesh",
+    "madhya pradesh",
+    "odisha",
+    "orissa",
+    "bihar",
+    "jharkhand",
+    "chhattisgarh",
+    "uttarakhand",
+    "himachal pradesh",
+    "assam",
+    "goa",
+    "puducherry",
+    "pondicherry",
+    "jammu",
+    "kashmir",
+    "calcutta",
+    "faridabad",
+    "ghaziabad",
+    "dehradun",
+    "bhubaneshwar",
+    "gandhinagar",
+    "vijayawada",
+    "ahmednagar",
+    "aurangabad",
+    "jalgaon",
+    "agra",
+    "nashik",
+    "rajkot",
+    "ranchi",
+    "raipur",
+    "jodhpur",
+    "udaipur",
+    "jamshedpur",
+    "kanpur",
+    "varanasi",
+    "prayagraj",
+    "allahabad",
+    "meerut",
+    "madurai",
+    "tiruchirappalli",
+    "trichy",
+    "salem",
+    "vellore",
+    "warangal",
+    "guntur",
+    "nellore",
+    "ernakulam",
+    "siliguri",
+    "patiala",
+    "amritsar",
+    "jalandhar",
+    "ludhiana",
+    "kota",
+    "mangalore",
+    "mangaluru",
+    "hubli",
+    "belgaum",
+    "kozhikode",
+    "thrissur",
+    "pitampura",
+    "sahibzada ajit singh nagar",
+    "gurgaon/gurugram",
+    "erode",
+    "kolhapur",
+    "tirunelveli",
+    "cuttack",
+    "bellary",
+    "thanjavur",
+    "akola",
+    "karnal",
+    "ajmer",
+    "puri",
+    "jabalpur",
+    "alwar",
+    "paradeep",
+    "saharanpur",
+    "rourkela",
+    "bhilai",
+    "korba",
+    "durgapur",
+    "asansol",
+    "tirupati",
+    "kakinada",
+    "rajahmundry",
+    "bilaspur",
+    "bikaner",
+    "gwalior",
+    "ujjain",
+    "mathura",
+    "jhansi",
+    "panipat",
+    "rohtak",
+    "hisar",
+    "haridwar",
+    "roorkee",
+    "haldwani",
+    "dhanbad",
+    "bokaro",
+    "vapi",
+    "ankleshwar",
+    "bharuch",
+    "bhavnagar",
+    "jamnagar",
+    "solapur",
+    "amravati",
+    "nanded",
+    "sangli",
+    "satara",
+    "hosur",
+    "arunachal pradesh",
+    "manipur",
+    "mizoram",
+    "nagaland",
+    "meghalaya",
+    "sikkim",
+    "tripura",
+    "ladakh",
+    "lakshadweep",
+    "andaman & nicobar",
+    "andaman and nicobar",
+    "daman and diu",
+    "daman & diu",
+    "dadra & nagar haveli",
+    "dadra and nagar haveli",
+    "panchkula",
+    "howrah",
+    "okhla",
+    "dwarka",
+    "kondapur",
+    "madhapur",
+    "sonipat",
+    "kanchipuram",
+    "tiruchirapalli",
+    "kachchh",
+    "anand",
+    "kharagpur",
+    "nalanda",
+    "chengalpattu",
+    "krishnagiri",
+    "hooghly",
+    "malappuram",
+    "bhiwandi",
+    "dombivli",
+    "vasai",
+    "mira bhayandar",
+    "rohini",
+    "zirakpur",
+    "bahadurgarh",
+    "barasat",
+    "baidyabati",
+    "azadpur",
+    "janakpuri",
+    "chhatrapati sambhajinagar",
+    "kumbakonam",
+    "dharwad",
+    "palakkad",
+    "mangalagiri",
+    "dahej",
+    "goregaon",
+    "bawal",
+    "ramanathapuram",
+    "sriperumbudur",
+    "bankura",
+    "birbhum",
+    "jhargram",
+    "medinipur",
+    "ramanagara",
+    "keralam",
+    "gorakhpur",
+    "secunderabad",
+    "panvel",
+    "virar",
+    "kalyan",
+    "pimpri-chinchwad",
+    "tiruppur",
+    "bareilly",
+    "sikar",
+    "nagercoil",
+    "jagatpura",
+    "karol bagh",
+    "saket",
+    "defence colony",
+    "rajouri garden",
+    "sivaganga",
+    "palnadu",
+    "sagar",
 )
 
 NON_INDIA_MARKERS = (
@@ -503,13 +691,24 @@ def _contains_word_or_phrase(haystack: str, phrases: Tuple[str, ...]) -> bool:
     return False
 
 
+def _fold_india_ascii(value: str) -> str:
+    """Strip Unicode diacritics (e.g. Hyderābād -> hyderabad) for India city matching."""
+    return (
+        unicodedata.normalize("NFKD", value or "")
+        .encode("ascii", "ignore")
+        .decode("ascii")
+        .strip()
+        .lower()
+    )
+
+
 def is_india_job(location: str, title: str = "", description: str = "") -> bool:
     """Return True only when the job is located in India or explicitly hiring in India."""
-    loc_low = (location or "").strip().lower()
+    loc_low = _fold_india_ascii(location)
     if not loc_low:
         return False
 
-    if _contains_word_or_phrase(loc_low, INDIA_LOCATIONS):
+    if loc_low == "in" or _contains_word_or_phrase(loc_low, INDIA_LOCATIONS):
         return True
 
     # Reject explicit non-India locations that do not mention India
@@ -518,7 +717,7 @@ def is_india_job(location: str, title: str = "", description: str = "") -> bool:
 
     # For generic remote strings ("Remote", "Work from home"), check title (not footer boilerplate)
     if "remote" in loc_low or "work from home" in loc_low or "anywhere" in loc_low:
-        title_low = (title or "").lower()
+        title_low = _fold_india_ascii(title)
         return _contains_word_or_phrase(title_low, INDIA_LOCATIONS)
 
     return False
@@ -1036,7 +1235,7 @@ async def fetch_jooble_india(
                     {
                         "company": j.get("company") or "Company",
                         "domain": "",
-                        "source_name": j.get("source") or "Jooble India",
+                        "source_name": "Jooble India",
                         "source_type": "API",
                         "title": title,
                         "location": _normalize_location(loc),
@@ -2181,9 +2380,9 @@ async def collect_all_remote_jobs(
             tasks = [fetch_remotive_remote(client, query)]
         elif "arbeitnow" in src_low:
             tasks = [fetch_arbeitnow_remote(client, query)]
-        elif "greenhouse remote" in src_low:
+        elif "greenhouse" in src_low:
             tasks = [fetch_greenhouse_remote(client, query)]
-        elif "adzuna remote" in src_low:
+        elif "adzuna" in src_low:
             tasks = [fetch_adzuna_remote(client, adzuna_app_id, adzuna_app_key, query=query)]
         elif "jobspresso" in src_low:
             tasks = [fetch_jobspresso_remote(client, query)]
@@ -2193,6 +2392,18 @@ async def collect_all_remote_jobs(
             tasks = [fetch_nodesk_remote(client, query)]
         elif "dailyremote" in src_low:
             tasks = [fetch_dailyremote_remote(client, query)]
+        elif "timesjobs" in src_low:
+            from app.modules.jobs.india_portals import fetch_timesjobs_fresher
+
+            tasks = [fetch_timesjobs_fresher(client, query=query, india_only=False, max_pages_per_sweep=10)]
+        elif "internshala" in src_low:
+            from app.modules.jobs.india_portals import fetch_internshala_fresher
+
+            tasks = [fetch_internshala_fresher(client, query=query, max_pages_per_section=10)]
+        elif "unstop" in src_low:
+            from app.modules.jobs.india_portals import fetch_unstop_fresher
+
+            tasks = [fetch_unstop_fresher(client, query=query, max_pages_per_type=10)]
         else:
             tasks = [
                 fetch_himalayas_remote(client, query),
@@ -2272,12 +2483,15 @@ async def collect_all_india_jobs(
     from app.modules.jobs.india_portals import (
         fetch_apprenticeship_india,
         fetch_cielhr_india,
+        fetch_internshala_fresher,
         fetch_jora_india,
         fetch_michaelpage_india,
         fetch_ncs_india,
         fetch_placementindia_india,
         fetch_randstad_india,
         fetch_teamlease_india,
+        fetch_timesjobs_fresher,
+        fetch_unstop_fresher,
         fetch_vahan_india,
     )
 
@@ -2292,6 +2506,15 @@ async def collect_all_india_jobs(
             tasks = [fetch_manpowergroup_india(client, query, openweb_jsearch_key)]
         elif src_low in ("jobhai", "job hai"):
             tasks = [fetch_jobhai_india(client, query, openweb_jsearch_key)]
+        elif src_low in ("timesjobs", "timesjobs fresher", "timesjobs.com", "international timesjobs", "timesjobs global"):
+            task_timeout = 55.0
+            tasks = [fetch_timesjobs_fresher(client, query=query, india_only=False, max_pages_per_sweep=10)]
+        elif src_low in ("unstop", "unstop jobs", "unstop internships"):
+            task_timeout = 50.0
+            tasks = [fetch_unstop_fresher(client, query=query, max_pages_per_type=12)]
+        elif src_low in ("internshala", "internshala.com"):
+            task_timeout = 55.0
+            tasks = [fetch_internshala_fresher(client, query=query, max_pages_per_section=10)]
         elif src_low in ("apprenticeship", "apprenticeship india", "naps"):
             task_timeout = 50.0
             tasks = [fetch_apprenticeship_india(client, query)]
@@ -2316,6 +2539,16 @@ async def collect_all_india_jobs(
             tasks = [fetch_ncs_india(client, query)]
         elif src_low in ("jora", "jora india"):
             tasks = [fetch_jora_india(client, query)]
+        elif src_low in ("adzuna", "adzuna india"):
+            tasks = [fetch_adzuna_india(client, query, adzuna_app_id, adzuna_app_key)]
+        elif src_low in ("jooble", "jooble india"):
+            tasks = [fetch_jooble_india(client, query, jooble_key)]
+        elif src_low in ("greenhouse", "greenhouse ats"):
+            tasks = [fetch_greenhouse_india(client)]
+        elif src_low in ("lever", "lever ats"):
+            tasks = [fetch_lever_india(client)]
+        elif src_low and src_low not in ("all", "all jobs", "all india", "all india portals", "india portals"):
+            tasks = [fetch_jsearch_india(client, f"{query} {source_filter}".strip(), jsearch_key)]
         else:
             tasks = [
                 fetch_india_remote_boards(client, query),
@@ -2336,6 +2569,9 @@ async def collect_all_india_jobs(
                         fetch_teamlease_india(client, query, max_sitemap_jobs=80, max_category_pages=25),
                         fetch_vahan_india(client, query, max_detail_jobs=60),
                         fetch_cielhr_india(client, adzuna_app_id, adzuna_app_key, query=query),
+                        fetch_timesjobs_fresher(client, query=query, india_only=True, max_pages_per_sweep=2),
+                        fetch_unstop_fresher(client, query=query, max_pages_per_type=3),
+                        fetch_internshala_fresher(client, query=query, max_pages_per_section=2),
                     ]
                 )
             if include_openweb_portals:
@@ -2363,12 +2599,15 @@ _INDIA_PORTAL_EXPORTS = frozenset(
     {
         "fetch_apprenticeship_india",
         "fetch_cielhr_india",
+        "fetch_internshala_fresher",
         "fetch_jora_india",
         "fetch_michaelpage_india",
         "fetch_ncs_india",
         "fetch_placementindia_india",
         "fetch_randstad_india",
         "fetch_teamlease_india",
+        "fetch_timesjobs_fresher",
+        "fetch_unstop_fresher",
         "fetch_vahan_india",
     }
 )
