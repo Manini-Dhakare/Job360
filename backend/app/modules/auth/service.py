@@ -26,6 +26,7 @@ from app.modules.auth.notifications import (
     send_best_match_email,
     send_otp_email,
     send_otp_sms,
+    send_welcome_email,
 )
 from app.modules.auth.schemas import (
     OnboardingCompleteRequest,
@@ -114,6 +115,18 @@ class AuthService:
         await db.commit()
         await db.refresh(user)
 
+        welcome_email_sent = False
+        try:
+            welcome_email_sent = bool(
+                await send_welcome_email(
+                    user.email,
+                    full_name=profile.full_name,
+                    student_reg_id=user.student_reg_id,
+                )
+            )
+        except Exception:
+            welcome_email_sent = False
+
         try:
             from app.modules.jobs.models import Company, Job
 
@@ -146,11 +159,14 @@ class AuthService:
             )
             if ok and top_jobs:
                 await record_job_alert_deliveries(db, user.user_id, top_jobs, "match")
+            if ok:
+                welcome_email_sent = True
         except Exception:
             pass
 
-        access_token = create_access_token(str(user.user_id))
-        refresh_token = create_refresh_token(str(user.user_id))
+        ver = int(getattr(user, "token_version", 1) or 1)
+        access_token = create_access_token(str(user.user_id), token_version=ver)
+        refresh_token = create_refresh_token(str(user.user_id), token_version=ver)
 
         return {
             "user": {
@@ -173,7 +189,6 @@ class AuthService:
             "token_type": "bearer",
         }
 
-    @staticmethod
     @staticmethod
     async def _build_auth_response(db: AsyncSession, user: User) -> dict:
         prof_res = await db.execute(select(Profile).where(Profile.user_id == user.user_id))

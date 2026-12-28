@@ -1,5 +1,6 @@
 """Email and SMS OTP Delivery Helpers"""
 import asyncio
+import html
 import re
 import smtplib
 from datetime import datetime, timedelta
@@ -241,52 +242,6 @@ async def send_otp_email(to_email: str, otp: str) -> None:
         body_html,
         categories=["transactional", "otp"],
         raise_on_failure=True,
-    )
-
-
-async def send_welcome_email(
-    to_email: str,
-    full_name: str | None = None,
-    student_reg_id: str | None = None,
-) -> bool:
-    """Send account creation confirmation email to a newly registered candidate."""
-    display_name = (full_name or "").strip() or "there"
-    safe_name = html.escape(display_name)
-    safe_reg_id = html.escape(student_reg_id) if student_reg_id else ""
-    reg_line_text = f"\nCandidate ID: {student_reg_id}" if student_reg_id else ""
-    reg_line_html = (
-        f"<p style=\"margin: 8px 0;\"><strong>Candidate ID:</strong> {safe_reg_id}</p>"
-        if safe_reg_id
-        else ""
-    )
-
-    subject = "Welcome to Job360 — Account Created Successfully"
-    body_text = (
-        f"Hi {display_name},\n\n"
-        f"Your Job360 candidate account has been created successfully!{reg_line_text}\n\n"
-        f"Welcome Bonus: 5 free credits have been added to your account for resume tailoring and AI features.\n"
-        f"You can now sign in and complete your profile to get started.\n\n"
-        f"Thanks,\nJob360 Team"
-    )
-    body_html = (
-        f"<!DOCTYPE html>"
-        f"<html lang=\"en\"><head><meta charset=\"UTF-8\"></head>"
-        f"<body style=\"font-family: Arial, sans-serif; color: #1e293b; font-size: 14px; line-height: 1.6;\">"
-        f"<p>Hi {safe_name},</p>"
-        f"<p><strong>Your Job360 candidate account has been created successfully!</strong></p>"
-        f"{reg_line_html}"
-        f"<p><strong>Welcome Bonus:</strong> 5 free credits have been added to your account for resume tailoring and AI features.</p>"
-        f"<p>You can now sign in and complete your profile to get started.</p>"
-        f"<p>Thanks,<br>Job360 Team</p>"
-        f"</body></html>"
-    )
-    return await _deliver_email(
-        to_email,
-        subject,
-        body_text,
-        body_html,
-        categories=["transactional", "welcome"],
-        raise_on_failure=False,
     )
 
 
@@ -597,20 +552,32 @@ def _build_walkin_ics(
     )
 
 
-async def send_welcome_email(to_email: str, candidate_name: str) -> bool:
+async def send_welcome_email(
+    to_email: str,
+    candidate_name: str | None = None,
+    full_name: str | None = None,
+    student_reg_id: str | None = None,
+) -> bool:
     """Send a clean, transactional welcome email on signup so it lands in Inbox, not Spam."""
-    name = (candidate_name or "there").strip()
+    name = (full_name or candidate_name or "there").strip()
+    reg_line_text = f"\nCandidate ID: {student_reg_id}" if student_reg_id else ""
+    reg_line_html = (
+        f"<p><strong>Candidate ID:</strong> {html.escape(student_reg_id)}</p>"
+        if student_reg_id
+        else ""
+    )
     subject = f"Welcome to Job360, {name}"
     body_text = (
         f"Hi {name},\n\n"
-        f"Welcome to Job360. Your account is ready and 5 free AI credits have been added to your balance.\n\n"
+        f"Welcome to Job360. Your account is ready and 5 free AI credits have been added to your balance.{reg_line_text}\n\n"
         f"Sign in to complete your profile, upload your resume, and view your personalized job matches.\n\n"
         f"Thanks,\nJob360"
     )
     body_html = (
         f'<!DOCTYPE html><html lang="en"><head><meta charset="UTF-8"></head>'
         f'<body style="font-family: Arial, sans-serif; color: #1e293b; font-size: 14px; line-height: 1.6;">'
-        f'<p>Hi {name},</p>'
+        f'<p>Hi {html.escape(name)},</p>'
+        f'{reg_line_html}'
         f'<p>Welcome to Job360. Your account is ready and <strong>5 free AI credits</strong> have been added to your balance.</p>'
         f'<p>Sign in to complete your profile, upload your resume, and view your personalized job matches.</p>'
         f'<p>Thanks,<br>Job360</p>'

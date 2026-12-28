@@ -129,6 +129,97 @@ def parse_target_roles(target_role_str: Optional[str]) -> List[str]:
     return [r.strip() for r in target_role_str.split(",") if r.strip()]
 
 
+def _target_role_sql_keywords(target_role_str: Optional[str]) -> List[str]:
+    """Collect lowercase keywords for SQL pre-filtering of target roles."""
+    keywords: List[str] = []
+    seen = set()
+    for role in parse_target_roles(target_role_str):
+        role_low = role.lower()
+        candidates = [role_low]
+        mapped = ROLE_KEYWORDS_MAP.get(role_low)
+        if mapped:
+            candidates.extend(mapped)
+        else:
+            tokens = [
+                tok
+                for tok in re.findall(r"[a-z0-9]+", role_low)
+                if len(tok) > 1 and tok not in _GENERIC_ROLE_STOPWORDS
+            ]
+            candidates.extend(tokens)
+        for kw in candidates:
+            if kw and kw not in seen:
+                seen.add(kw)
+                keywords.append(kw)
+    return keywords
+
+
+def _apply_job_sql_filters(
+    stmt,
+    *,
+    user_id: Optional[Any] = None,
+    location: Optional[str] = None,
+    remote: Optional[bool] = None,
+    query: Optional[str] = None,
+    source_filter: Optional[str] = None,
+    target_role_str: Optional[str] = None,
+    match_roles: bool = False,
+):
+    """Apply active, user, remote, location, query, source, and role filters in SQL."""
+    stmt = stmt.where(Job.status == "ACTIVE")
+    if user_id is not None:
+        stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
+    else:
+        stmt = stmt.where(Job.created_by_user_id.is_(None))
+    if remote is True:
+        stmt = stmt.where(Job.is_remote.is_(True))
+
+    loc_terms = [part.strip() for part in re.split(r"[,/]", location or "") if part.strip()]
+    if loc_terms:
+        stmt = stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
+
+    q_low = query.strip().lower() if query else ""
+    if q_low:
+        like_q = f"%{q_low}%"
+        stmt = stmt.where(
+            or_(
+                Job.title.ilike(like_q),
+                Company.name.ilike(like_q),
+                Job.company_name.ilike(like_q),
+                Job.description.ilike(like_q),
+            )
+        )
+
+    src_low = source_filter.strip().lower() if source_filter else ""
+    if src_low:
+        if src_low == "apify":
+            stmt = stmt.where(
+                or_(
+                    JobSource.source_name.ilike("%naukri%"),
+                    Job.source_platform.ilike("%naukri%"),
+                    JobSource.source_name.ilike("%linkedin%"),
+                    Job.source_platform.ilike("%linkedin%"),
+                )
+            )
+        else:
+            like_s = f"%{src_low}%"
+            like_s_compact = f"%{src_low.replace(' ', '')}%"
+            stmt = stmt.where(
+                or_(
+                    JobSource.source_name.ilike(like_s),
+                    Job.source_platform.ilike(like_s),
+                    JobSource.source_name.ilike(like_s_compact),
+                    Job.source_platform.ilike(like_s_compact),
+                )
+            )
+
+    if match_roles and target_role_str and not q_low:
+        role_kws = _target_role_sql_keywords(target_role_str)
+        if role_kws:
+            stmt = stmt.where(or_(*[Job.title.ilike(f"%{kw}%") for kw in role_kws]))
+
+    return stmt
+
+
 def matches_target_roles(title: str, description: str, target_role_str: Optional[str]) -> bool:
     """Return True if the job title matches any of the candidate's selected onboarding roles."""
     roles = parse_target_roles(target_role_str)
@@ -700,23 +791,24 @@ class JobService:
         query: Optional[str] = None,
         source_filter: Optional[str] = None,
         user_id: Optional[Any] = None,
+        target_role_str: Optional[str] = None,
+        match_roles: bool = False,
     ):
         stmt = (
             select(Job, Company, JobSource)
             .outerjoin(Company, Job.company_id == Company.company_id)
             .outerjoin(JobSource, Job.source_id == JobSource.source_id)
-            .where(Job.status == "ACTIVE")
         )
-        if user_id is not None:
-            stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
-        else:
-            stmt = stmt.where(Job.created_by_user_id.is_(None))
-        if remote is True:
-            stmt = stmt.where(Job.is_remote.is_(True))
-        if location and location.strip():
-            loc_terms = [part.strip() for part in re.split(r"[,/]", location) if part.strip()]
-            if loc_terms:
-                stmt = stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
+        stmt = _apply_job_sql_filters(
+            stmt,
+            user_id=user_id,
+            location=location,
+            remote=remote,
+            query=query,
+            source_filter=source_filter,
+            target_role_str=target_role_str,
+            match_roles=match_roles,
+        )
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
         res = await db.execute(stmt)
         return res.all()
@@ -787,7 +879,14 @@ class JobService:
             return matched
 
         rows = await JobService._fetch_candidate_rows(
-            db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+            db,
+            location,
+            remote,
+            query=query,
+            source_filter=source_filter,
+            user_id=user.user_id,
+            target_role_str=target_role_str,
+            match_roles=match_roles,
         )
         filtered = _filter_rows(rows)
 
@@ -797,7 +896,14 @@ class JobService:
             auto_synced = await JobService._maybe_sync_on_demand(db, sync_term)
             if auto_synced > 0:
                 rows = await JobService._fetch_candidate_rows(
-                    db, location, remote, query=query, source_filter=source_filter, user_id=user.user_id
+                    db,
+                    location,
+                    remote,
+                    query=query,
+                    source_filter=source_filter,
+                    user_id=user.user_id,
+                    target_role_str=target_role_str,
+                    match_roles=match_roles,
                 )
                 filtered = _filter_rows(rows)
 
@@ -850,51 +956,22 @@ class JobService:
 
         total = len(scored)
         # Report true DB total instead of capping the badge at _MAX_CANDIDATE_SCAN (300)
-        if not (match_roles and target_role_str and not q_low) and min_score <= 0 and len(rows) >= _MAX_CANDIDATE_SCAN:
+        if min_score <= 0 and len(rows) >= _MAX_CANDIDATE_SCAN:
             count_stmt = (
                 select(func.count(Job.job_id))
                 .outerjoin(Company, Job.company_id == Company.company_id)
                 .outerjoin(JobSource, Job.source_id == JobSource.source_id)
-                .where(
-                    Job.status == "ACTIVE",
-                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user.user_id),
-                )
             )
-            if remote is True:
-                count_stmt = count_stmt.where(Job.is_remote.is_(True))
-            if loc_terms:
-                count_stmt = count_stmt.where(or_(*[Job.location.ilike(f"%{term}%") for term in loc_terms]))
-            if q_low:
-                like_q = f"%{q_low}%"
-                count_stmt = count_stmt.where(
-                    or_(
-                        Job.title.ilike(like_q),
-                        Company.name.ilike(like_q),
-                        Job.company_name.ilike(like_q),
-                        Job.description.ilike(like_q),
-                    )
-                )
-            if src_low:
-                if src_low == "apify":
-                    count_stmt = count_stmt.where(
-                        or_(
-                            JobSource.source_name.ilike("%naukri%"),
-                            Job.source_platform.ilike("%naukri%"),
-                            JobSource.source_name.ilike("%linkedin%"),
-                            Job.source_platform.ilike("%linkedin%"),
-                        )
-                    )
-                else:
-                    like_s = f"%{src_low}%"
-                    like_s_compact = f"%{src_low.replace(' ', '')}%"
-                    count_stmt = count_stmt.where(
-                        or_(
-                            JobSource.source_name.ilike(like_s),
-                            Job.source_platform.ilike(like_s),
-                            JobSource.source_name.ilike(like_s_compact),
-                            Job.source_platform.ilike(like_s_compact),
-                        )
-                    )
+            count_stmt = _apply_job_sql_filters(
+                count_stmt,
+                user_id=user.user_id,
+                location=location,
+                remote=remote,
+                query=query,
+                source_filter=source_filter,
+                target_role_str=target_role_str,
+                match_roles=match_roles,
+            )
             db_total = int((await db.execute(count_stmt)).scalar() or 0)
             if db_total > total:
                 total = db_total
