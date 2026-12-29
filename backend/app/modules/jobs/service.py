@@ -1038,26 +1038,81 @@ class JobService:
                     except Exception:
                         is_pg = False
                     if is_pg:
-                        await db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
-                    count_stmt = select(func.count(Job.job_id))
-                    if q_low:
-                        count_stmt = count_stmt.outerjoin(Company, Job.company_id == Company.company_id)
-                    if src_low:
-                        count_stmt = count_stmt.outerjoin(JobSource, Job.source_id == JobSource.source_id)
-                    count_stmt = _apply_job_sql_filters(
-                        count_stmt,
-                        user_id=user.user_id,
-                        location=location,
-                        remote=remote,
-                        query=query,
-                        source_filter=source_filter,
-                        target_role_str=target_role_str,
-                        match_roles=match_roles,
-                    )
-                    db_total = int((await db.execute(count_stmt)).scalar() or 0)
-                    if len(_COUNT_CACHE) >= 256:
-                        _COUNT_CACHE.clear()
-                    _COUNT_CACHE[cache_key] = (db_total, now_ts)
+                        has_sql_filter = bool(
+                            q_low
+                            or loc_terms
+                            or src_low
+                            or remote is True
+                            or (match_roles and target_role_str)
+                        )
+                        if not has_sql_filter:
+                            # Instant <1ms row estimate on large Postgres tables (avoids 5-min full scan)
+                            est = await db.execute(
+                                text("SELECT GREATEST(reltuples, 0)::bigint FROM pg_class WHERE relname = 'jobs'")
+                            )
+                            est_val = int(est.scalar() or 0)
+                            if est_val > 0:
+                                db_total = est_val
+                                if len(_COUNT_CACHE) >= 256:
+                                    _COUNT_CACHE.clear()
+                                _COUNT_CACHE[cache_key] = (db_total, now_ts)
+                            else:
+                                await db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
+                                count_stmt = _apply_job_sql_filters(
+                                    select(func.count(Job.job_id)),
+                                    user_id=user.user_id,
+                                    location=location,
+                                    remote=remote,
+                                    query=query,
+                                    source_filter=source_filter,
+                                    target_role_str=target_role_str,
+                                    match_roles=match_roles,
+                                )
+                                db_total = int((await db.execute(count_stmt)).scalar() or 0)
+                                if len(_COUNT_CACHE) >= 256:
+                                    _COUNT_CACHE.clear()
+                                _COUNT_CACHE[cache_key] = (db_total, now_ts)
+                        else:
+                            await db.execute(text("SET LOCAL statement_timeout = '3000ms'"))
+                            count_stmt = select(func.count(Job.job_id))
+                            if q_low:
+                                count_stmt = count_stmt.outerjoin(Company, Job.company_id == Company.company_id)
+                            if src_low:
+                                count_stmt = count_stmt.outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                            count_stmt = _apply_job_sql_filters(
+                                count_stmt,
+                                user_id=user.user_id,
+                                location=location,
+                                remote=remote,
+                                query=query,
+                                source_filter=source_filter,
+                                target_role_str=target_role_str,
+                                match_roles=match_roles,
+                            )
+                            db_total = int((await db.execute(count_stmt)).scalar() or 0)
+                            if len(_COUNT_CACHE) >= 256:
+                                _COUNT_CACHE.clear()
+                            _COUNT_CACHE[cache_key] = (db_total, now_ts)
+                    else:
+                        count_stmt = select(func.count(Job.job_id))
+                        if q_low:
+                            count_stmt = count_stmt.outerjoin(Company, Job.company_id == Company.company_id)
+                        if src_low:
+                            count_stmt = count_stmt.outerjoin(JobSource, Job.source_id == JobSource.source_id)
+                        count_stmt = _apply_job_sql_filters(
+                            count_stmt,
+                            user_id=user.user_id,
+                            location=location,
+                            remote=remote,
+                            query=query,
+                            source_filter=source_filter,
+                            target_role_str=target_role_str,
+                            match_roles=match_roles,
+                        )
+                        db_total = int((await db.execute(count_stmt)).scalar() or 0)
+                        if len(_COUNT_CACHE) >= 256:
+                            _COUNT_CACHE.clear()
+                        _COUNT_CACHE[cache_key] = (db_total, now_ts)
                 except Exception as exc:
                     await db.rollback()
                     print(f"[JobService] Count query skipped after error: {exc}")
