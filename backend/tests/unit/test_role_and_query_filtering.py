@@ -118,3 +118,154 @@ async def test_role_query_and_source_filter_beyond_300_newer_jobs():
         assert "Backend Software Engineer" in titles_src
 
     await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_freshness_filter_windows():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async with session_factory() as db:
+        user = User(
+            email="fresh@example.com",
+            password_hash="hashed",
+            role="CANDIDATE",
+            status="ACTIVE",
+        )
+        db.add(user)
+        await db.flush()
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                full_name="Fresh Candidate",
+                target_role="Software Engineer",
+            )
+        )
+
+        now = datetime.utcnow()
+        samples = [
+            ("Fresh 6h Engineer", now - timedelta(hours=6), "fresh_6h_00000000000000000000001"),
+            ("Fresh 36h Engineer", now - timedelta(hours=36), "fresh_36h_0000000000000000000001"),
+            ("Fresh 5d Engineer", now - timedelta(days=5), "fresh_5d_00000000000000000000001"),
+            ("Old 20d Engineer", now - timedelta(days=20), "fresh_20d_0000000000000000000001"),
+        ]
+        for title, posted_at, d_hash in samples:
+            db.add(
+                Job(
+                    title=title,
+                    company_name="IndiaTech",
+                    description="Python FastAPI React",
+                    location="Bengaluru, India",
+                    source_url=f"https://example.in/{d_hash}",
+                    source_platform="Naukri",
+                    deduplication_hash=d_hash,
+                    status="ACTIVE",
+                    posted_at=posted_at,
+                    synced_at=now,
+                )
+            )
+        await db.commit()
+
+        res_24h = await JobService.search_jobs_paginated(
+            db, user=user, query="Engineer", freshness="24h", match_roles=False, auto_sync_if_low=False
+        )
+        titles_24h = {j["title"] for j in res_24h["jobs"]}
+        assert "Fresh 6h Engineer" in titles_24h
+        assert "Fresh 36h Engineer" not in titles_24h
+        assert "Fresh 5d Engineer" not in titles_24h
+        assert "Old 20d Engineer" not in titles_24h
+
+        res_2d = await JobService.search_jobs_paginated(
+            db, user=user, query="Engineer", freshness="2d", match_roles=False, auto_sync_if_low=False
+        )
+        titles_2d = {j["title"] for j in res_2d["jobs"]}
+        assert {"Fresh 6h Engineer", "Fresh 36h Engineer"}.issubset(titles_2d)
+        assert "Fresh 5d Engineer" not in titles_2d
+        assert "Old 20d Engineer" not in titles_2d
+
+        res_7d = await JobService.search_jobs_paginated(
+            db, user=user, query="Engineer", freshness="7d", match_roles=False, auto_sync_if_low=False
+        )
+        titles_7d = {j["title"] for j in res_7d["jobs"]}
+        assert {"Fresh 6h Engineer", "Fresh 36h Engineer", "Fresh 5d Engineer"}.issubset(titles_7d)
+        assert "Old 20d Engineer" not in titles_7d
+
+    await engine.dispose()
+
+
+@pytest.mark.asyncio
+async def test_it_and_non_it_job_track_filtering():
+    engine = create_async_engine("sqlite+aiosqlite:///:memory:")
+    async with engine.begin() as conn:
+        await conn.run_sync(Base.metadata.create_all)
+
+    session_factory = async_sessionmaker(engine, class_=AsyncSession, expire_on_commit=False)
+
+    async with session_factory() as db:
+        user = User(
+            email="tracks@example.com",
+            password_hash="hashed",
+            role="CANDIDATE",
+            status="ACTIVE",
+        )
+        db.add(user)
+        await db.flush()
+        db.add(
+            Profile(
+                user_id=user.user_id,
+                full_name="Track Seeker",
+                target_role="Software Engineer",
+            )
+        )
+
+        now = datetime.utcnow()
+        samples = [
+            ("Senior Python Backend Developer", "Build FastAPI microservices", "track_it_1_00000000000000000001"),
+            ("DevOps & Cloud Engineer", "Kubernetes and AWS pipelines", "track_it_2_00000000000000000002"),
+            ("Financial Analyst - FP&A", "Monthly variance & budgeting", "track_nonit_1_00000000000000001"),
+            ("Technical Recruiter", "Source engineering candidates", "track_nonit_2_00000000000000002"),
+            ("Civil Engineer - Site Operations", "Bridge construction supervision", "track_nonit_3_00000000000000003"),
+        ]
+        for title, desc, d_hash in samples:
+            db.add(
+                Job(
+                    title=title,
+                    company_name="IndiaCorp",
+                    description=desc,
+                    location="Bengaluru, India",
+                    source_url=f"https://example.in/{d_hash}",
+                    source_platform="Naukri",
+                    deduplication_hash=d_hash,
+                    status="ACTIVE",
+                    posted_at=now - timedelta(hours=3),
+                    synced_at=now,
+                )
+            )
+        await db.commit()
+
+        res_it = await JobService.search_jobs_paginated(
+            db, user=user, job_track="it", match_roles=False, auto_sync_if_low=False
+        )
+        titles_it = {j["title"] for j in res_it["jobs"]}
+        assert "Senior Python Backend Developer" in titles_it
+        assert "DevOps & Cloud Engineer" in titles_it
+        assert "Financial Analyst - FP&A" not in titles_it
+        assert "Technical Recruiter" not in titles_it
+        assert "Civil Engineer - Site Operations" not in titles_it
+
+        res_non_it = await JobService.search_jobs_paginated(
+            db, user=user, job_track="non_it", match_roles=False, auto_sync_if_low=False
+        )
+        titles_non_it = {j["title"] for j in res_non_it["jobs"]}
+        assert {
+            "Financial Analyst - FP&A",
+            "Technical Recruiter",
+            "Civil Engineer - Site Operations",
+        }.issubset(titles_non_it)
+        assert "Senior Python Backend Developer" not in titles_non_it
+        assert "DevOps & Cloud Engineer" not in titles_non_it
+
+    await engine.dispose()

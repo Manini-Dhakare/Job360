@@ -77,8 +77,7 @@ function getCompanyDomain(companyName: string): string {
       return domain;
     }
   }
-  const slug = normalized.replace(/[^a-z0-9]/g, "");
-  return slug ? `${slug}.com` : "";
+  return "";
 }
 
 function getCompanyColorClass(companyName: string): string {

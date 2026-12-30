@@ -13,6 +13,7 @@ import {
   BrainCircuit,
   Building2,
   CheckCircle2,
+  ChevronDown,
   Clock,
   Compass,
   ExternalLink,
@@ -63,6 +64,7 @@ interface ExploreJob {
   description: string;
   posted_at?: string;
   is_saved: boolean;
+  job_track?: "IT" | "NON_IT";
   best_match_score: number;
   job_match_score: number;
   resume_match_score: number;
@@ -84,6 +86,19 @@ function formatInrSalary(min?: number | null, max?: number | null): string | nul
   return null;
 }
 
+type FreshnessFilter = "" | "24h" | "2d" | "3d" | "7d" | "15d" | "30d";
+type JobTrackFilter = "" | "it" | "non_it";
+
+const DATE_POSTED_OPTIONS: { value: FreshnessFilter; label: string }[] = [
+  { value: "", label: "Any time" },
+  { value: "24h", label: "Past 24 hours" },
+  { value: "2d", label: "Past 2 days" },
+  { value: "3d", label: "Past 3 days" },
+  { value: "7d", label: "Past week" },
+  { value: "15d", label: "Past 15 days" },
+  { value: "30d", label: "Past month" },
+];
+
 export default function ExplorePage() {
   const router = useRouter();
   const resumeAtsScore = useUserStore((s) => s.resumeAtsScore);
@@ -100,6 +115,11 @@ export default function ExplorePage() {
   const [query, setQuery] = useState("");
   const [location, setLocation] = useState("");
   const [sourceFilter, setSourceFilter] = useState("");
+  const [freshness, setFreshness] = useState<FreshnessFilter>("");
+  const [jobTrack, setJobTrack] = useState<JobTrackFilter>("");
+  const [datePostedOpen, setDatePostedOpen] = useState(false);
+  const datePostedRef = useRef<HTMLDivElement>(null);
+  const requestSeqRef = useRef(0);
   const [remoteOnly, setRemoteOnly] = useState(false);
   const [myRolesOnly, setMyRolesOnly] = useState(true);
   const [targetRoles, setTargetRoles] = useState<string[]>([]);
@@ -143,10 +163,20 @@ export default function ExplorePage() {
         searchInputRef.current?.focus();
       } else if (e.key === "Escape") {
         setSelected(null);
+        setDatePostedOpen(false);
+      }
+    };
+    const onPointerDown = (e: MouseEvent) => {
+      if (datePostedRef.current && !datePostedRef.current.contains(e.target as Node)) {
+        setDatePostedOpen(false);
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    document.addEventListener("mousedown", onPointerDown);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown);
+      document.removeEventListener("mousedown", onPointerDown);
+    };
   }, []);
   const [viewMode, setViewMode] = useState<"grid" | "list" | "compact">("grid");
   const [trackMessage, setTrackMessage] = useState<{
@@ -245,13 +275,18 @@ export default function ExplorePage() {
   const fetchJobs = async (
     overrideQuery?: string,
     overrideLocation?: string,
-    overridePage?: number
+    overridePage?: number,
+    overrideFreshness?: string,
+    overrideJobTrack?: string
   ) => {
+    const reqId = ++requestSeqRef.current;
     setLoading(true);
     try {
       const q = overrideQuery !== undefined ? overrideQuery : query;
       const loc = overrideLocation !== undefined ? overrideLocation : location;
       const activePage = overridePage !== undefined ? overridePage : page;
+      const activeFreshness = overrideFreshness !== undefined ? overrideFreshness : freshness;
+      const activeJobTrack = overrideJobTrack !== undefined ? overrideJobTrack : jobTrack;
       const params: Record<string, string | number | boolean> = {
         sort_by: sortBy === "salary" ? "best_match" : sortBy,
         match_roles: myRolesOnly,
@@ -261,9 +296,12 @@ export default function ExplorePage() {
       if (q.trim()) params.query = q.trim();
       if (loc.trim()) params.location = loc.trim();
       if (sourceFilter) params.source = sourceFilter;
+      if (activeFreshness) params.freshness = activeFreshness;
+      if (activeJobTrack) params.job_track = activeJobTrack;
       if (remoteOnly) params.remote = true;
 
       const res = await apiClient.get("/jobs/search", { params });
+      if (reqId !== requestSeqRef.current) return;
       const payload = res.data.data || {};
       const list: ExploreJob[] = payload.jobs || [];
       const roles: string[] = payload.target_roles || [];
@@ -295,6 +333,7 @@ export default function ExplorePage() {
         }
       }
 
+      if (reqId !== requestSeqRef.current) return;
       setJobs(list);
       setSelected((prev) => {
         if (prev) {
@@ -309,6 +348,7 @@ export default function ExplorePage() {
         return null;
       });
     } catch (err: unknown) {
+      if (reqId !== requestSeqRef.current) return;
       setJobs([]);
       setSelected(null);
       const axiosErr = err as { response?: { status?: number; data?: { detail?: string; message?: string } }; message?: string };
@@ -324,7 +364,9 @@ export default function ExplorePage() {
         isError: true,
       });
     } finally {
-      setLoading(false);
+      if (reqId === requestSeqRef.current) {
+        setLoading(false);
+      }
     }
   };
 
@@ -334,16 +376,25 @@ export default function ExplorePage() {
       const q = sp.get("query") || "";
       const loc = sp.get("location") || "";
       const jid = sp.get("job_id") || sp.get("jobId");
+      const urlFreshness = sp.get("freshness") || "";
+      const validFreshness = ["24h", "2d", "3d", "7d", "15d", "30d"].includes(urlFreshness)
+        ? (urlFreshness as FreshnessFilter)
+        : "";
+      const urlTrack = (sp.get("job_track") || "").toLowerCase();
+      const validTrack: JobTrackFilter =
+        urlTrack === "it" || urlTrack === "non_it" ? (urlTrack as JobTrackFilter) : "";
       if (q) setQuery(q);
       if (loc) setLocation(loc);
+      if (validFreshness) setFreshness(validFreshness);
+      if (validTrack) setJobTrack(validTrack);
       if (jid) setInitialJobId(jid);
       setInitialized(true);
-      fetchJobs(q, loc, 1);
+      fetchJobs(q, loc, 1, validFreshness, validTrack);
       return;
     }
     setPage(1);
     fetchJobs(undefined, undefined, 1);
-  }, [sortBy, remoteOnly, sourceFilter, myRolesOnly]);
+  }, [sortBy, remoteOnly, sourceFilter, myRolesOnly, freshness, jobTrack]);
 
   const handleSearchSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -671,9 +722,9 @@ export default function ExplorePage() {
       <Card className="p-3 sticky top-16 z-20 bg-white/95 backdrop-blur-md shadow-sm -mt-1">
         <form
           onSubmit={handleSearchSubmit}
-          className="grid grid-cols-1 md:grid-cols-12 gap-2.5 items-center"
+          className="flex flex-col md:flex-row md:flex-wrap xl:flex-nowrap gap-2 items-stretch md:items-center"
         >
-          <div className="md:col-span-4 relative">
+          <div className="flex-1 min-w-[200px] relative">
             <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
             <input
               ref={searchInputRef}
@@ -685,7 +736,7 @@ export default function ExplorePage() {
             />
           </div>
 
-          <div className="md:col-span-2 relative">
+          <div className="w-full md:w-36 xl:w-40 relative shrink-0">
             <MapPin className="w-4 h-4 text-slate-400 absolute left-3.5 top-2.5" />
             <input
               type="text"
@@ -696,7 +747,7 @@ export default function ExplorePage() {
             />
           </div>
 
-          <div className="md:col-span-2">
+          <div className="w-full md:w-40 shrink-0">
             <select
               value={sourceFilter}
               onChange={(e) => setSourceFilter(e.target.value)}
@@ -724,7 +775,95 @@ export default function ExplorePage() {
             </select>
           </div>
 
-          <div className="md:col-span-2">
+          <div ref={datePostedRef} className="w-full md:w-44 relative shrink-0">
+            {(() => {
+              const selectedLabel =
+                DATE_POSTED_OPTIONS.find((opt) => opt.value === freshness)?.label ?? "Any time";
+              return (
+                <>
+                  <button
+                    type="button"
+                    aria-label="Date Posted filter"
+                    aria-haspopup="listbox"
+                    aria-expanded={datePostedOpen}
+                    onClick={() => setDatePostedOpen((prev) => !prev)}
+                    className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl border text-sm bg-white transition cursor-pointer focus:outline-none focus:ring-2 focus:ring-brand-indigo/30 ${
+                      freshness
+                        ? "border-emerald-400 text-slate-900 font-medium bg-emerald-50/40"
+                        : "border-slate-200 text-slate-700 hover:bg-slate-50"
+                    }`}
+                  >
+                    <span className="flex items-center gap-1.5 min-w-0 truncate">
+                      <Clock className={`w-3.5 h-3.5 shrink-0 ${freshness ? "text-emerald-600" : "text-slate-400"}`} />
+                      <span className="truncate">{freshness ? selectedLabel : "Date Posted"}</span>
+                    </span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 shrink-0 text-slate-400 transition-transform ${
+                        datePostedOpen ? "rotate-180" : ""
+                      }`}
+                    />
+                  </button>
+
+                  {datePostedOpen && (
+                    <div
+                      role="radiogroup"
+                      aria-label="Date Posted"
+                      className="absolute left-0 mt-2 w-56 rounded-xl border border-slate-200 bg-white shadow-xl p-3 z-40"
+                    >
+                      <p className="text-sm font-semibold text-slate-900 px-1 pb-2">
+                        Date Posted
+                      </p>
+                      <div className="space-y-0.5">
+                        {DATE_POSTED_OPTIONS.map((opt) => {
+                          const isActive = freshness === opt.value;
+                          return (
+                            <button
+                              key={opt.value || "any"}
+                              type="button"
+                              role="radio"
+                              aria-checked={isActive}
+                              onClick={() => {
+                                setFreshness(opt.value);
+                                setDatePostedOpen(false);
+                              }}
+                              className={`w-full flex items-center gap-2.5 px-1.5 py-1.5 rounded-lg text-left text-sm transition cursor-pointer ${
+                                isActive
+                                  ? "text-slate-900 font-semibold bg-emerald-50/70"
+                                  : "text-slate-700 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span
+                                className={`w-4 h-4 rounded-full border-2 flex items-center justify-center shrink-0 transition ${
+                                  isActive
+                                    ? "border-emerald-600 bg-emerald-600/10"
+                                    : "border-slate-300 bg-white"
+                                }`}
+                              >
+                                {isActive && (
+                                  <span className="w-2 h-2 rounded-full bg-emerald-600" />
+                                )}
+                              </span>
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-slate-100 px-1">
+                        <p className="text-xs text-slate-500">
+                          Selected:{" "}
+                          <span className="font-medium text-slate-700">
+                            {selectedLabel}
+                          </span>
+                        </p>
+                      </div>
+                    </div>
+                  )}
+                </>
+              );
+            })()}
+          </div>
+
+          <div className="w-full md:w-44 shrink-0">
             <select
               value={sortBy}
               onChange={(e) =>
@@ -739,7 +878,7 @@ export default function ExplorePage() {
             </select>
           </div>
 
-          <div className="md:col-span-1">
+          <div className="w-full md:w-24 shrink-0">
             <select
               value={minMatch}
               onChange={(e) => setMinMatch(Number(e.target.value))}
@@ -752,16 +891,47 @@ export default function ExplorePage() {
             </select>
           </div>
 
-          <div className="md:col-span-1">
-            <Button type="submit" size="sm" className="w-full">
+          <div className="w-full md:w-auto shrink-0">
+            <Button type="submit" size="sm" className="w-full md:w-auto">
               Search
             </Button>
           </div>
         </form>
 
-        {/* One-Click Filter Chips + View Mode */}
+        {/* One-Click Filter Chips + IT/Non-IT Track + View Mode */}
         <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1.5">
+            <div
+              role="group"
+              aria-label="IT and Non-IT job filter"
+              className="inline-flex items-center rounded-full bg-slate-100 p-0.5 border border-slate-200 mr-1"
+            >
+              {(
+                [
+                  { id: "", label: "All Tracks" },
+                  { id: "it", label: "IT Jobs" },
+                  { id: "non_it", label: "Non-IT Jobs" },
+                ] as { id: JobTrackFilter; label: string }[]
+              ).map((track) => {
+                const active = jobTrack === track.id;
+                return (
+                  <button
+                    key={track.id || "all"}
+                    type="button"
+                    aria-pressed={active}
+                    onClick={() => setJobTrack(track.id)}
+                    className={`px-3 py-1 rounded-full text-xs font-semibold transition cursor-pointer ${
+                      active
+                        ? "bg-brand-indigo text-white shadow-xs"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    {track.label}
+                  </button>
+                );
+              })}
+            </div>
+            <span className="hidden sm:inline-block h-4 w-px bg-slate-200 mx-0.5" aria-hidden="true" />
             {[
               { id: "all", label: "All" },
               { id: "top_match", label: "70%+ Match" },
@@ -997,13 +1167,15 @@ export default function ExplorePage() {
           description="Try resetting your filters or sync fresh opportunities from India portals."
           action={
             <div className="flex flex-wrap items-center justify-center gap-2">
-              {(query || location || sourceFilter || remoteOnly || minMatch > 0 || quickChip !== "all") && (
+              {(query || location || sourceFilter || freshness || jobTrack || remoteOnly || minMatch > 0 || quickChip !== "all") && (
                 <Button
                   variant="primary"
                   onClick={() => {
                     setQuery("");
                     setLocation("");
                     setSourceFilter("");
+                    setFreshness("");
+                    setJobTrack("");
                     setRemoteOnly(false);
                     setMinMatch(0);
                     setQuickChip("all");

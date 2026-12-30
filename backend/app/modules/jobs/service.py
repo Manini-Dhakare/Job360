@@ -31,6 +31,204 @@ def make_dedup_hash(company: str, title: str, location: str) -> str:
     return hashlib.md5(raw.encode("utf-8")).hexdigest()
 
 
+FRESHNESS_HOURS_MAP: Dict[str, int] = {
+    "24h": 24,
+    "1d": 24,
+    "2d": 48,
+    "3d": 72,
+    "7d": 24 * 7,
+    "1w": 24 * 7,
+    "15d": 24 * 15,
+    "30d": 24 * 30,
+}
+
+
+def resolve_freshness_cutoff(freshness: Optional[str]) -> Optional[datetime]:
+    """Convert a freshness window code (e.g. '24h', '2d', '7d') to a UTC cutoff datetime."""
+    if not freshness:
+        return None
+    hours = FRESHNESS_HOURS_MAP.get(freshness.strip().lower())
+    if hours is None:
+        return None
+    return datetime.utcnow() - timedelta(hours=hours)
+
+
+_NON_IT_SQL_KEYWORDS: Tuple[str, ...] = (
+    "sales",
+    "business development",
+    "account executive",
+    "account manager",
+    "relationship manager",
+    "marketing",
+    "content",
+    "copywriter",
+    "brand manager",
+    "recruiter",
+    "talent acquisition",
+    "human resource",
+    "people operations",
+    "finance",
+    "financial",
+    "accounting",
+    "accountant",
+    "audit",
+    "operations",
+    "supply chain",
+    "procurement",
+    "logistics",
+    "warehouse",
+    "customer support",
+    "customer service",
+    "customer success",
+    "telecaller",
+    "telesales",
+    "process associate",
+    "bpo",
+    "legal",
+    "compliance",
+    "admin",
+    "healthcare",
+    "clinical",
+    "nurse",
+    "civil",
+    "mechanical",
+    "electrical",
+    "teacher",
+    "trainer",
+    "consultant",
+    "analyst",
+)
+
+_IT_SQL_KEYWORDS: Tuple[str, ...] = (
+    "software",
+    "developer",
+    "engineer",
+    "sde",
+    "full stack",
+    "full-stack",
+    "fullstack",
+    "frontend",
+    "front-end",
+    "backend",
+    "back-end",
+    "devops",
+    "sre",
+    "cloud",
+    "data scientist",
+    "data analyst",
+    "data engineer",
+    "machine learning",
+    "mlops",
+    "genai",
+    "llm",
+    "nlp",
+    "python",
+    "java",
+    "react",
+    "node",
+    "angular",
+    "flutter",
+    "android",
+    "ios",
+    "sdet",
+    "cyber",
+    "infosec",
+    "security",
+    "architect",
+    "ui/ux",
+    "ui ux",
+    "blockchain",
+    "database",
+    "dba",
+    "sap",
+    "erp",
+    "embedded",
+    "firmware",
+    "tech",
+)
+
+_NON_IT_ROLE_OVERRIDE_RE = re.compile(
+    r"\b(?:recruiter|recruitment|talent\s+acquisition|human\s+resources?|hr|hrbp|"
+    r"civil\s+engineer|mechanical\s+engineer|electrical\s+engineer|chemical\s+engineer|"
+    r"structural\s+engineer|sales\s+engineer|field\s+(?:engineer|executive)|"
+    r"maintenance\s+engineer)\b",
+    re.IGNORECASE,
+)
+
+_IT_TITLE_RE = re.compile(
+    r"\b(?:software|developer|sde|full[\s-]?stack|front[\s-]?end|back[\s-]?end|"
+    r"devops|sre|site\s+reliability|cloud|data\s+scientist|data\s+engineer|"
+    r"data\s+analyst|data\s+consultant|analytics\s+engineer|bi\s+(?:developer|engineer|analyst)|"
+    r"machine\s+learning|mlops|ml\s+engineer|ai\s+engineer|ai\s*/\s*ml|genai|llm|nlp|"
+    r"python|java|golang|rust|react|node\.?js|angular|vue|next\.?js|typescript|"
+    r"flutter|android|ios|mobile\s+engineer|qa\s+engineer|qa\s*/\s*sdet|sdet|test\s+engineer|"
+    r"automation\s+test|cyber\s*security|infosec|appsec|soc\s+analyst|security\s+engineer|"
+    r"network\s+engineer|systems?\s+engineer|platform\s+engineer|product\s+engineer|"
+    r"solutions?\s+architect|cloud\s+architect|enterprise\s+architect|technical\s+architect|"
+    r"ui\s*/\s*ux|ux\s+(?:designer|researcher)|ui\s+designer|product\s+designer|"
+    r"database\s+admin|dba|sysadmin|system\s+admin|blockchain|web3|solidity|"
+    r"sap|erp|embedded|firmware|it\s+consultant|technical\s+support|tech\s+support)\b",
+    re.IGNORECASE,
+)
+
+_NON_IT_TITLE_RE = re.compile(
+    r"\b(?:sales|business\s+development|bde|bdr|sdr|account\s+executive|account\s+manager|"
+    r"relationship\s+manager|marketing|seo|sem|paid\s+media|growth\s+marketer|content\s+(?:strategist|writer|marketing)|"
+    r"copywriter|brand\s+manager|social\s+media|hr|human\s+resources?|hrbp|people\s+operations|"
+    r"recruiter|talent\s+acquisition|finance|financial|accounting|accountant|chartered\s+accountant|"
+    r"audit|tax|fp&a|credit\s+analyst|collections|investment\s+analyst|risk\s+analyst|"
+    r"operations\s+(?:manager|associate|executive|consultant|lead)|supply\s+chain|procurement|logistics|"
+    r"warehouse|inventory|customer\s+(?:support|service|success)|bpo|telecaller|telesales|"
+    r"process\s+associate|admin(?:istrative|istration)?|office\s+manager|executive\s+assistant|"
+    r"legal|compliance|counsel|healthcare|clinical|nurse|medical|pharma|"
+    r"teacher|professor|tutor|faculty|business\s+strategy|market\s+research|"
+    r"project\s+coordinator|scrum\s+master|product\s+manager|program\s+manager|"
+    r"retail|store\s+manager|hospitality|insurance)\b",
+    re.IGNORECASE,
+)
+
+_IT_DESC_RE = re.compile(
+    r"\b(?:python|java|javascript|typescript|react|node\.?js|fastapi|django|flask|spring\s+boot|"
+    r"kubernetes|docker|aws|azure|gcp|terraform|postgresql|mongodb|microservices|rest\s+api|ci/cd|"
+    r"pytorch|tensorflow|sql|git)\b",
+    re.IGNORECASE,
+)
+
+
+def normalize_job_track(job_track: Optional[str]) -> Optional[str]:
+    """Normalize job_track filter ('it' -> 'IT', 'non_it' -> 'NON_IT', else None)."""
+    raw = (job_track or "").strip().lower().replace("-", "_")
+    if raw == "it":
+        return "IT"
+    if raw in {"non_it", "nonit"}:
+        return "NON_IT"
+    return None
+
+
+def classify_job_track_sector(
+    title: str,
+    description: str = "",
+    industry: str = "",
+) -> str:
+    """Classify a job posting as 'IT' or 'NON_IT' using title, industry, and description signals."""
+    title_str = title or ""
+    if _NON_IT_ROLE_OVERRIDE_RE.search(title_str):
+        return "NON_IT"
+    if _IT_TITLE_RE.search(title_str):
+        return "IT"
+    if _NON_IT_TITLE_RE.search(title_str):
+        return "NON_IT"
+    ind_low = (industry or "").lower()
+    if any(k in ind_low for k in ("finance", "fintech", "e-commerce", "consulting", "marketing", "retail", "healthcare")):
+        if not _IT_DESC_RE.search(description[:1200] if description else ""):
+            return "NON_IT"
+    if _IT_DESC_RE.search(description[:1200] if description else ""):
+        return "IT"
+    if _NON_IT_TITLE_RE.search(description[:800] if description else ""):
+        return "NON_IT"
+    return "IT"
+
+
 ROLE_KEYWORDS_MAP: Dict[str, Tuple[str, ...]] = {
     "software engineer": (
         "software engineer",
@@ -164,13 +362,17 @@ def _apply_job_sql_filters(
     source_filter: Optional[str] = None,
     target_role_str: Optional[str] = None,
     match_roles: bool = False,
+    posted_cutoff: Optional[datetime] = None,
+    job_track: Optional[str] = None,
 ):
-    """Apply active, user, remote, location, query, source, and role filters in SQL."""
+    """Apply active, user, remote, location, query, source, role, freshness, and IT/Non-IT filters in SQL."""
     stmt = stmt.where(Job.status == "ACTIVE")
     if user_id is not None:
         stmt = stmt.where(or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id))
     else:
         stmt = stmt.where(Job.created_by_user_id.is_(None))
+    if posted_cutoff is not None:
+        stmt = stmt.where(Job.posted_at >= posted_cutoff)
     if remote is True:
         stmt = stmt.where(Job.is_remote.is_(True))
 
@@ -222,6 +424,11 @@ def _apply_job_sql_filters(
         role_kws = _target_role_sql_keywords(target_role_str)
         if role_kws:
             stmt = stmt.where(or_(*[Job.title.ilike(f"%{kw}%") for kw in role_kws]))
+
+    if job_track == "NON_IT":
+        stmt = stmt.where(or_(*[Job.title.ilike(f"%{kw}%") for kw in _NON_IT_SQL_KEYWORDS]))
+    elif job_track == "IT":
+        stmt = stmt.where(or_(*[Job.title.ilike(f"%{kw}%") for kw in _IT_SQL_KEYWORDS]))
 
     return stmt
 
@@ -801,6 +1008,8 @@ class JobService:
         user_id: Optional[Any] = None,
         target_role_str: Optional[str] = None,
         match_roles: bool = False,
+        posted_cutoff: Optional[datetime] = None,
+        job_track: Optional[str] = None,
     ):
         try:
             is_pg = db.get_bind().dialect.name == "postgresql"
@@ -811,19 +1020,24 @@ class JobService:
             or (location and location.strip())
             or (source_filter and source_filter.strip())
             or (match_roles and target_role_str and not (query and query.strip()))
+            or posted_cutoff is not None
+            or job_track is not None
         )
 
         # On large PostgreSQL tables (600k+ rows), unindexed ILIKE + ORDER BY posted_at
         # can trigger 69s+ sequential scans. Scan a bounded recent window first.
         if is_pg and has_ilike_filter:
+            recent_where = [
+                Job.status == "ACTIVE",
+                or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id)
+                if user_id is not None
+                else Job.created_by_user_id.is_(None),
+            ]
+            if posted_cutoff is not None:
+                recent_where.append(Job.posted_at >= posted_cutoff)
             recent_ids_subq = (
                 select(Job.job_id)
-                .where(
-                    Job.status == "ACTIVE",
-                    or_(Job.created_by_user_id.is_(None), Job.created_by_user_id == user_id)
-                    if user_id is not None
-                    else Job.created_by_user_id.is_(None),
-                )
+                .where(*recent_where)
                 .order_by(Job.posted_at.desc())
                 .limit(2500)
                 .subquery()
@@ -844,11 +1058,18 @@ class JobService:
                 source_filter=source_filter,
                 target_role_str=target_role_str,
                 match_roles=match_roles,
+                posted_cutoff=posted_cutoff,
+                job_track=job_track,
             )
             fast_stmt = fast_stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
-            fast_rows = (await db.execute(fast_stmt)).all()
-            if fast_rows:
-                return fast_rows
+            try:
+                await db.execute(text("SET LOCAL statement_timeout = '8000ms'"))
+                fast_rows = (await db.execute(fast_stmt)).all()
+                if fast_rows:
+                    return fast_rows
+            except Exception as exc:
+                await db.rollback()
+                print(f"[JobService] Fast candidate scan failed/timed out: {exc}")
 
         stmt = (
             select(Job, Company, JobSource)
@@ -865,6 +1086,8 @@ class JobService:
             source_filter=source_filter,
             target_role_str=target_role_str,
             match_roles=match_roles,
+            posted_cutoff=posted_cutoff,
+            job_track=job_track,
         )
         stmt = stmt.order_by(Job.posted_at.desc()).limit(_MAX_CANDIDATE_SCAN)
         if is_pg:
@@ -887,6 +1110,8 @@ class JobService:
         location: Optional[str] = None,
         remote: Optional[bool] = None,
         source_filter: Optional[str] = None,
+        freshness: Optional[str] = None,
+        job_track: Optional[str] = None,
         min_score: float = 0.0,
         sort_by: str = "best_match",
         india_only: bool = True,
@@ -903,6 +1128,9 @@ class JobService:
         q_low = query.strip().lower() if query else ""
         loc_terms = [part.strip().lower() for part in re.split(r"[,/]", location or "") if part.strip()]
         src_low = source_filter.strip().lower() if source_filter else ""
+        posted_cutoff = resolve_freshness_cutoff(freshness)
+        freshness_key = (freshness or "").strip().lower() if posted_cutoff is not None else ""
+        normalized_track = normalize_job_track(job_track)
 
         def _source_matches(source_name: str, filter_low: str) -> bool:
             if not filter_low:
@@ -919,8 +1147,20 @@ class JobService:
             matched = []
             for job, company, source in raw_rows:
                 company_name = (company.name if company else None) or job.company_name or "Company"
+                company_industry = (company.industry if company else None) or ""
                 source_name = (source.source_name if source else None) or job.source_platform or "Direct Portal"
+                sector = classify_job_track_sector(job.title, job.description, company_industry)
 
+                if posted_cutoff is not None:
+                    posted_dt = (
+                        job.posted_at.replace(tzinfo=None)
+                        if job.posted_at and job.posted_at.tzinfo
+                        else job.posted_at
+                    )
+                    if not posted_dt or posted_dt < posted_cutoff:
+                        continue
+                if normalized_track and sector != normalized_track:
+                    continue
                 if india_only and not is_india_or_global_remote_job(
                     job.location or "", job.title, job.description, is_remote=bool(job.is_remote)
                 ):
@@ -935,7 +1175,7 @@ class JobService:
                     continue
                 if not _source_matches(source_name, src_low):
                     continue
-                matched.append((job, company_name, source_name))
+                matched.append((job, company_name, source_name, sector))
             return matched
 
         rows = await JobService._fetch_candidate_rows(
@@ -947,6 +1187,8 @@ class JobService:
             user_id=user.user_id,
             target_role_str=target_role_str,
             match_roles=match_roles,
+            posted_cutoff=posted_cutoff,
+            job_track=normalized_track,
         )
         filtered = _filter_rows(rows)
 
@@ -964,6 +1206,8 @@ class JobService:
                     user_id=user.user_id,
                     target_role_str=target_role_str,
                     match_roles=match_roles,
+                    posted_cutoff=posted_cutoff,
+                    job_track=normalized_track,
                 )
                 filtered = _filter_rows(rows)
 
@@ -972,7 +1216,7 @@ class JobService:
 
         candidate_ctx = build_candidate_match_context(profile, resume, precompute_lexical=True)
         scored: List[dict] = []
-        for job, company_name, source_name in filtered:
+        for job, company_name, source_name, sector in filtered:
             scores = compute_job_scores(
                 job.title,
                 job.description,
@@ -1003,6 +1247,7 @@ class JobService:
                     "description": job.description,
                     "posted_at": job.posted_at.isoformat() if job.posted_at else None,
                     "is_saved": str(job.job_id) in saved_ids,
+                    "job_track": sector,
                     **scores,
                 }
             )
@@ -1024,6 +1269,8 @@ class JobService:
                 tuple(loc_terms),
                 bool(remote) if remote is not None else None,
                 src_low,
+                freshness_key,
+                normalized_track or "",
                 target_role_str if match_roles and not q_low else "",
                 bool(match_roles),
             )
@@ -1043,6 +1290,8 @@ class JobService:
                             or loc_terms
                             or src_low
                             or remote is True
+                            or posted_cutoff is not None
+                            or normalized_track is not None
                             or (match_roles and target_role_str)
                         )
                         if not has_sql_filter:
@@ -1067,6 +1316,8 @@ class JobService:
                                     source_filter=source_filter,
                                     target_role_str=target_role_str,
                                     match_roles=match_roles,
+                                    posted_cutoff=posted_cutoff,
+                                    job_track=normalized_track,
                                 )
                                 db_total = int((await db.execute(count_stmt)).scalar() or 0)
                                 if len(_COUNT_CACHE) >= 256:
@@ -1088,6 +1339,8 @@ class JobService:
                                 source_filter=source_filter,
                                 target_role_str=target_role_str,
                                 match_roles=match_roles,
+                                posted_cutoff=posted_cutoff,
+                                job_track=normalized_track,
                             )
                             db_total = int((await db.execute(count_stmt)).scalar() or 0)
                             if len(_COUNT_CACHE) >= 256:
@@ -1108,6 +1361,8 @@ class JobService:
                             source_filter=source_filter,
                             target_role_str=target_role_str,
                             match_roles=match_roles,
+                            posted_cutoff=posted_cutoff,
+                            job_track=normalized_track,
                         )
                         db_total = int((await db.execute(count_stmt)).scalar() or 0)
                         if len(_COUNT_CACHE) >= 256:
@@ -1144,6 +1399,8 @@ class JobService:
         location: Optional[str] = None,
         remote: Optional[bool] = None,
         source_filter: Optional[str] = None,
+        freshness: Optional[str] = None,
+        job_track: Optional[str] = None,
         min_score: float = 0.0,
         sort_by: str = "best_match",
         india_only: bool = True,
@@ -1156,6 +1413,8 @@ class JobService:
             location=location,
             remote=remote,
             source_filter=source_filter,
+            freshness=freshness,
+            job_track=job_track,
             min_score=min_score,
             sort_by=sort_by,
             india_only=india_only,
